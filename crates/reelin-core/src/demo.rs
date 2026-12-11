@@ -99,7 +99,7 @@ pub fn remplir(b: &mut Base, maintenant: i64) {
             .enregistrer_personne(
                 Personne {
                     prenom: PRENOMS[i % 24].into(),
-                    nom: NOMS[(i * 7 + 3) % 24].into(),
+                    nom: NOMS[(i * 7 + 3 + (i / 24) * 5) % 24].into(),
                     poste: POSTES[i % 8].into(),
                     societe: Some(societes[i % 16].clone()),
                     email: format!("contact{i}@exemple.test"),

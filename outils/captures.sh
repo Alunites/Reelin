@@ -1,0 +1,42 @@
+#!/bin/bash
+# Captures de l'app (coffre de démonstration, données fictives) sous un écran virtuel.
+# Il faut : Xvfb, ImageMagick (`import`), mesa-vulkan-drivers. Sortie : target/captures/.
+# ONLY="journee-dark" pour une seule ; THEMES="dark light" pour les deux thèmes.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+cargo build -q -p reelin-app --manifest-path "$root/Cargo.toml"
+out="$root/target/captures"; mkdir -p "$out"
+failed=()
+shot() { # nom, arguments…
+  local name=$1; shift
+  if [ -n "$ONLY" ] && [[ " $ONLY " != *" $name "* ]]; then return; fi
+  if ! xvfb-run -a -s "-screen 0 1440x900x24" bash -c "
+      '$root/target/debug/reelin' --demo $* >/tmp/reelin-shot.log 2>&1 & pid=\$!
+      drawn=0
+      for i in \$(seq 1 80); do
+        sleep 0.5
+        kill -0 \$pid 2>/dev/null || exit 3
+        import -window root /tmp/reelin-probe.png 2>/dev/null || continue
+        sd=\$(convert /tmp/reelin-probe.png -format '%[fx:standard_deviation>0.02]' info: 2>/dev/null)
+        if [ \"\$sd\" = 1 ]; then drawn=\$((drawn+1)); else drawn=0; fi
+        [ \$drawn -ge 3 ] && break
+      done
+      [ \$drawn -ge 3 ] || { kill \$pid; exit 4; }
+      sleep 1.5
+      import -window root '$out/$name.png'
+      kill \$pid"; then
+    failed+=("$name")
+  fi
+}
+for theme in ${THEMES:-dark}; do
+  shot "journee-$theme" --tab journee --theme $theme
+  shot "prospection-$theme" --tab prospection --theme $theme
+  shot "dossier-$theme" --tab dossiers --theme $theme
+  shot "devis-$theme" --tab dossiers --menu devis --theme $theme
+  shot "contacts-$theme" --tab contacts --theme $theme
+  shot "ventes-$theme" --tab ventes --theme $theme
+  shot "nouvelle-piste-$theme" --tab prospection --menu nouvelle-piste --theme $theme
+  shot "coller-$theme" --tab prospection --menu coller --theme $theme
+done
+if [ ${#failed[@]} -gt 0 ]; then echo "Échecs : ${failed[*]}"; exit 1; fi
+echo "Captures dans $out"

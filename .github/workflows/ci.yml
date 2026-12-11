@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+# Le modèle et ses règles seulement : rapide. L'app (GPUI) est construite et essayée dans la
+# session, puis sur le Mac (outils/mac.sh), pour ne pas user les minutes gratuites de GitHub.
+jobs:
+  coeur:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: |
+          sed -i 's|^members = .*|members = ["crates/reelin-core"]|' Cargo.toml
+          cargo clippy -p reelin-core --all-targets
+          cargo test -p reelin-core

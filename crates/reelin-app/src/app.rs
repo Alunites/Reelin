@@ -1,0 +1,903 @@
+//! L'état de l'app, le cadre (barre du haut, onglets, scène) et les actions communes.
+
+use crate::store::Store;
+use cleis_app::theme::*;
+use cleis_app::ui::{self, BtnKind, NoDrag, W_MEDIUM};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
+use reelin_core::{Base, Refus, rules};
+
+#[derive(Clone, Debug, Default)]
+pub struct Ouverture {
+    pub demo: bool,
+    pub onglet: Option<String>,
+    pub selection: Option<String>,
+    pub menu: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Onglet {
+    Journee,
+    Prospection,
+    Contacts,
+    Dossiers,
+    Ventes,
+    Achats,
+    Pilotage,
+}
+
+impl Onglet {
+    pub const TOUS: [Onglet; 7] = [
+        Onglet::Journee,
+        Onglet::Prospection,
+        Onglet::Contacts,
+        Onglet::Dossiers,
+        Onglet::Ventes,
+        Onglet::Achats,
+        Onglet::Pilotage,
+    ];
+    pub fn libelle(self) -> &'static str {
+        match self {
+            Onglet::Journee => "Ma journée",
+            Onglet::Prospection => "Prospection",
+            Onglet::Contacts => "Contacts",
+            Onglet::Dossiers => "Dossiers",
+            Onglet::Ventes => "Ventes",
+            Onglet::Achats => "Achats",
+            Onglet::Pilotage => "Pilotage",
+        }
+    }
+    pub fn depuis(s: &str) -> Option<Onglet> {
+        Some(match s {
+            "journee" => Onglet::Journee,
+            "prospection" => Onglet::Prospection,
+            "contacts" => Onglet::Contacts,
+            "dossiers" => Onglet::Dossiers,
+            "ventes" => Onglet::Ventes,
+            "achats" => Onglet::Achats,
+            "pilotage" => Onglet::Pilotage,
+            _ => return None,
+        })
+    }
+}
+
+/// Filtre de la colonne de gauche de Ma journée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FiltreJour {
+    Tout,
+    Pistes,
+    Devis,
+    Dossiers,
+    Retard,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FiltrePistes {
+    Toutes,
+    Miennes,
+    Marque(String),
+    Dormants,
+    Opposees,
+}
+
+/// Les champs d'une boîte de dialogue ouverte.
+pub enum Dialogue {
+    NouvellePiste {
+        champs: Vec<(&'static str, Entity<InputState>)>,
+        marque: Option<String>,
+        erreur: Option<String>,
+    },
+    NouveauDossier {
+        titre: Entity<InputState>,
+        piste: Option<String>,
+        erreur: Option<String>,
+    },
+    Coller {
+        texte: Entity<TextareaState>,
+        marque: Option<String>,
+        propositions: Vec<crate::import::Proposition>,
+        rapport: Option<String>,
+    },
+    Reglages {
+        premier: Entity<InputState>,
+        erreur: Option<String>,
+    },
+}
+
+/// L'éditeur d'un devis en brouillon.
+pub struct EditeurDevis {
+    pub devis: String,
+    pub objet: Entity<InputState>,
+    pub acompte: Entity<InputState>,
+    pub lignes: Vec<[Entity<InputState>; 4]>,
+    pub erreur: Option<String>,
+}
+
+pub struct ReelinApp {
+    pub base: Base,
+    pub store: Option<Store>,
+    pub onglet: Onglet,
+    pub aujourdhui: String,
+    pub annee: i64,
+    // Ma journée
+    pub filtre_jour: FiltreJour,
+    // Prospection
+    pub filtre_pistes: FiltrePistes,
+    pub colonnes: bool,
+    pub piste: Option<String>,
+    pub recherche: Entity<InputState>,
+    pub message: Option<(String, Entity<TextareaState>)>,
+    pub note: Entity<InputState>,
+    // Dossiers
+    pub dossier: Option<String>,
+    pub editeur: Option<EditeurDevis>,
+    pub dialogue: Option<Dialogue>,
+    pub toast: Option<String>,
+    pub erreur_store: Option<String>,
+    _subs: Vec<Subscription>,
+}
+
+/// Instant présent en millisecondes.
+pub fn maintenant() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+impl ReelinApp {
+    pub fn new(o: Ouverture, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut base = Base {
+            moi: "le propriétaire".into(),
+            ..Default::default()
+        };
+        let mut erreur_store = None;
+        let store = match Store::ouvrir(o.demo) {
+            Ok((s, neuf)) => {
+                if let Err(e) = s.charger(&mut base) {
+                    erreur_store = Some(format!("Lecture du coffre : {e}"));
+                }
+                if neuf {
+                    reelin_core::demo::remplir(&mut base, maintenant());
+                    if let Err(e) = s.ecrire(&mut base) {
+                        erreur_store = Some(format!("Écriture du coffre : {e}"));
+                    }
+                }
+                Some(s)
+            }
+            Err(e) => {
+                erreur_store = Some(format!("Coffre : {e}"));
+                reelin_core::demo::remplir(&mut base, maintenant());
+                base.prendre_a_ecrire();
+                None
+            }
+        };
+        let local = chrono::Local::now();
+        let aujourdhui = local.format("%Y-%m-%d").to_string();
+        let annee = aujourdhui[..4].parse().unwrap_or(2026);
+        let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher"));
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Noter un échange"));
+        let mut subs = vec![];
+        subs.push(
+            cx.subscribe_in(&recherche, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe_in(&note, window, |this, st, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    let texte = st.read(cx).value().to_string();
+                    if let Some(p) = this.piste.clone()
+                        && !texte.trim().is_empty()
+                    {
+                        let r = this.base.noter_echange(&p, &texte, maintenant());
+                        this.apres(r, cx);
+                        st.update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                }
+            }),
+        );
+        let mut app = ReelinApp {
+            base,
+            store,
+            onglet: o
+                .onglet
+                .as_deref()
+                .and_then(Onglet::depuis)
+                .unwrap_or(Onglet::Journee),
+            aujourdhui,
+            annee,
+            filtre_jour: FiltreJour::Tout,
+            filtre_pistes: FiltrePistes::Toutes,
+            colonnes: true,
+            piste: None,
+            recherche,
+            message: None,
+            note,
+            dossier: None,
+            editeur: None,
+            dialogue: None,
+            toast: None,
+            erreur_store,
+            _subs: subs,
+        };
+        // Captures : une fiche ouverte d'office.
+        match app.onglet {
+            Onglet::Prospection | Onglet::Journee => {
+                let premiere = app
+                    .base
+                    .pistes
+                    .values()
+                    .filter(|l| l.statut == reelin_core::Statut::Connectee)
+                    .min_by_key(|l| l.cree)
+                    .map(|l| l.id.clone());
+                if let Some(p) = o.selection.clone().or(premiere) {
+                    app.ouvrir_piste(&p, window, cx);
+                }
+                if app.onglet == Onglet::Prospection
+                    && let Some(m) = app.base.marques.values().find(|m| m.nom == "espècehumaine")
+                {
+                    app.filtre_pistes = FiltrePistes::Marque(m.id.clone());
+                }
+            }
+            Onglet::Dossiers => {
+                app.dossier = o.selection.clone().or_else(|| {
+                    app.base
+                        .dossiers
+                        .values()
+                        .filter(|d| d.etape == reelin_core::Etape::AvantVente)
+                        .max_by_key(|d| d.probabilite)
+                        .map(|d| d.id.clone())
+                });
+                if o.menu.as_deref() == Some("devis")
+                    && let Some(d) = app.dossier.clone()
+                    && let Ok(v) = app.base.nouveau_devis(&d, maintenant())
+                {
+                    app.ouvrir_editeur(&v, window, cx);
+                }
+            }
+            _ => {}
+        }
+        match o.menu.as_deref() {
+            Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
+            Some("coller") => app.dialogue_coller(window, cx),
+            Some("reglages") => app.dialogue_reglages(window, cx),
+            _ => {}
+        }
+        app
+    }
+
+    /// Enregistre ce qui a changé, ou affiche le refus.
+    pub fn apres(&mut self, r: Result<(), Refus>, cx: &mut Context<Self>) {
+        match r {
+            Ok(()) => self.enregistrer(),
+            Err(e) => self.toast = Some(e.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub fn enregistrer(&mut self) {
+        if let Some(s) = &self.store {
+            if let Err(e) = s.ecrire(&mut self.base) {
+                self.toast = Some(format!("Enregistrement impossible : {e}"));
+            }
+        } else {
+            self.base.prendre_a_ecrire();
+        }
+    }
+
+    pub fn ouvrir_piste(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.piste = Some(id.to_owned());
+        let texte = self
+            .base
+            .pistes
+            .get(id)
+            .map(|l| l.message.clone())
+            .unwrap_or_default();
+        let st = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(6, 14)
+                .default_value(texte)
+        });
+        self.message = Some((id.to_owned(), st));
+    }
+
+    /// Le message relu est gardé sur la piste.
+    pub fn garder_message(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, st)) = &self.message {
+            let texte = st.read(cx).value().to_string();
+            if let Some(l) = self.base.pistes.get(id).cloned()
+                && l.message != texte
+            {
+                let mut l = l;
+                l.message = texte;
+                let r = self.base.modifier_piste(l, maintenant());
+                self.apres(r, cx);
+            }
+        }
+    }
+
+    pub fn ouvrir_editeur(&mut self, devis: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.base.devis.get(devis).cloned() else {
+            return;
+        };
+        let input = |v: String, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
+        };
+        let objet = input(d.objet.clone(), "Objet du devis", window, cx);
+        let acompte = input(d.acompte.to_string(), "30", window, cx);
+        let lignes = d
+            .lignes
+            .iter()
+            .map(|l| {
+                [
+                    input(l.libelle.clone(), "Prestation", window, cx),
+                    input(quantite_texte(l.quantite), "1", window, cx),
+                    input(prix_texte(l.prix), "0", window, cx),
+                    input(quantite_texte(l.tva), "20", window, cx),
+                ]
+            })
+            .collect();
+        self.editeur = Some(EditeurDevis {
+            devis: devis.to_owned(),
+            objet,
+            acompte,
+            lignes,
+            erreur: None,
+        });
+    }
+
+    pub fn ajouter_ligne(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mk = |ph: &'static str, v: &str, window: &mut Window, cx: &mut Context<Self>| {
+            let v = v.to_owned();
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
+        };
+        let l = [
+            mk("Prestation", "", window, cx),
+            mk("1", "1", window, cx),
+            mk("0", "", window, cx),
+            mk("20", "20", window, cx),
+        ];
+        if let Some(e) = &mut self.editeur {
+            e.lignes.push(l);
+        }
+    }
+
+    /// Relit l'éditeur et enregistre le devis.
+    pub fn enregistrer_devis(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(e) = &self.editeur else { return false };
+        let Some(mut d) = self.base.devis.get(&e.devis).cloned() else {
+            return false;
+        };
+        let val = |st: &Entity<InputState>, cx: &Context<Self>| st.read(cx).value().to_string();
+        d.objet = val(&e.objet, cx).trim().to_owned();
+        let mut erreur = None;
+        match val(&e.acompte, cx).trim().parse::<u8>() {
+            Ok(a) if a <= 100 => d.acompte = a,
+            _ => erreur = Some("Acompte : un pourcentage de 0 à 100.".to_owned()),
+        }
+        let mut lignes = vec![];
+        for (i, [lib, q, p, tva]) in e.lignes.iter().enumerate() {
+            let libelle = val(lib, cx).trim().to_owned();
+            let (qs, ps, ts) = (val(q, cx), val(p, cx), val(tva, cx));
+            if libelle.is_empty() && ps.trim().is_empty() {
+                continue;
+            }
+            let quantite = reelin_core::money::lire_euros(&qs);
+            let prix = reelin_core::money::lire_euros(&ps);
+            let taux = reelin_core::money::lire_euros(&ts);
+            match (quantite, prix, taux) {
+                (Some(quantite), Some(prix), Some(tva)) => lignes.push(reelin_core::Ligne {
+                    libelle,
+                    quantite,
+                    unite: d.lignes.get(i).map(|l| l.unite.clone()).unwrap_or_default(),
+                    prix,
+                    tva,
+                }),
+                _ => {
+                    erreur = Some(format!(
+                        "Ligne {} : quantité, prix ou TVA illisible.",
+                        i + 1
+                    ))
+                }
+            }
+        }
+        if let Some(err) = erreur {
+            if let Some(e) = &mut self.editeur {
+                e.erreur = Some(err);
+            }
+            return false;
+        }
+        d.lignes = lignes;
+        let r = self.base.modifier_devis(d, maintenant());
+        let ok = r.is_ok();
+        self.apres(r, cx);
+        ok
+    }
+
+    pub fn dialogue_nouvelle_piste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let champs = [
+            ("Prénom", "prenom"),
+            ("NOM", "nom"),
+            ("Poste", "poste"),
+            ("Société", "societe"),
+            ("E-mail", "email"),
+            ("Profil LinkedIn", "linkedin"),
+        ]
+        .into_iter()
+        .map(|(ph, k)| (k, cx.new(|cx| InputState::new(window, cx).placeholder(ph))))
+        .collect::<Vec<_>>();
+        if let Some((_, st)) = champs.first() {
+            st.update(cx, |s, cx| s.focus(window, cx));
+        }
+        let marque = match &self.filtre_pistes {
+            FiltrePistes::Marque(m) => Some(m.clone()),
+            _ => self.base.marques.values().next().map(|m| m.id.clone()),
+        };
+        self.dialogue = Some(Dialogue::NouvellePiste {
+            champs,
+            marque,
+            erreur: None,
+        });
+    }
+
+    pub fn creer_piste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialogue::NouvellePiste { champs, marque, .. }) = &self.dialogue else {
+            return;
+        };
+        let get = |k: &str| {
+            champs
+                .iter()
+                .find(|(kk, _)| *kk == k)
+                .map(|(_, st)| st.read(cx).value().trim().to_string())
+                .unwrap_or_default()
+        };
+        let (prenom, nom, poste, societe, email, linkedin) = (
+            get("prenom"),
+            get("nom"),
+            get("poste"),
+            get("societe"),
+            get("email"),
+            get("linkedin"),
+        );
+        let Some(marque) = marque.clone() else { return };
+        let quand = maintenant();
+        let res: Result<String, Refus> = (|| {
+            if nom.is_empty() {
+                return Err(Refus::Champ("Le NOM est obligatoire.".into()));
+            }
+            let societe_id = if societe.is_empty() {
+                None
+            } else if let Some(s) = self
+                .base
+                .societes
+                .values()
+                .find(|s| s.nom.eq_ignore_ascii_case(&societe))
+            {
+                Some(s.id.clone())
+            } else {
+                Some(self.base.enregistrer_societe(
+                    reelin_core::Societe {
+                        nom: societe.clone(),
+                        ..Default::default()
+                    },
+                    quand,
+                )?)
+            };
+            // Même personne déjà connue (même nom, prénom et société) : on la reprend.
+            let existante = self
+                .base
+                .personnes
+                .values()
+                .find(|p| {
+                    p.nom == rules::nom(&nom)
+                        && p.prenom == rules::prenom(&prenom)
+                        && p.societe == societe_id
+                })
+                .map(|p| p.id.clone());
+            let personne = match existante {
+                Some(id) => id,
+                None => self.base.enregistrer_personne(
+                    reelin_core::Personne {
+                        prenom,
+                        nom,
+                        poste,
+                        societe: societe_id,
+                        email,
+                        linkedin,
+                        ..Default::default()
+                    },
+                    quand,
+                )?,
+            };
+            self.base.nouvelle_piste(
+                reelin_core::Piste {
+                    personne,
+                    marque,
+                    responsable: self.base.moi.clone(),
+                    envoi: self.base.moi.clone(),
+                    action: "Inviter".into(),
+                    echeance: Some(self.aujourdhui.clone()),
+                    ..Default::default()
+                },
+                quand,
+            )
+        })();
+        match res {
+            Ok(id) => {
+                self.enregistrer();
+                self.dialogue = None;
+                self.onglet = Onglet::Prospection;
+                self.ouvrir_piste(&id, window, cx);
+                self.toast = Some("Piste créée".into());
+            }
+            Err(e) => {
+                // Ce qui a pu être créé avant le refus (société) reste : on l'enregistre.
+                self.enregistrer();
+                if let Some(Dialogue::NouvellePiste { erreur, .. }) = &mut self.dialogue {
+                    *erreur = Some(e.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn dialogue_nouveau_dossier(
+        &mut self,
+        piste: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let defaut = piste
+            .as_ref()
+            .and_then(|p| self.base.pistes.get(p))
+            .map(|l| {
+                let s = self
+                    .base
+                    .personnes
+                    .get(&l.personne)
+                    .and_then(|p| p.societe.as_deref())
+                    .map(|s| self.base.nom_societe(Some(s)))
+                    .unwrap_or_default();
+                format!("Proposition {s}").trim().to_owned()
+            })
+            .unwrap_or_default();
+        let titre = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Titre du dossier")
+                .default_value(defaut)
+        });
+        titre.update(cx, |s, cx| s.focus(window, cx));
+        self.dialogue = Some(Dialogue::NouveauDossier {
+            titre,
+            piste,
+            erreur: None,
+        });
+    }
+
+    pub fn creer_dossier(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialogue::NouveauDossier { titre, piste, .. }) = &self.dialogue else {
+            return;
+        };
+        let t = titre.read(cx).value().trim().to_string();
+        if t.is_empty() {
+            if let Some(Dialogue::NouveauDossier { erreur, .. }) = &mut self.dialogue {
+                *erreur = Some("Le titre est vide.".into());
+            }
+            return;
+        }
+        let piste = piste.clone();
+        let d = reelin_core::Dossier {
+            titre: t,
+            responsable: self.base.moi.clone(),
+            probabilite: 50,
+            ..Default::default()
+        };
+        match self.base.ouvrir_dossier(d, piste.as_deref(), maintenant()) {
+            Ok(id) => {
+                let devis = self.base.nouveau_devis(&id, maintenant());
+                self.enregistrer();
+                self.dialogue = None;
+                self.onglet = Onglet::Dossiers;
+                self.dossier = Some(id);
+                if let Ok(v) = devis {
+                    self.ouvrir_editeur(&v, window, cx);
+                }
+            }
+            Err(e) => self.toast = Some(e.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub fn dialogue_coller(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let texte = cx.new(|cx| TextareaState::new(window, cx).auto_grow(10, 16));
+        texte.update(cx, |s, cx| s.focus(window, cx));
+        let marque = match &self.filtre_pistes {
+            FiltrePistes::Marque(m) => Some(m.clone()),
+            _ => self.base.marques.values().next().map(|m| m.id.clone()),
+        };
+        self.dialogue = Some(Dialogue::Coller {
+            texte,
+            marque,
+            propositions: vec![],
+            rapport: None,
+        });
+    }
+
+    pub fn dialogue_reglages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.base.reglages.premier_dossier.to_string();
+        let premier = cx.new(|cx| InputState::new(window, cx).default_value(n));
+        self.dialogue = Some(Dialogue::Reglages {
+            premier,
+            erreur: None,
+        });
+    }
+
+    pub fn piste_visible(&self, l: &reelin_core::Piste, cx: &Context<Self>) -> bool {
+        let q = self.recherche.read(cx).value().to_lowercase();
+        let ok_filtre = match &self.filtre_pistes {
+            FiltrePistes::Toutes => true,
+            FiltrePistes::Miennes => l.responsable == self.base.moi,
+            FiltrePistes::Marque(m) => &l.marque == m,
+            FiltrePistes::Dormants | FiltrePistes::Opposees => true,
+        };
+        if !ok_filtre {
+            return false;
+        }
+        if q.trim().is_empty() {
+            return true;
+        }
+        let p = self.base.personnes.get(&l.personne);
+        let societe = p.and_then(|p| p.societe.as_deref());
+        let texte = format!(
+            "{} {} {}",
+            p.map(|p| p.nom_complet()).unwrap_or_default(),
+            p.map(|p| p.poste.clone()).unwrap_or_default(),
+            self.base.nom_societe(societe)
+        )
+        .to_lowercase();
+        q.split_whitespace().all(|w| texte.contains(w))
+    }
+}
+
+pub fn quantite_texte(c: i64) -> String {
+    if c % 100 == 0 {
+        (c / 100).to_string()
+    } else {
+        format!("{},{:02}", c / 100, c % 100)
+            .trim_end_matches('0')
+            .to_owned()
+    }
+}
+
+pub fn prix_texte(c: i64) -> String {
+    if c == 0 {
+        String::new()
+    } else if c % 100 == 0 {
+        (c / 100).to_string()
+    } else {
+        format!("{},{:02}", c / 100, c % 100)
+    }
+}
+
+impl Render for ReelinApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let page = match self.onglet {
+            Onglet::Journee => crate::screens::journee::render(self, &t, window, cx),
+            Onglet::Prospection => crate::screens::prospection::render(self, &t, window, cx),
+            Onglet::Dossiers => crate::screens::dossiers::render(self, &t, window, cx),
+            Onglet::Contacts => crate::screens::contacts::render(self, &t, window, cx),
+            Onglet::Ventes => crate::screens::ventes::render(self, &t, window, cx),
+            Onglet::Achats | Onglet::Pilotage => crate::screens::a_venir(self, &t),
+        };
+        let dialogue = crate::screens::dialogues::render(self, &t, window, cx);
+        let toast = self.toast.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.chrome)
+            .text_color(t.text)
+            .text_size(TEXT_MD)
+            .font_family(FONT)
+            .child(ui::title_bar(&t, window, topbar(self, &t, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .mx(px(6.))
+                    .mb(px(6.))
+                    .border_1()
+                    .border_color(t.stage_line)
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .relative()
+                    .flex()
+                    .bg(t.bg)
+                    .child(page)
+                    .child(ui::corner_caps(10., t.chrome, t.stage_line))
+                    .when_some(toast, |d, msg| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(16.))
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .id("toast")
+                                        .px(px(14.))
+                                        .py(px(8.))
+                                        .rounded(RADIUS_LG)
+                                        .bg(t.surface_raised)
+                                        .border_1()
+                                        .border_color(t.line_strong)
+                                        .text_size(TEXT_SM)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toast = None;
+                                            cx.notify();
+                                        }))
+                                        .child(msg),
+                                ),
+                        )
+                    }),
+            )
+            .when_some(dialogue, |d, dlg| d.relative().child(dlg))
+    }
+}
+
+fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let mac = cfg!(target_os = "macos");
+    let mut nav = div().flex().items_end().h_full().gap(px(2.));
+    for o in Onglet::TOUS {
+        let active = app.onglet == o;
+        let base = div()
+            .id(SharedString::from(format!("tab-{o:?}")))
+            .h(px(32.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .font_weight(W_MEDIUM)
+            .no_drag();
+        let el = if active {
+            base.h(px(33.))
+                .mb(px(-1.))
+                .relative()
+                .text_color(t.accent_text)
+                .child(tab_shape(t))
+                .child(div().relative().child(o.libelle()))
+        } else {
+            base.text_color(t.text_muted)
+                .rounded_t(px(8.))
+                .hover(|d| d.text_color(t.text).bg(t.surface_hover))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.garder_message(cx);
+                    this.onglet = o;
+                    if o == Onglet::Prospection
+                        && this.piste.is_none()
+                        && let Some(id) = this.base.pistes.keys().next().cloned()
+                    {
+                        this.ouvrir_piste(&id, window, cx);
+                    }
+                    cx.notify();
+                }))
+                .child(o.libelle())
+        };
+        nav = nav.child(el);
+    }
+    let left =
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(if mac { 80. } else { 12. }))
+            .child(ui::icon("anchor", 16., t.text))
+            .child(div().font_weight(ui::W_STRONG).child("Reelin"))
+            .child(div().text_size(TEXT_SM).text_color(t.text_faint).child(
+                if app.store.is_some() {
+                    "Alunites · test"
+                } else {
+                    "Alunites · sans coffre"
+                },
+            ));
+    let right = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(6.))
+        .pr(px(8.))
+        .child(
+            div()
+                .id("reglages")
+                .no_drag()
+                .tooltip(ui::tip("Réglages"))
+                .child(ui::icon_button("reglages-btn", t, "gear", false))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.dialogue_reglages(window, cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .id("moi")
+                .tooltip(ui::tip(app.base.moi.clone()))
+                .child(ui::avatar(t, &initiales(&app.base.moi), 26.)),
+        );
+    div()
+        .size_full()
+        .flex()
+        .items_end()
+        .child(div().flex_1().h_full().flex().items_center().child(left))
+        .child(nav)
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .child(right),
+        )
+}
+
+pub fn initiales(nom: &str) -> String {
+    nom.split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+/// L'onglet actif (charte § 5) : il s'évase dans la scène, comme dans Cleis.
+fn tab_shape(t: &Tokens) -> impl IntoElement {
+    let (fill, line) = (t.bg, t.stage_line);
+    gpui_kit::canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            use gpui_kit::{PathBuilder, point};
+            let r = 8.;
+            let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            let base = y0 + h - 0.5;
+            let (l, rt) = (x0 + r + 0.5, x0 + w - r - 0.5);
+            let top = y0 + 0.5;
+            let p = |x: f32, y: f32| point(px(x), px(y));
+            let outline = |mut pb: PathBuilder| {
+                pb.move_to(p(x0, base));
+                pb.curve_to(p(l, base - r), p(l, base));
+                pb.line_to(p(l, top + r));
+                pb.curve_to(p(l + r, top), p(l, top));
+                pb.line_to(p(rt - r, top));
+                pb.curve_to(p(rt, top + r), p(rt, top));
+                pb.line_to(p(rt, base - r));
+                pb.curve_to(p(x0 + w, base), p(rt, base));
+                pb
+            };
+            let mut area = outline(PathBuilder::fill());
+            area.line_to(p(x0 + w, y0 + h + 2.));
+            area.line_to(p(x0, y0 + h + 2.));
+            area.close();
+            if let Ok(path) = area.build() {
+                window.paint_path(path, fill);
+            }
+            if let Ok(path) = outline(PathBuilder::stroke(px(1.))).build() {
+                window.paint_path(path, line);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .left(px(-8.))
+    .right(px(-8.))
+}
+
+/// Bouton de la charte avec son libellé.
+pub fn bouton(id: &str, t: &Tokens, kind: BtnKind, texte: &str) -> gpui_kit::Stateful<Div> {
+    ui::button(SharedString::from(id.to_owned()), t, kind, false).child(texte.to_owned())
+}

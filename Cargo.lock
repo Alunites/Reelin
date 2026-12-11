@@ -8938,9 +8938,12 @@ dependencies = [
 name = "reelin-app"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "calamine",
  "chrono",
  "cleis-app",
  "cleis-core",
+ "cleis-crypto",
  "cleis-store",
  "directories",
  "gpui-kit",

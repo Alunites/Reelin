@@ -447,7 +447,7 @@ impl Base {
     /// Échanges d'une personne, d'une piste ou d'un dossier, du plus récent au plus ancien.
     pub fn historique(&self, f: impl Fn(&Echange) -> bool) -> Vec<&Echange> {
         let mut v: Vec<&Echange> = self.echanges.values().filter(|e| f(e)).collect();
-        v.sort_by(|a, b| b.modifie.cmp(&a.modifie));
+        v.sort_by_key(|e| std::cmp::Reverse(e.modifie));
         v
     }
     pub fn devis_du_dossier(&self, dossier: &str) -> Vec<&Devis> {

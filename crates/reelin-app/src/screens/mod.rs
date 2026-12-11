@@ -1,0 +1,25 @@
+pub mod contacts;
+pub mod dialogues;
+pub mod dossiers;
+pub mod fiche_piste;
+pub mod journee;
+pub mod prospection;
+pub mod ventes;
+
+use crate::app::ReelinApp;
+use cleis_app::theme::*;
+use gpui_kit::prelude::*;
+use gpui_kit::{Div, div, px};
+
+/// Onglets prévus, pas encore construits (Achats, Pilotage).
+pub fn a_venir(app: &ReelinApp, t: &Tokens) -> Div {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .child(crate::kit::heading(t, app.onglet.libelle()))
+        .child(crate::kit::faint(t, "Prochaine version"))
+}
