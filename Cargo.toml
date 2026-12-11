@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[workspace.dependencies]
+reelin-core = { path = "crates/reelin-core" }
+# Cleis, figé sur un commit et préparé par `outils/preparer-cleis.sh` (D-08, D-31).
+cleis-core = { path = "vendor/cleis/crates/cleis-core" }
+cleis-store = { path = "vendor/cleis/crates/cleis-store" }
+cleis-app = { path = "vendor/cleis/crates/cleis-app" }
+gpui-kit = { version = "=0.11.0", features = ["syntect"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Comme Cleis : le chiffrement reste rapide en mode debug.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.craft-video]
+opt-level = 3
+[profile.dev.package.craft-audio]
+opt-level = 3
+[profile.dev.package.craft-media]
+opt-level = 3
+[profile.dev.package.cleis-media]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

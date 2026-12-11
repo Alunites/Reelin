@@ -1,0 +1,431 @@
+//! Les règles mécaniques, tenues par le code et non par le LLM.
+
+use crate::model::*;
+use crate::{Base, Refus};
+
+/// NOM en majuscules.
+pub fn nom(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_uppercase()
+}
+
+/// Prénom : initiale en majuscule à chaque partie (Jean-Pierre, Anne Marie).
+pub fn prenom(s: &str) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    let mut debut = true;
+    for c in s.chars() {
+        if debut {
+            out.extend(c.to_uppercase());
+        } else {
+            out.extend(c.to_lowercase());
+        }
+        debut = c == ' ' || c == '-';
+    }
+    out
+}
+
+/// Une personne n'est jamais suivie pour deux marques à la fois ; une personne opposée ne
+/// reçoit plus de piste.
+pub fn peut_ouvrir_piste(
+    b: &Base,
+    personne: &str,
+    marque: &str,
+    sauf: Option<&str>,
+) -> Result<(), Refus> {
+    let p = b.personnes.get(personne).ok_or(Refus::Introuvable)?;
+    if p.opposee.is_some() {
+        return Err(Refus::NePlusContacter);
+    }
+    if let Some(autre) = b.pistes.values().find(|l| {
+        l.personne == personne
+            && l.statut.ouverte()
+            && l.marque != marque
+            && Some(l.id.as_str()) != sauf
+    }) {
+        return Err(Refus::AutreMarque(b.nom_marque(&autre.marque)));
+    }
+    Ok(())
+}
+
+/// Prochain numéro de dossier : au moins le premier réglé, après le plus haut déjà donné.
+pub fn prochain_numero(b: &Base) -> u32 {
+    let max = b.dossiers.values().map(|d| d.numero).max().unwrap_or(0);
+    b.reglages.premier_dossier.max(max + 1)
+}
+
+/// Le premier numéro ne descend jamais sous un numéro déjà donné (D-26).
+pub fn premier_numero_possible(b: &Base, n: u32) -> Result<(), Refus> {
+    if n == 0 {
+        return Err(Refus::Champ("Le numéro doit être positif.".into()));
+    }
+    if let Some(max) = b.dossiers.values().map(|d| d.numero).max()
+        && n <= max
+    {
+        return Err(Refus::NumeroTropBas(max + 1));
+    }
+    Ok(())
+}
+
+/// `DE-2026-0001`, suite continue par année.
+pub fn prochain_devis(b: &Base, annee: &str) -> String {
+    let prefixe = format!("DE-{annee}-");
+    let max = b
+        .devis
+        .values()
+        .filter_map(|d| d.numero.strip_prefix(&prefixe)?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{prefixe}{:04}", max + 1)
+}
+
+/// Jour civil (UTC) d'un instant en millisecondes : `AAAA-MM-JJ`.
+pub fn jour_de(ms: i64) -> String {
+    let (y, m, d) = civil(ms.div_euclid(86_400_000));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Jours depuis 1970 → (année, mois, jour), algorithme de Howard Hinnant.
+pub fn civil(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// `AAAA-MM-JJ` → jours depuis 1970.
+pub fn jours(date: &str) -> Option<i64> {
+    let mut it = date.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// « 11 déc. » ou « 11 déc. 2025 » si l'année diffère.
+pub fn date_courte(date: &str, annee_courante: i64) -> String {
+    const MOIS: [&str; 12] = [
+        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+        "déc.",
+    ];
+    let Some(j) = jours(date) else {
+        return date.to_owned();
+    };
+    let (y, m, d) = civil(j);
+    if y == annee_courante {
+        format!("{d} {}", MOIS[m as usize - 1])
+    } else {
+        format!("{d} {} {y}", MOIS[m as usize - 1])
+    }
+}
+
+/// Ce qui est à faire aujourd'hui ou en retard, pour une personne (ou toute l'équipe).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Piste { piste: String, retard: i64 },
+    Devis { devis: String, jours: i64 },
+    Dossier { dossier: String, retard: i64 },
+}
+
+pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<&str>) -> Vec<Action> {
+    let today = jours(aujourdhui).unwrap_or(0);
+    let mien = |r: &str| responsable.is_none_or(|x| x == r);
+    let mut out = vec![];
+    for l in b.pistes.values() {
+        if !l.statut.ouverte() || !mien(&l.responsable) {
+            continue;
+        }
+        if b.personnes
+            .get(&l.personne)
+            .is_some_and(|p| p.opposee.is_some())
+        {
+            continue;
+        }
+        if let Some(e) = l.echeance.as_deref().and_then(jours)
+            && e <= today
+        {
+            out.push(Action::Piste {
+                piste: l.id.clone(),
+                retard: today - e,
+            });
+        }
+    }
+    for d in b.dossiers.values() {
+        if !mien(&d.responsable) || matches!(d.etape, Etape::Paye | Etape::Perdu) {
+            continue;
+        }
+        if let Some(e) = d.echeance.as_deref().and_then(jours)
+            && e <= today
+        {
+            out.push(Action::Dossier {
+                dossier: d.id.clone(),
+                retard: today - e,
+            });
+        }
+        for dv in b
+            .devis
+            .values()
+            .filter(|v| v.dossier == d.id && v.etat == EtatDevis::Envoye)
+        {
+            if let Some(j) = jours(&dv.date)
+                && today - j >= 7
+            {
+                out.push(Action::Devis {
+                    devis: dv.id.clone(),
+                    jours: today - j,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Sociétés clientes sans devis signé ni échange depuis `dormant_jours` (D-07).
+pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
+    let today = jours(aujourdhui).unwrap_or(0);
+    let limite = today - b.reglages.dormant_jours as i64;
+    b.societes
+        .values()
+        .filter(|s| s.client)
+        .filter(|s| {
+            let dossiers: Vec<&Dossier> = b
+                .dossiers
+                .values()
+                .filter(|d| d.societe.as_deref() == Some(s.id.as_str()))
+                .collect();
+            let en_cours = dossiers.iter().any(|d| {
+                matches!(
+                    d.etape,
+                    Etape::AvantVente | Etape::Signe | Etape::Production
+                )
+            });
+            let dernier = dossiers
+                .iter()
+                .flat_map(|d| {
+                    b.echanges
+                        .values()
+                        .filter(move |e| e.dossier.as_deref() == Some(d.id.as_str()))
+                        .filter_map(|e| jours(&e.date))
+                })
+                .max()
+                .unwrap_or(i64::MIN);
+            !en_cours && dernier < limite
+        })
+        .map(|s| s.id.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> (Base, String, String, String) {
+        let mut b = Base::default();
+        let m1 = b.enregistrer_marque(
+            Marque {
+                nom: "Alunites".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let m2 = b.enregistrer_marque(
+            Marque {
+                nom: "Cadence".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let p = b
+            .enregistrer_personne(
+                Personne {
+                    prenom: "claire".into(),
+                    nom: "Duval".into(),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        (b, m1, m2, p)
+    }
+
+    #[test]
+    fn noms() {
+        assert_eq!(nom(" de  la Tour "), "DE LA TOUR");
+        assert_eq!(prenom("jean-pierre"), "Jean-Pierre");
+        assert_eq!(prenom("ANNE marie"), "Anne Marie");
+    }
+
+    #[test]
+    fn une_personne_une_marque() {
+        let (mut b, m1, m2, p) = base();
+        let l = b
+            .nouvelle_piste(
+                Piste {
+                    personne: p.clone(),
+                    marque: m1.clone(),
+                    ..Default::default()
+                },
+                2,
+            )
+            .unwrap();
+        let err = b
+            .nouvelle_piste(
+                Piste {
+                    personne: p.clone(),
+                    marque: m2.clone(),
+                    ..Default::default()
+                },
+                3,
+            )
+            .unwrap_err();
+        assert_eq!(err, Refus::AutreMarque("Alunites".into()));
+        b.changer_statut(&l, Statut::Perdue, 4).unwrap();
+        assert!(
+            b.nouvelle_piste(
+                Piste {
+                    personne: p.clone(),
+                    marque: m2,
+                    ..Default::default()
+                },
+                5
+            )
+            .is_ok()
+        );
+        // Rouvrir la première piste tomberait sur l'autre marque.
+        assert!(b.changer_statut(&l, Statut::Invitee, 6).is_err());
+        assert_eq!(b.personnes[&p].nom, "DUVAL");
+        assert_eq!(b.personnes[&p].prenom, "Claire");
+    }
+
+    #[test]
+    fn ne_plus_contacter_definitif() {
+        let (mut b, m1, _, p) = base();
+        let l = b
+            .nouvelle_piste(
+                Piste {
+                    personne: p.clone(),
+                    marque: m1.clone(),
+                    ..Default::default()
+                },
+                2,
+            )
+            .unwrap();
+        b.ne_plus_contacter(&p, 3).unwrap();
+        assert_eq!(b.pistes[&l].statut, Statut::SansSuite);
+        assert_eq!(
+            b.nouvelle_piste(
+                Piste {
+                    personne: p.clone(),
+                    marque: m1,
+                    ..Default::default()
+                },
+                4
+            ),
+            Err(Refus::NePlusContacter)
+        );
+        let mut pers = b.personnes[&p].clone();
+        pers.opposee = None;
+        b.enregistrer_personne(pers, 5).unwrap();
+        assert!(b.personnes[&p].opposee.is_some());
+        assert!(b.changer_statut(&l, Statut::Invitee, 6).is_err());
+    }
+
+    #[test]
+    fn numeros_de_dossier() {
+        let mut b = Base::default();
+        let a = b.ouvrir_dossier(Dossier::default(), None, 1).unwrap();
+        assert_eq!(b.dossiers[&a].numero, 6000);
+        let c = b.ouvrir_dossier(Dossier::default(), None, 2).unwrap();
+        assert_eq!(b.dossiers[&c].numero, 6001);
+        assert_eq!(
+            b.regler_premier_numero(6001, 3),
+            Err(Refus::NumeroTropBas(6002))
+        );
+        b.regler_premier_numero(6500, 3).unwrap();
+        let e = b.ouvrir_dossier(Dossier::default(), None, 4).unwrap();
+        assert_eq!(b.dossiers[&e].numero, 6500);
+        // Le numéro ne change jamais.
+        let mut d = b.dossiers[&a].clone();
+        d.numero = 1;
+        b.modifier_dossier(d, 5).unwrap();
+        assert_eq!(b.dossiers[&a].numero, 6000);
+    }
+
+    #[test]
+    fn devis_signe() {
+        let (mut b, m1, _, p) = base();
+        let s = b
+            .enregistrer_societe(
+                Societe {
+                    nom: "Atelier Lumen".into(),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        let mut pers = b.personnes[&p].clone();
+        pers.societe = Some(s.clone());
+        b.enregistrer_personne(pers, 1).unwrap();
+        let l = b
+            .nouvelle_piste(
+                Piste {
+                    personne: p.clone(),
+                    marque: m1,
+                    ..Default::default()
+                },
+                2,
+            )
+            .unwrap();
+        let d = b
+            .ouvrir_dossier(
+                Dossier {
+                    titre: "Campagne".into(),
+                    ..Default::default()
+                },
+                Some(&l),
+                3,
+            )
+            .unwrap();
+        assert_eq!(b.dossiers[&d].societe.as_deref(), Some(s.as_str()));
+        assert_eq!(b.pistes[&l].statut, Statut::Devis);
+        let v1 = b.nouveau_devis(&d, 4).unwrap();
+        let v2 = b.nouveau_devis(&d, 5).unwrap();
+        assert_ne!(b.devis[&v1].numero, b.devis[&v2].numero);
+        b.changer_etat_devis(&v1, EtatDevis::Envoye, 6).unwrap();
+        assert_eq!(
+            b.modifier_devis(b.devis[&v1].clone(), 7),
+            Err(Refus::DevisFige)
+        );
+        b.changer_etat_devis(&v2, EtatDevis::Envoye, 8).unwrap();
+        assert_eq!(b.devis[&v1].etat, EtatDevis::Remplace);
+        b.changer_etat_devis(&v2, EtatDevis::Signe, 9).unwrap();
+        assert_eq!(b.dossiers[&d].etape, Etape::Signe);
+        assert!(b.societes[&s].client);
+        assert_eq!(b.pistes[&l].statut, Statut::Gagnee);
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(jour_de(0), "1970-01-01");
+        assert_eq!(
+            jours("2026-12-11").map(|j| jour_de(j * 86_400_000)),
+            Some("2026-12-11".into())
+        );
+        assert_eq!(date_courte("2026-12-04", 2026), "4 déc.");
+        assert_eq!(date_courte("2025-03-12", 2026), "12 mars 2025");
+    }
+}

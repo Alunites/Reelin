@@ -1,0 +1,77 @@
+diff --git a/crates/cleis-core/src/lib.rs b/crates/cleis-core/src/lib.rs
+index 4df5e59..a5e0b03 100644
+--- a/crates/cleis-core/src/lib.rs
++++ b/crates/cleis-core/src/lib.rs
+@@ -74,6 +74,15 @@ pub const RECORD_KINDS: &[&str] = &[
+     "bspace",
+ ];
+ 
++/// Reelin (an app of the same organization) keeps its own kinds, all named `r.…`; the server and
++/// the store carry them sealed like the others. Reelin patch, proposed to Cleis.
++pub fn is_record_kind(kind: &str) -> bool {
++    RECORD_KINDS.contains(&kind)
++        || kind.strip_prefix("r.").is_some_and(|k| {
++            !k.is_empty() && k.len() <= 32 && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
++        })
++}
++
+ pub use column::{ColumnDef, ColumnKind, ColumnScope, Value};
+ pub use contact::{Address, Contact, Labeled, PartialDate};
+ pub use entry::{Entry, LinkedApp, SignIn, Subscription};
+diff --git a/crates/cleis-server/src/api.rs b/crates/cleis-server/src/api.rs
+index 534e171..1145f2a 100644
+--- a/crates/cleis-server/src/api.rs
++++ b/crates/cleis-server/src/api.rs
+@@ -2379,7 +2379,7 @@ async fn push(
+         let refuse = |refused: &mut Vec<(String, String)>| {
+             refused.push((row.kind.clone(), row.id.clone()));
+         };
+-        if !cleis_core::RECORD_KINDS.contains(&row.kind.as_str())
++        if !cleis_core::is_record_kind(&row.kind)
+             || !has_key(&conn, row.space, caller.id)?
+             || key_gen(&conn, row.space)? != Some(row.key_gen)
+         {
+diff --git a/crates/cleis-store/src/lib.rs b/crates/cleis-store/src/lib.rs
+index 872042e..ca1012f 100644
+--- a/crates/cleis-store/src/lib.rs
++++ b/crates/cleis-store/src/lib.rs
+@@ -967,6 +967,26 @@ impl Vault {
+         self.purge(kind, &format!("{id}-{space}"))
+     }
+ 
++    /// Reelin (patch proposed to Cleis): a record of one of its `r.…` kinds, sealed in its space.
++    pub fn put_reelin<T: Serialize>(
++        &self,
++        kind: &str,
++        id: &str,
++        space: SpaceId,
++        updated: i64,
++        value: &T,
++    ) -> Result<()> {
++        debug_assert!(cleis_core::is_record_kind(kind) && kind.starts_with("r."));
++        self.put(kind, id, space, updated, value)
++    }
++    /// Every record of a Reelin kind this vault opens.
++    pub fn reelin<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
++        self.load_all(kind, false)
++    }
++    pub fn purge_reelin(&self, kind: &str, id: &str) -> Result<bool> {
++        self.purge(kind, id)
++    }
++
+     /// An organization's mailbox of contacts (mockup 69d), in its admins' space.
+     pub fn put_mailbox(&self, m: &cleis_core::mailbox::Mailbox) -> Result<()> {
+         self.put(
+diff --git a/crates/cleis-store/src/org.rs b/crates/cleis-store/src/org.rs
+index 368bbb8..a2ac77d 100644
+--- a/crates/cleis-store/src/org.rs
++++ b/crates/cleis-store/src/org.rs
+@@ -253,7 +253,7 @@ impl Vault {
+                     |x| x.get(0),
+                 )
+                 .optional()?;
+-            if gen_here != Some(r.key_gen) || !cleis_core::RECORD_KINDS.contains(&r.kind.as_str()) {
++            if gen_here != Some(r.key_gen) || !cleis_core::is_record_kind(&r.kind) {
+                 continue;
+             }
+             let local: Option<(i64, i64)> = self

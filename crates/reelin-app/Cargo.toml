@@ -1,0 +1,28 @@
+[package]
+name = "reelin-app"
+description = "Reelin : l'app (GPUI), cliente du serveur de Cleis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "reelin"
+
+[[bin]]
+name = "reelin"
+path = "src/main.rs"
+
+[dependencies]
+reelin-core.workspace = true
+cleis-core.workspace = true
+cleis-store.workspace = true
+cleis-app.workspace = true
+gpui-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+directories = "6"
+
+[lints]
+workspace = true
