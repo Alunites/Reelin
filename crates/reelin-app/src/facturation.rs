@@ -70,7 +70,11 @@ pub fn ouvrir<V: 'static>(
 /// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
 pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
     cleis.update(cx, |app, cx| {
-        if let Some(s) = app.session() {
+        // Les réglages de facturation sont une page des Réglages de Cleis : montrés ici.
+        let reglages = app
+            .session()
+            .is_some_and(|s| s.tab == Tab::Settings && s.settings_page == "Billing");
+        if !reglages && let Some(s) = app.session() {
             s.tab = Tab::Billing;
         }
         app.ensure_billing(window, cx);
@@ -78,7 +82,40 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
         let Some(s) = app.session() else {
             return div().into_any_element();
         };
-        let page = reelin_socle::screens::billing::page(s, &t, window, cx);
+        let page = if reglages {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div().px(gpui_kit::px(24.)).pt(gpui_kit::px(16.)).child(
+                        reelin_socle::ui::button(
+                            "bill-retour",
+                            &t,
+                            reelin_socle::ui::BtnKind::Ghost,
+                            false,
+                        )
+                        .child("‹ Facturation")
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Some(s) = app.session() {
+                                s.tab = Tab::Billing;
+                            }
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .child(
+                    div()
+                        .id("bill-reglages")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(reelin_socle::screens::bill_rates::settings_page(s, &t, cx)),
+                )
+                .into_any_element()
+        } else {
+            reelin_socle::screens::billing::page(s, &t, window, cx).into_any_element()
+        };
         let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
         if !s.billing.ui.boxes.want.borrow().is_empty() {
             cx.notify();
@@ -97,6 +134,7 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
 pub fn aller(cleis: &Entity<CleisApp>, view: View, cx: &mut gpui_kit::App) {
     cleis.update(cx, |app, cx| {
         if let Some(s) = app.session() {
+            s.tab = Tab::Billing;
             s.billing.ui.view = view;
         }
         cx.notify();

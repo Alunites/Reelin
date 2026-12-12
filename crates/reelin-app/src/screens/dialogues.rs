@@ -326,63 +326,149 @@ pub fn render(
             }
             ("Propositions à valider", c, 620.)
         }
-        Dialogue::Reglages { premier, erreur } => {
-            let deja = app.base.dossiers.values().map(|d| d.numero).max();
-            let c = div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(kit::label(t, "Premier numéro de dossier"))
-                .child(
+        Dialogue::Societe { champs, erreur, .. } => {
+            let mut c = div().flex().flex_col().gap(px(8.));
+            for (k, e) in champs {
+                let lib = match *k {
+                    "nom" => "Nom",
+                    "ville" => "Ville",
+                    "secteur" => "Secteur",
+                    "siren" => "SIREN",
+                    "site" => "Site",
+                    _ => "Note",
+                };
+                c = c.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .w(px(90.))
+                                .text_size(TEXT_SM)
+                                .text_color(t.text_muted)
+                                .child(lib),
+                        )
+                        .child(div().flex_1().child(Input::new(e))),
+                );
+            }
+            c = c
+                .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
+                .child(pied(t, cx, "Enregistrer", |this, _, cx| {
+                    this.enregistrer_societe(cx)
+                }));
+            ("Société", c, 460.)
+        }
+        Dialogue::Reglages {
+            premier,
+            dormant,
+            moi,
+            marques,
+            nouvelle,
+            erreur,
+        } => {
+            let ligne = |label: &str,
+                         aide: &'static str,
+                         champ: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
+                         w: f32| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rg-{label}")))
+                            .w(px(170.))
+                            .text_size(TEXT_SM)
+                            .text_color(t.text_muted)
+                            .tooltip(ui::tip(aide))
+                            .child(label.to_owned()),
+                    )
+                    .child(div().w(px(w)).child(Input::new(champ)))
+            };
+            let mut mq = div().flex().flex_col().gap(px(6.));
+            for (id, champ) in marques {
+                let couleur = app
+                    .base
+                    .marques
+                    .get(id)
+                    .map(|m| m.couleur.clone())
+                    .unwrap_or_default();
+                mq = mq.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().w(px(120.)).child(Input::new(premier)))
                         .child(
                             div()
-                                .id("premier-aide")
-                                .tooltip(ui::tip(
-                                    "Réglé à la mise en service ; jamais sous un numéro déjà donné",
-                                ))
-                                .child(kit::faint(
-                                    t,
-                                    match deja {
-                                        Some(n) => format!("plus haut déjà donné : {n}"),
-                                        None => "aucun dossier encore".into(),
-                                    },
-                                )),
-                        ),
-                )
-                .child(kit::label(t, "Client dormant après"))
-                .child(kit::faint(
-                    t,
-                    format!("{} jours sans affaire", app.base.reglages.dormant_jours),
+                                .size(px(10.))
+                                .rounded_full()
+                                .bg(kit::brand_color(t, &couleur)),
+                        )
+                        .child(div().flex_1().child(Input::new(champ))),
+                );
+            }
+            mq = mq.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().size(px(10.)))
+                    .child(div().flex_1().child(Input::new(nouvelle))),
+            );
+            let c = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(kit::label(t, "Moi"))
+                .child(ligne(
+                    "Prénom",
+                    "Le nom affiché pour vos actions, sur ce poste",
+                    moi,
+                    200.,
                 ))
+                .child(kit::label(t, "Dossiers"))
+                .child(ligne(
+                    "Premier numéro",
+                    "Réglé à la mise en service ; jamais sous un numéro déjà donné",
+                    premier,
+                    120.,
+                ))
+                .child(ligne(
+                    "Client dormant après",
+                    "Jours sans affaire avant de repasser en prospection",
+                    dormant,
+                    120.,
+                ))
+                .child(kit::label(t, "Marques"))
+                .child(mq)
+                .child(
+                    clic(
+                        crate::app::bouton("rg-fact", t, BtnKind::Ghost, "Réglages de facturation"),
+                        cx,
+                        |this, _, cx| {
+                            this.dialogue = None;
+                            this.onglet = crate::app::Onglet::Ventes;
+                            if let Some(c) = this.cleis.clone() {
+                                c.update(cx, |app, cx| {
+                                    if let Some(s) = app.session() {
+                                        s.tab = reelin_socle::app::Tab::Settings;
+                                        s.settings_page = "Billing";
+                                    }
+                                    cx.notify();
+                                });
+                            }
+                        },
+                    )
+                    .tooltip(ui::tip(
+                        "Entreprise, SIREN, TVA, IBAN, numérotation des pièces, mentions",
+                    )),
+                )
                 .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
                 .child(pied(t, cx, "Enregistrer", |this, _, cx| {
-                    let Some(Dialogue::Reglages { premier, .. }) = &this.dialogue else {
-                        return;
-                    };
-                    let v = premier.read(cx).value().trim().to_string();
-                    let r = match v.parse::<u32>() {
-                        Ok(n) if n == this.base.reglages.premier_dossier => Ok(()),
-                        Ok(n) => this.base.regler_premier_numero(n, maintenant()),
-                        Err(_) => Err(reelin_core::Refus::Champ("Un nombre entier.".into())),
-                    };
-                    match r {
-                        Ok(()) => {
-                            this.enregistrer();
-                            this.dialogue = None;
-                        }
-                        Err(e) => {
-                            if let Some(Dialogue::Reglages { erreur, .. }) = &mut this.dialogue {
-                                *erreur = Some(e.to_string());
-                            }
-                        }
-                    }
+                    this.enregistrer_reglages(cx)
                 }));
-            ("Réglages", c, 420.)
+            ("Réglages", c, 480.)
         }
     };
     Some(
@@ -569,7 +655,7 @@ fn valider(this: &mut ReelinApp, i: usize, cx: &mut Context<ReelinApp>) {
     cx.notify();
 }
 
-fn choisir_fichier(cx: &mut Context<ReelinApp>) {
+pub fn choisir_fichier(cx: &mut Context<ReelinApp>) {
     let rx = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,

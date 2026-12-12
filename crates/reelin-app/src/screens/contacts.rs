@@ -1,12 +1,13 @@
-//! Contacts : les sociétés et leurs personnes (prospects compris, D-04).
+//! Contacts : les sociétés et leurs personnes (prospects compris), filtrées et triées ; une
+//! société se modifie d'un clic sur son nom, une personne ouvre sa fiche de piste.
 
-use crate::app::ReelinApp;
+use crate::app::{FiltreContacts, ReelinApp, TriContacts};
 use crate::kit::{self, clic};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
 use reelin_socle::theme::*;
-use reelin_socle::ui::{self, Tone, W_MEDIUM};
+use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
 
 pub fn render(
     app: &mut ReelinApp,
@@ -14,34 +15,62 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
-    let q = app.recherche.read(cx).value().to_lowercase();
-    let mut societes: Vec<_> = app.base.societes.values().cloned().collect();
-    societes.sort_by_key(|a| a.nom.to_lowercase());
-    let side = kit::sidebar(t)
-        .child(kit::side_item(
+    let fold = cleis_core::text::fold;
+    let q = fold(app.recherche.read(cx).value().trim());
+    let tous: Vec<reelin_core::Societe> = app.base.societes.values().cloned().collect();
+    let n_clients = tous.iter().filter(|s| s.client).count();
+    let mut side = kit::sidebar(t);
+    for (id, f, lib, n) in [
+        (
             "c-toutes",
-            t,
+            FiltreContacts::Toutes,
             "Toutes les sociétés",
-            Some(societes.len().to_string()),
-            None,
-            true,
-        ))
-        .child(kit::side_item(
-            "c-clients",
+            tous.len(),
+        ),
+        ("c-clients", FiltreContacts::Clients, "Clients", n_clients),
+        (
+            "c-prospects",
+            FiltreContacts::Prospects,
+            "Prospects",
+            tous.len() - n_clients,
+        ),
+    ] {
+        let item = kit::side_item(
+            id,
             t,
-            "Clients",
-            Some(societes.iter().filter(|s| s.client).count().to_string()),
+            lib,
+            Some(n.to_string()),
             None,
-            false,
-        ))
-        .child(kit::side_item(
-            "c-personnes",
-            t,
-            "Personnes",
-            Some(app.base.personnes.len().to_string()),
-            None,
-            false,
-        ));
+            app.filtre_contacts == f,
+        );
+        side = side.child(clic(item, cx, move |this, _, _| this.filtre_contacts = f));
+    }
+    side = side.child(kit::side_title(t, "Trier par"));
+    for (id, tri, lib) in [
+        ("t-nom", TriContacts::Nom, "Nom"),
+        ("t-ville", TriContacts::Ville, "Ville"),
+        ("t-secteur", TriContacts::Secteur, "Secteur"),
+        ("t-recents", TriContacts::Recents, "Modifiées récemment"),
+    ] {
+        let item = kit::side_item(id, t, lib, None, None, app.tri_contacts == tri);
+        side = side.child(clic(item, cx, move |this, _, _| this.tri_contacts = tri));
+    }
+
+    let mut societes: Vec<reelin_core::Societe> = tous
+        .into_iter()
+        .filter(|s| match app.filtre_contacts {
+            FiltreContacts::Toutes => true,
+            FiltreContacts::Clients => s.client,
+            FiltreContacts::Prospects => !s.client,
+        })
+        .collect();
+    match app.tri_contacts {
+        TriContacts::Nom => societes.sort_by_key(|s| fold(&s.nom)),
+        TriContacts::Ville => societes.sort_by_key(|s| (fold(&s.ville), fold(&s.nom))),
+        TriContacts::Secteur => societes.sort_by_key(|s| (fold(&s.secteur), fold(&s.nom))),
+        TriContacts::Recents => societes.sort_by_key(|s| std::cmp::Reverse(s.modifie)),
+    }
+
     let mut liste = div()
         .id("contacts-liste")
         .flex_1()
@@ -52,51 +81,64 @@ pub fn render(
         .gap(px(10.))
         .px(px(24.))
         .pb(px(24.));
+    let mut n_montrees = 0;
     for s in societes {
-        let personnes: Vec<_> = app
+        let texte_s = fold(&format!("{} {} {}", s.nom, s.ville, s.secteur));
+        let personnes: Vec<reelin_core::Personne> = app
             .base
             .personnes
             .values()
             .filter(|p| p.societe.as_deref() == Some(s.id.as_str()))
             .filter(|p| {
-                q.trim().is_empty()
-                    || format!("{} {} {}", s.nom, p.nom_complet(), p.poste)
-                        .to_lowercase()
-                        .contains(q.trim())
+                q.is_empty()
+                    || texte_s.contains(&q)
+                    || fold(&format!("{} {} {}", p.nom_complet(), p.poste, p.email)).contains(&q)
             })
             .cloned()
             .collect();
-        if personnes.is_empty() && !(q.trim().is_empty() || s.nom.to_lowercase().contains(q.trim()))
-        {
+        if !q.is_empty() && personnes.is_empty() && !texte_s.contains(&q) {
             continue;
         }
+        n_montrees += 1;
+        let sid = s.id.clone();
+        let entete = div()
+            .id(SharedString::from(format!("cs-{}", s.id)))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .h(px(40.))
+            .bg(t.surface_active)
+            .hover(|d| d.bg(t.surface_hover))
+            .tooltip(ui::tip("Modifier la société"))
+            .child(div().font_weight(W_MEDIUM).child(s.nom.clone()))
+            .child(kit::faint(
+                t,
+                [s.ville.as_str(), s.secteur.as_str()]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            ))
+            .child(div().flex_1())
+            .when(!s.siren.is_empty(), |d| {
+                d.child(kit::faint(t, format!("SIREN {}", s.siren)))
+            })
+            .child(ui::chip(
+                t,
+                if s.client { Tone::Ok } else { Tone::Neutral },
+                if s.client { "Client" } else { "Prospect" },
+                false,
+            ));
         let mut bloc = div()
+            .flex_shrink_0()
             .border_1()
             .border_color(t.line)
             .rounded(RADIUS_LG)
             .overflow_hidden()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(14.))
-                    .h(px(40.))
-                    .bg(t.surface_active)
-                    .child(div().font_weight(W_MEDIUM).child(s.nom.clone()))
-                    .child(kit::faint(
-                        t,
-                        [s.ville.as_str(), s.secteur.as_str()]
-                            .into_iter()
-                            .filter(|x| !x.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    ))
-                    .child(div().flex_1())
-                    .when(s.client, |d| {
-                        d.child(ui::chip(t, Tone::Ok, "Client", false))
-                    }),
-            );
+            .child(clic(entete, cx, move |this, window, cx| {
+                this.dialogue_societe(&sid, window, cx)
+            }));
         for p in personnes {
             let piste = app
                 .base
@@ -149,6 +191,10 @@ pub fn render(
         }
         liste = liste.child(bloc);
     }
+    if n_montrees == 0 {
+        liste = liste.child(kit::faint(t, "Aucune société ne correspond."));
+    }
+
     div().size_full().flex().child(side).child(
         div()
             .flex_1()
@@ -164,7 +210,40 @@ pub fn render(
                     .pt(px(20.))
                     .pb(px(16.))
                     .child(kit::heading(t, "Contacts"))
-                    .child(div().w(px(240.)).child(Input::new(&app.recherche))),
+                    .child(ui::chip(
+                        t,
+                        Tone::Neutral,
+                        format!("{n_montrees} sociétés"),
+                        false,
+                    ))
+                    .child(div().w(px(240.)).child(Input::new(&app.recherche)))
+                    .child(div().flex_1())
+                    .child(
+                        clic(
+                            crate::app::bouton("c-import", t, BtnKind::Default, "Importer"),
+                            cx,
+                            |this, window, cx| {
+                                this.dialogue_coller(window, cx);
+                                crate::screens::dialogues::choisir_fichier(cx);
+                            },
+                        )
+                        .tooltip(ui::tip(
+                            "Fichier Excel ou CSV : chaque personne est relue avant d'entrer",
+                        )),
+                    )
+                    .child(
+                        clic(
+                            crate::app::bouton("c-export", t, BtnKind::Default, "Exporter"),
+                            cx,
+                            |_, _, cx| crate::export::choisir_et_exporter(cx),
+                        )
+                        .tooltip(ui::tip("Les pistes et leurs personnes, en Excel ou en CSV")),
+                    )
+                    .child(clic(
+                        crate::app::bouton("c-new", t, BtnKind::Primary, "Nouvelle piste"),
+                        cx,
+                        |this, window, cx| this.dialogue_nouvelle_piste(window, cx),
+                    )),
             )
             .child(liste),
     )

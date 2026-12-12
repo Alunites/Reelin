@@ -147,6 +147,14 @@ pub fn render(
         .child(div().flex_1())
         .child(
             clic(
+                ui::icon_button("p-export", t, "download", false),
+                cx,
+                |_, _, cx| crate::export::choisir_et_exporter(cx),
+            )
+            .tooltip(ui::tip("Exporter les pistes en Excel ou en CSV")),
+        )
+        .child(
+            clic(
                 crate::app::bouton("coller", t, BtnKind::Default, "Propositions"),
                 cx,
                 |this, window, cx| this.dialogue_coller(window, cx),
@@ -174,13 +182,17 @@ pub fn render(
         .flex_col()
         .child(header)
         .child(div().flex_1().min_h_0().flex().flex_col().child(corps));
-    let mut row = div().size_full().flex().child(side).child(center);
-    if let Some(p) = app.piste.clone()
-        && app.base.pistes.contains_key(&p)
+    let row = div().size_full().flex().child(side);
+    match app
+        .piste
+        .clone()
+        .filter(|p| app.base.pistes.contains_key(p))
     {
-        row = row.child(super::fiche_piste::panel(app, t, &p, false, window, cx));
+        Some(p) if app.fiche.is_some() => {
+            row.child(super::fiche_piste::centre(app, t, &p, window, cx))
+        }
+        _ => row.child(center),
     }
-    row
 }
 
 fn toggle(id: &'static str, t: &Tokens, label: &str, on: bool) -> gpui_kit::Stateful<Div> {

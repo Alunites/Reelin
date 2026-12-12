@@ -30,6 +30,7 @@ shot() { # nom, arguments…
 }
 for theme in ${THEMES:-dark}; do
   shot "journee-$theme" --tab journee --theme $theme
+  shot "fiche-$theme" --tab prospection --menu fiche --theme $theme
   shot "prospection-$theme" --tab prospection --theme $theme
   shot "dossier-$theme" --tab dossiers --theme $theme
   shot "achats-$theme" --tab achats --theme $theme
@@ -41,6 +42,7 @@ for theme in ${THEMES:-dark}; do
   shot "ventes-$theme" --tab ventes --theme $theme
   shot "nouvelle-piste-$theme" --tab prospection --menu nouvelle-piste --theme $theme
   shot "coller-$theme" --tab prospection --menu coller --theme $theme
+  shot "reglages-$theme" --tab journee --menu reglages --theme $theme
 done
 if [ ${#failed[@]} -gt 0 ]; then echo "Échecs : ${failed[*]}"; exit 1; fi
 echo "Captures dans $out"

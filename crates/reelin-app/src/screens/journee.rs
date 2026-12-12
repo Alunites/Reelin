@@ -244,13 +244,17 @@ pub fn render(
                 .child(liste),
         );
 
-    let mut row = div().size_full().flex().child(side).child(center);
-    if let Some(p) = app.piste.clone()
-        && app.base.pistes.contains_key(&p)
+    let row = div().size_full().flex().child(side);
+    match app
+        .piste
+        .clone()
+        .filter(|p| app.base.pistes.contains_key(p))
     {
-        row = row.child(super::fiche_piste::panel(app, t, &p, true, window, cx));
+        Some(p) if app.fiche.is_some() => {
+            row.child(super::fiche_piste::centre(app, t, &p, window, cx))
+        }
+        _ => row.child(center),
     }
-    row
 }
 
 fn groupe(t: &Tokens, titre: &str, sous: &str, n: usize) -> Div {

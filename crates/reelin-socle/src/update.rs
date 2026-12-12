@@ -1,7 +1,7 @@
 //! Updates (D-74): the newest version published on GitHub. On Windows its installer (D-75) is
 //! downloaded, checked against its published checksum and started silently with `/UPDATE`: it
 //! asks this copy to quit (`--quit`), installs, then starts Cleis again. On a Mac (D-189) its
-//! disk image is downloaded and checked, its Cleis.app copied beside this one; once this copy
+//! disk image is downloaded and checked, its Reelin.app copied beside this one; once this copy
 //! has quit, a small helper puts it in its place and opens it. Downloaded by Cleis itself, it
 //! carries no quarantine mark: no "Open Anyway" again. Elsewhere the release page opens.
 //! Network and files: call off the interface thread.
@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 /// Where versions are published (public repository).
-const RELEASES: &str = "https://api.github.com/repos/matv-studio/Cleis/releases?per_page=30";
+const RELEASES: &str = "https://api.github.com/repos/Alunites/Reelin/releases?per_page=30";
 /// Looked again after this long while Cleis runs.
 pub const EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Largest download accepted.
@@ -45,7 +45,7 @@ pub fn current() -> &'static str {
 /// the release page opens instead).
 fn package_suffix() -> Option<&'static str> {
     if cfg!(all(windows, target_arch = "x86_64")) {
-        Some("-windows-x64-setup.exe")
+        Some("-windows-x64.exe")
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Some("-macos-apple-silicon.dmg")
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
@@ -111,7 +111,7 @@ pub fn pick(
                 let name = assets
                     .iter()
                     .filter_map(|a| a["name"].as_str())
-                    .find(|n| n.starts_with(&format!("Cleis-{v}-")) && n.ends_with(suffix))?;
+                    .find(|n| n.starts_with(&format!("Reelin-{v}-")) && n.ends_with(suffix))?;
                 Some(Package {
                     name: name.to_owned(),
                     url: url_of(name)?,
@@ -135,7 +135,7 @@ fn agent() -> ureq::Agent {
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .timeout_per_read(Some(Duration::from_secs(60)))
         .timeout_global(Some(Duration::from_secs(3600)))
-        .user_agent(concat!("Cleis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Reelin/", env!("CARGO_PKG_VERSION")))
         .build()
         .new_agent()
 }
@@ -200,16 +200,36 @@ pub fn install(r: &Release) -> Result<(), String> {
     if cfg!(target_os = "macos") {
         return replace_app(&data, &r.version);
     }
-    let path = std::env::temp_dir().join(format!("Cleis-{}-setup.exe", r.version));
-    std::fs::write(&path, &data).map_err(|e| format!("{}: {e}", path.display()))?;
-    std::process::Command::new(&path)
-        .args(["/S", "/UPDATE"])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("{}: {e}", path.display()))
+    replace_exe(&data, &r.version)
 }
 
-/// The `.app` folder this program runs from (`…/Cleis.app/Contents/MacOS/Cleis`).
+/// Reelin pour Windows est un seul programme : le nouveau est écrit à côté, puis un petit script
+/// attend que celui-ci se ferme, le remplace et relance Reelin.
+fn replace_exe(data: &[u8], version: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("no folder above reelin.exe")?;
+    let staged = dir.join(format!(".reelin-{version}.exe"));
+    std::fs::write(&staged, data).map_err(|e| format!("{}: {e}", staged.display()))?;
+    let script = std::env::temp_dir().join(format!("reelin-update-{version}.cmd"));
+    let q = |p: &std::path::Path| format!("\"{}\"", p.display());
+    let body = format!(
+        "@echo off\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\nmove /Y {new} {exe} >nul\r\nstart \"\" {exe}\r\ndel \"%~f0\"\r\n",
+        pid = std::process::id(),
+        new = q(&staged),
+        exe = q(&exe),
+    );
+    std::fs::write(&script, body).map_err(|e| format!("{}: {e}", script.display()))?;
+    std::process::Command::new("cmd")
+        .args(["/C", &script.display().to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("cmd: {e}"))
+}
+
+/// The `.app` folder this program runs from (`…/Reelin.app/Contents/MacOS/Cleis`).
 fn running_bundle() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     exe.ancestors()
@@ -232,19 +252,19 @@ fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
     }
 }
 
-/// D-189: the disk image's Cleis.app copied beside the running one (same volume, its signature
+/// D-189: the disk image's Reelin.app copied beside the running one (same volume, its signature
 /// kept by `ditto`) and checked; a helper waits for this copy to quit, swaps the two and opens
-/// the new one. A Cleis.app the user cannot write to (installed by another account): the error
+/// the new one. A Reelin.app the user cannot write to (installed by another account): the error
 /// says so, and the release page stays the way.
 fn replace_app(dmg: &[u8], version: &str) -> Result<(), String> {
     use std::ffi::OsStr;
-    let bundle = running_bundle().ok_or("Cleis does not run from a Cleis.app")?;
-    let parent = bundle.parent().ok_or("no folder above Cleis.app")?;
-    let staged = parent.join(format!(".Cleis-{version}.app"));
-    let work = std::env::temp_dir().join(format!("cleis-update-{version}"));
+    let bundle = running_bundle().ok_or("Reelin does not run from a Reelin.app")?;
+    let parent = bundle.parent().ok_or("no folder above Reelin.app")?;
+    let staged = parent.join(format!(".Reelin-{version}.app"));
+    let work = std::env::temp_dir().join(format!("reelin-update-{version}"));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let image = work.join("Cleis.dmg");
+    let image = work.join("Reelin.dmg");
     let mount = work.join("mount");
     std::fs::write(&image, dmg).map_err(|e| format!("{}: {e}", image.display()))?;
     std::fs::create_dir_all(&mount).map_err(|e| format!("{}: {e}", mount.display()))?;
@@ -263,7 +283,7 @@ fn replace_app(dmg: &[u8], version: &str) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&staged);
     let copied = run(
         "ditto",
-        &[mount.join("Cleis.app").as_os_str(), staged.as_os_str()],
+        &[mount.join("Reelin.app").as_os_str(), staged.as_os_str()],
     );
     let _ = run(
         "hdiutil",
@@ -289,7 +309,7 @@ fn replace_app(dmg: &[u8], version: &str) -> Result<(), String> {
     // The helper: once this copy is gone, the old app aside, the new one in its place, opened;
     // the old one deleted only then (kept if the swap fails).
     let q = |p: &std::path::Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
-    let old = parent.join(format!(".Cleis-old-{}.app", std::process::id()));
+    let old = parent.join(format!(".Reelin-old-{}.app", std::process::id()));
     let script = format!(
         "while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; \
          mv {app} {old} && mv {new} {app} && rm -rf {old}; open {app}",
@@ -317,11 +337,11 @@ mod tests {
         let v = tag.trim_start_matches('v');
         json!({
             "tag_name": tag, "prerelease": pre, "draft": draft,
-            "html_url": format!("https://github.com/matv-studio/Cleis/releases/tag/{tag}"),
+            "html_url": format!("https://github.com/Alunites/Reelin/releases/tag/{tag}"),
             "assets": [
-                {"name": format!("Cleis-{v}-abc1234-windows-x64-setup.exe"),
+                {"name": format!("Reelin-{v}-abc1234-windows-x64.exe"),
                  "browser_download_url": format!("https://example-dl.com/{v}.exe")},
-                {"name": format!("Cleis-{v}-abc1234-windows-x64-setup.exe.sha256"),
+                {"name": format!("Reelin-{v}-abc1234-windows-x64.exe.sha256"),
                  "browser_download_url": format!("https://example-dl.com/{v}.exe.sha256")},
             ]
         })
@@ -335,14 +355,14 @@ mod tests {
             rel("v0.2.5", false, false),
             rel("v0.4.0", false, true),
         ]);
-        let suffix = Some("-windows-x64-setup.exe");
+        let suffix = Some("-windows-x64.exe");
         let r = pick(&list, "0.2.0", true, suffix).unwrap();
         assert_eq!(r.version, "0.3.0");
         assert!(r.prerelease);
         assert_eq!(
             r.package,
             Some(Package {
-                name: "Cleis-0.3.0-abc1234-windows-x64-setup.exe".into(),
+                name: "Reelin-0.3.0-abc1234-windows-x64.exe".into(),
                 url: "https://example-dl.com/0.3.0.exe".into(),
                 sums: "https://example-dl.com/0.3.0.exe.sha256".into(),
             })
@@ -362,8 +382,8 @@ mod tests {
         let list = json!([{
             "tag_name": "v0.4.0", "prerelease": false, "draft": false, "html_url": "p",
             "assets": [
-                {"name": "Cleis-0.4.0-abc1234-macos-intel.dmg", "browser_download_url": "i"},
-                {"name": "Cleis-0.4.0-abc1234-macos-apple-silicon.dmg", "browser_download_url": "a"},
+                {"name": "Reelin-0.4.0-abc1234-macos-intel.dmg", "browser_download_url": "i"},
+                {"name": "Reelin-0.4.0-abc1234-macos-apple-silicon.dmg", "browser_download_url": "a"},
                 {"name": "SHA256SUMS", "browser_download_url": "s"},
             ]
         }]);
@@ -371,7 +391,7 @@ mod tests {
         assert_eq!(
             r.package,
             Some(Package {
-                name: "Cleis-0.4.0-abc1234-macos-apple-silicon.dmg".into(),
+                name: "Reelin-0.4.0-abc1234-macos-apple-silicon.dmg".into(),
                 url: "a".into(),
                 sums: "s".into(),
             })

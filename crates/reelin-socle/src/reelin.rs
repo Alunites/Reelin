@@ -111,3 +111,15 @@ impl CleisApp {
         Some((row, no))
     }
 }
+
+/// Le plus haut numéro de dossier déjà donné dans la facturation.
+pub fn plus_haut_numero(app: &mut CleisApp) -> Option<u32> {
+    let s = app.session()?;
+    crate::billing::projects(s)
+        .iter()
+        .filter_map(|p| match s.library.nodes.get(&p.page)?.cells.get("no") {
+            Some(Cell::Number(n)) => Some(*n as u32),
+            _ => None,
+        })
+        .max()
+}

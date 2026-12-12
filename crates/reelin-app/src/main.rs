@@ -64,9 +64,17 @@ fn main() {
             let opened = gpui_kit::open_window(opts, cx, move |window, cx| {
                 cx.new(|cx| ReelinApp::new(ouverture.clone(), window, cx))
             });
-            if let Err(e) = opened {
-                eprintln!("reelin: fenêtre : {e}");
-                cx.quit();
+            match opened {
+                Ok((h, v)) => {
+                    // La barre de menus du Mac (Préférences, Fichier, Affichage…).
+                    if cfg!(target_os = "macos") {
+                        cx.defer(move |cx| reelin_app::menu::install(cx, v, h));
+                    }
+                }
+                Err(e) => {
+                    eprintln!("reelin: fenêtre : {e}");
+                    cx.quit();
+                }
             }
             cx.activate(true);
         });

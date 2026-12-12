@@ -26,6 +26,7 @@ serde_json.workspace = true
 uuid.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"
+rust_xlsxwriter = { version = "0.105.0", default-features = false }
 
 [lints]
 workspace = true

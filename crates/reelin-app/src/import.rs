@@ -223,6 +223,7 @@ pub fn lire_fichier(chemin: &Path) -> anyhow::Result<Vec<Proposition>> {
     {
         Some("csv") | Some("txt") => {
             let texte = std::fs::read_to_string(chemin)?;
+            let texte = texte.trim_start_matches('\u{feff}');
             let sep = if texte
                 .lines()
                 .next()

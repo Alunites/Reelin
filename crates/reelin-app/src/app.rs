@@ -71,6 +71,22 @@ pub enum FiltreJour {
     Retard,
 }
 
+/// Contacts : quoi montrer, et dans quel ordre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FiltreContacts {
+    Toutes,
+    Clients,
+    Prospects,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriContacts {
+    Nom,
+    Ville,
+    Secteur,
+    Recents,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FiltrePistes {
     Toutes,
@@ -78,6 +94,54 @@ pub enum FiltrePistes {
     Marque(String),
     Dormants,
     Opposees,
+}
+
+/// La fiche d'une piste ouverte au centre : ce qui se modifie en place.
+pub struct Fiche {
+    pub piste: String,
+    pub action: Entity<InputState>,
+    pub echeance: Entity<InputState>,
+    pub poste: Entity<InputState>,
+    pub email: Entity<InputState>,
+    pub telephone: Entity<InputState>,
+    pub linkedin: Entity<InputState>,
+}
+
+/// `AAAA-MM-JJ` → `JJ/MM/AAAA`.
+pub fn date_fr(d: &str) -> String {
+    let p: Vec<&str> = d.split('-').collect();
+    if p.len() == 3 {
+        format!("{}/{}/{}", p[2], p[1], p[0])
+    } else {
+        d.to_owned()
+    }
+}
+
+/// `JJ/MM/AAAA`, `JJ/MM` (année en cours) ou `AAAA-MM-JJ` → `AAAA-MM-JJ`.
+pub fn lire_date(s: &str, annee: i64) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (y, m, d) = if s.contains('-') {
+        let p: Vec<&str> = s.split('-').collect();
+        (
+            p.first()?.parse::<i64>().ok()?,
+            p.get(1)?.parse::<u32>().ok()?,
+            p.get(2)?.parse::<u32>().ok()?,
+        )
+    } else {
+        let p: Vec<&str> = s.split(['/', '.']).collect();
+        let y = match p.get(2) {
+            Some(y) if y.len() == 2 => 2000 + y.parse::<i64>().ok()?,
+            Some(y) => y.parse().ok()?,
+            None => annee,
+        };
+        (y, p.get(1)?.parse().ok()?, p.first()?.parse().ok()?)
+    };
+    let txt = format!("{y:04}-{m:02}-{d:02}");
+    let j = reelin_core::rules::jours(&txt)?;
+    (reelin_core::rules::jour_de(j * 86_400_000) == txt).then_some(txt)
 }
 
 /// Le client d'un dossier : connu de la facturation, ou société de la prospection.
@@ -117,8 +181,17 @@ pub enum Dialogue {
         propositions: Vec<crate::import::Proposition>,
         rapport: Option<String>,
     },
+    Societe {
+        id: String,
+        champs: Vec<(&'static str, Entity<InputState>)>,
+        erreur: Option<String>,
+    },
     Reglages {
         premier: Entity<InputState>,
+        dormant: Entity<InputState>,
+        moi: Entity<InputState>,
+        marques: Vec<(String, Entity<InputState>)>,
+        nouvelle: Entity<InputState>,
         erreur: Option<String>,
     },
 }
@@ -137,12 +210,19 @@ pub struct ReelinApp {
     pub piste: Option<String>,
     pub recherche: Entity<InputState>,
     pub message: Option<(String, Entity<TextareaState>)>,
+    /// Les champs modifiables de la fiche ouverte au centre.
+    pub fiche: Option<Fiche>,
+    pub filtre_contacts: FiltreContacts,
+    pub tri_contacts: TriContacts,
     pub note: Entity<InputState>,
     // Dossiers
     pub dialogue: Option<Dialogue>,
     pub toast: Option<String>,
     pub erreur_store: Option<String>,
-    /// La facturation de Cleis, reprise telle quelle (D-32).
+    /// Une version plus récente publiée (mises à jour comme dans Cleis).
+    pub mise_a_jour: Option<reelin_socle::update::Release>,
+    pub maj_en_cours: bool,
+    /// La facturation (socle repris de Cleis).
     pub cleis: Option<Entity<reelin_socle::app::CleisApp>>,
     pub _subs: Vec<Subscription>,
 }
@@ -155,7 +235,7 @@ pub fn maintenant() -> i64 {
 impl ReelinApp {
     pub fn new(o: Ouverture, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut base = Base {
-            moi: "Alex".into(),
+            moi: crate::store::lire_moi().unwrap_or_else(|| "Alex".into()),
             ..Default::default()
         };
         let mut erreur_store = None;
@@ -233,14 +313,22 @@ impl ReelinApp {
             piste: None,
             recherche,
             message: None,
+            fiche: None,
+            filtre_contacts: FiltreContacts::Toutes,
+            tri_contacts: TriContacts::Nom,
             note,
             dialogue: None,
             toast: None,
             erreur_store,
             cleis,
+            mise_a_jour: None,
+            maj_en_cours: false,
             _subs: subs,
         };
         app.vue_facturation(cx);
+        if !o.demo {
+            app.verifier_versions(cx);
+        }
         // Captures : une fiche ouverte d'office.
         match app.onglet {
             Onglet::Prospection | Onglet::Journee => {
@@ -251,7 +339,8 @@ impl ReelinApp {
                     .filter(|l| l.statut == reelin_core::Statut::Connectee)
                     .min_by_key(|l| l.cree)
                     .map(|l| l.id.clone());
-                if let Some(p) = o.selection.clone().or(premiere) {
+                let fiche = o.menu.as_deref() == Some("fiche");
+                if let Some(p) = o.selection.clone().or(premiere.filter(|_| fiche)) {
                     app.ouvrir_piste(&p, window, cx);
                 }
                 if app.onglet == Onglet::Prospection
@@ -295,6 +384,54 @@ impl ReelinApp {
         app
     }
 
+    /// Au démarrage puis toutes les six heures : une version plus récente sur GitHub ?
+    pub fn verifier_versions(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let r = cx
+                    .background_spawn(async { reelin_socle::update::check(false) })
+                    .await;
+                if let Ok(Some(rel)) = r {
+                    let _ = this.update(cx, |this, cx| {
+                        this.mise_a_jour = Some(rel);
+                        cx.notify();
+                    });
+                }
+                cx.background_executor()
+                    .timer(reelin_socle::update::EVERY)
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// Télécharge, vérifie et installe la version trouvée, puis quitte (elle se relance).
+    pub fn installer_version(&mut self, cx: &mut Context<Self>) {
+        let Some(rel) = self.mise_a_jour.clone() else {
+            return;
+        };
+        if rel.package.is_none() {
+            cx.open_url(&rel.page);
+            return;
+        }
+        self.maj_en_cours = true;
+        self.toast = Some(format!("Téléchargement de la version {}", rel.version));
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move { reelin_socle::update::install(&rel) })
+                .await;
+            let _ = this.update(cx, |this, cx| match r {
+                Ok(()) => cx.quit(),
+                Err(e) => {
+                    this.maj_en_cours = false;
+                    this.toast = Some(format!("Mise à jour impossible : {e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// L'onglet choisi ouvre la vue correspondante de la facturation de Cleis.
     pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
         use reelin_socle::screens::billing::{Pick, View};
@@ -331,22 +468,57 @@ impl ReelinApp {
 
     pub fn ouvrir_piste(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.piste = Some(id.to_owned());
-        let texte = self
+        let l = self.base.pistes.get(id).cloned().unwrap_or_default();
+        let p = self
             .base
-            .pistes
-            .get(id)
-            .map(|l| l.message.clone())
+            .personnes
+            .get(&l.personne)
+            .cloned()
             .unwrap_or_default();
         let st = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(6, 14)
-                .default_value(texte)
+                .default_value(l.message.clone())
         });
         self.message = Some((id.to_owned(), st));
+        let champ = |v: String, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
+        };
+        let fiche = Fiche {
+            piste: id.to_owned(),
+            action: champ(l.action.clone(), "Prochaine action", window, cx),
+            echeance: champ(
+                l.echeance.as_deref().map(date_fr).unwrap_or_default(),
+                "JJ/MM",
+                window,
+                cx,
+            ),
+            poste: champ(p.poste.clone(), "Poste", window, cx),
+            email: champ(p.email.clone(), "E-mail", window, cx),
+            telephone: champ(p.telephone.clone(), "Téléphone", window, cx),
+            linkedin: champ(p.linkedin.clone(), "Profil LinkedIn", window, cx),
+        };
+        for e in [
+            &fiche.action,
+            &fiche.echeance,
+            &fiche.poste,
+            &fiche.email,
+            &fiche.telephone,
+            &fiche.linkedin,
+        ] {
+            let sub = cx.subscribe_in(e, window, |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.garder_message(cx);
+                }
+            });
+            self._subs.push(sub);
+        }
+        self.fiche = Some(fiche);
     }
 
-    /// Le message relu est gardé sur la piste.
+    /// Ce qui a été tapé dans la fiche (message, prochaine action, coordonnées) est enregistré.
     pub fn garder_message(&mut self, cx: &mut Context<Self>) {
+        let quand = maintenant();
         if let Some((id, st)) = &self.message {
             let texte = st.read(cx).value().to_string();
             if let Some(l) = self.base.pistes.get(id).cloned()
@@ -354,10 +526,54 @@ impl ReelinApp {
             {
                 let mut l = l;
                 l.message = texte;
-                let r = self.base.modifier_piste(l, maintenant());
+                let r = self.base.modifier_piste(l, quand);
                 self.apres(r, cx);
             }
         }
+        let Some(f) = &self.fiche else { return };
+        let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
+        let (action, echeance) = (val(&f.action), val(&f.echeance));
+        let (poste, email, tel, lien) = (
+            val(&f.poste),
+            val(&f.email),
+            val(&f.telephone),
+            val(&f.linkedin),
+        );
+        let Some(l) = self.base.pistes.get(&f.piste).cloned() else {
+            return;
+        };
+        let date = lire_date(&echeance, self.annee);
+        if echeance.is_empty() || date.is_some() {
+            if l.action != action || l.echeance != date {
+                let mut l2 = l.clone();
+                l2.action = action;
+                l2.echeance = date;
+                let r = self.base.modifier_piste(l2, quand);
+                self.apres(r, cx);
+            }
+        } else {
+            self.toast = Some("Date illisible : JJ/MM ou JJ/MM/AAAA".into());
+        }
+        if let Some(p) = self.base.personnes.get(&l.personne).cloned()
+            && (p.poste != poste || p.email != email || p.telephone != tel || p.linkedin != lien)
+        {
+            let mut p = p;
+            p.poste = poste;
+            p.email = email;
+            p.telephone = tel;
+            p.linkedin = lien;
+            let r = self.base.enregistrer_personne(p, quand).map(|_| ());
+            self.apres(r, cx);
+        }
+    }
+
+    /// Reporte la prochaine action de `jours` jours à partir d'aujourd'hui.
+    pub fn reporter(&mut self, jours: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = &self.fiche else { return };
+        let j = reelin_core::rules::jours(&self.aujourdhui).unwrap_or(0) + jours;
+        let d = date_fr(&reelin_core::rules::jour_de(j * 86_400_000));
+        f.echeance.update(cx, |s, cx| s.set_value(d, window, cx));
+        self.garder_message(cx);
     }
 
     pub fn dialogue_nouvelle_piste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -673,12 +889,181 @@ impl ReelinApp {
     }
 
     pub fn dialogue_reglages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let n = self.base.reglages.premier_dossier.to_string();
-        let premier = cx.new(|cx| InputState::new(window, cx).default_value(n));
+        let champ = |v: String, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
+        };
+        let premier = champ(
+            self.base.reglages.premier_dossier.to_string(),
+            "6000",
+            window,
+            cx,
+        );
+        let dormant = champ(
+            self.base.reglages.dormant_jours.to_string(),
+            "365",
+            window,
+            cx,
+        );
+        let moi = champ(self.base.moi.clone(), "Votre prénom", window, cx);
+        let marques = self
+            .base
+            .marques
+            .values()
+            .map(|m| (m.id.clone(), m.nom.clone()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(id, nom)| (id, champ(nom, "Marque", window, cx)))
+            .collect();
+        let nouvelle = champ(String::new(), "Nouvelle marque", window, cx);
         self.dialogue = Some(Dialogue::Reglages {
             premier,
+            dormant,
+            moi,
+            marques,
+            nouvelle,
             erreur: None,
         });
+    }
+
+    pub fn dialogue_societe(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(so) = self.base.societes.get(id).cloned() else {
+            return;
+        };
+        let champs = [
+            ("Nom", "nom", so.nom.clone()),
+            ("Ville", "ville", so.ville.clone()),
+            ("Secteur", "secteur", so.secteur.clone()),
+            ("SIREN", "siren", so.siren.clone()),
+            ("Site", "site", so.site.clone()),
+            ("Note", "note", so.note.clone()),
+        ]
+        .into_iter()
+        .map(|(ph, k, v)| {
+            (
+                k,
+                cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v)),
+            )
+        })
+        .collect();
+        self.dialogue = Some(Dialogue::Societe {
+            id: id.to_owned(),
+            champs,
+            erreur: None,
+        });
+    }
+
+    pub fn enregistrer_societe(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialogue::Societe { id, champs, .. }) = &self.dialogue else {
+            return;
+        };
+        let Some(mut so) = self.base.societes.get(id).cloned() else {
+            return;
+        };
+        for (k, e) in champs {
+            let v = e.read(cx).value().trim().to_string();
+            match *k {
+                "nom" => so.nom = v,
+                "ville" => so.ville = v,
+                "secteur" => so.secteur = v,
+                "siren" => so.siren = v.replace(' ', ""),
+                "site" => so.site = v,
+                _ => so.note = v,
+            }
+        }
+        match self.base.enregistrer_societe(so, maintenant()) {
+            Ok(_) => {
+                self.enregistrer();
+                self.dialogue = None;
+            }
+            Err(e) => {
+                if let Some(Dialogue::Societe { erreur, .. }) = &mut self.dialogue {
+                    *erreur = Some(e.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Relit les réglages et les enregistre.
+    pub fn enregistrer_reglages(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialogue::Reglages {
+            premier,
+            dormant,
+            moi,
+            marques,
+            nouvelle,
+            ..
+        }) = &self.dialogue
+        else {
+            return;
+        };
+        let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
+        let (p, d, m, n) = (val(premier), val(dormant), val(moi), val(nouvelle));
+        let noms: Vec<(String, String)> =
+            marques.iter().map(|(id, e)| (id.clone(), val(e))).collect();
+        let quand = maintenant();
+        let deja = self
+            .cleis
+            .as_ref()
+            .and_then(|c| c.update(cx, |app, _| reelin_socle::reelin::plus_haut_numero(app)));
+        let r: Result<(), reelin_core::Refus> = (|| {
+            let p: u32 = p.parse().map_err(|_| {
+                reelin_core::Refus::Champ("Premier numéro : un nombre entier.".into())
+            })?;
+            if p != self.base.reglages.premier_dossier {
+                if let Some(max) = deja.filter(|max| p <= *max) {
+                    return Err(reelin_core::Refus::NumeroTropBas(max + 1));
+                }
+                self.base.regler_premier_numero(p, quand)?;
+            }
+            let d: u32 = d.parse().map_err(|_| {
+                reelin_core::Refus::Champ("Client dormant : un nombre de jours.".into())
+            })?;
+            if d != self.base.reglages.dormant_jours {
+                let mut r = self.base.reglages.clone();
+                r.dormant_jours = d.max(1);
+                self.base.enregistrer_reglages(r, quand);
+            }
+            for (id, nom) in noms {
+                if let Some(mk) = self.base.marques.get(&id).cloned()
+                    && !nom.is_empty()
+                    && mk.nom != nom
+                {
+                    let mut mk = mk;
+                    mk.nom = nom;
+                    self.base.enregistrer_marque(mk, quand);
+                }
+            }
+            if !n.is_empty() {
+                self.base.enregistrer_marque(
+                    reelin_core::Marque {
+                        nom: n,
+                        couleur: "#8889b0".into(),
+                        ..Default::default()
+                    },
+                    quand,
+                );
+            }
+            Ok(())
+        })();
+        match r {
+            Ok(()) => {
+                if !m.is_empty() && m != self.base.moi {
+                    self.base.moi = m.clone();
+                    crate::store::ecrire_moi(&m);
+                }
+                self.enregistrer();
+                self.dialogue = None;
+                self.toast = Some("Réglages enregistrés".into());
+            }
+            Err(e) => {
+                self.enregistrer();
+                if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.dialogue {
+                    *erreur = Some(e.to_string());
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub fn piste_visible(&self, l: &reelin_core::Piste, cx: &Context<Self>) -> bool {
@@ -812,16 +1197,10 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .rounded_t(px(8.))
                 .hover(|d| d.text_color(t.text).bg(t.surface_hover))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _window, cx| {
                     this.garder_message(cx);
                     this.onglet = o;
                     this.vue_facturation(cx);
-                    if o == Onglet::Prospection
-                        && this.piste.is_none()
-                        && let Some(id) = this.base.pistes.keys().next().cloned()
-                    {
-                        this.ouvrir_piste(&id, window, cx);
-                    }
                     cx.notify();
                 }))
                 .child(o.libelle())
@@ -866,12 +1245,29 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             }));
         (el, ())
     });
+    let version = app.mise_a_jour.as_ref().map(|r| {
+        let label = if app.maj_en_cours {
+            "Installation…".to_owned()
+        } else {
+            format!("Version {}", r.version)
+        };
+        bouton("maj", t, BtnKind::Default, &label)
+            .no_drag()
+            .tooltip(ui::tip("Installer la nouvelle version ; Reelin se relance"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.maj_en_cours {
+                    this.installer_version(cx);
+                }
+                cx.notify();
+            }))
+    });
     let right = div()
         .flex()
         .items_center()
         .justify_end()
         .gap(px(6.))
         .pr(px(8.))
+        .when_some(version, |d, b| d.child(b))
         .when_some(principal, |d, (el, _)| d.child(el))
         .child(
             div()

@@ -73,6 +73,27 @@ impl Store {
     }
 }
 
+fn fichier_moi() -> Option<PathBuf> {
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin")
+        .map(|d| d.config_dir().join("moi.txt"))
+}
+
+/// Le nom de la personne sur ce poste (en attendant la connexion par compte).
+pub fn lire_moi() -> Option<String> {
+    let t = std::fs::read_to_string(fichier_moi()?).ok()?;
+    let t = t.trim();
+    (!t.is_empty()).then(|| t.to_owned())
+}
+
+pub fn ecrire_moi(nom: &str) {
+    if let Some(f) = fichier_moi() {
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, nom);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

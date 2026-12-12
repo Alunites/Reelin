@@ -43,13 +43,15 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 - `cargo test -p reelin-core -p reelin-app` ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
 - `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
-- Versions : workflow `Version` lancé à la main (`gh workflow run version.yml`) ; zip Mac (Apple silicon) et `reelin.exe` dans les « Artifacts » du passage. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
+- Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
 - Première construction complète dans la session : une quarantaine de minutes (2 cœurs).
 
 ## Prochaine étape
 
-1. Étape 1 bis faite le 12/12 : facturation copiée dans `crates/reelin-socle`.
-2. **Mises à jour** dans l'app, sur le modèle de Cleis (versions publiées sur GitHub, dépôt public).
-3. **Étape 2** : dossier, client d'abord (la piste ouvre un projet de la facturation) ; retrait du devis simplifié de `reelin-core`.
-4. Puis, onglet par onglet : Prospection et Ma journée (fiche au centre, suivi sans trou), import et export Excel, Contacts, Réglages et menu Mac (repris de Cleis), branchement au serveur.
+Fait le 12/12 (version 0.2.0) : facturation copiée dans le socle ; dossier ouvert en partant du client ; fiche de piste au centre (à faire, échéance, message, coordonnées, suivi) ; Contacts filtrés, triés, société modifiable ; import et export Excel ou CSV ; Réglages (premier numéro de dossier, clients dormants, marques) ; menu du Mac ; mises à jour dans l'app.
+
+1. Essayer la 0.2.0 sur Mac et Windows, puis la mise à jour vers une 0.2.1 (le remplacement de l'exe sous Windows n'a jamais tourné).
+2. Branchement au serveur de test (coffre local aujourd'hui).
+3. Factures reliées au parcours de Reelin (piste, dossier, devis, facture).
+4. Retrait du socle de ce qui ne sert pas (coffre, bibliothèque, agenda) ; suite complète des tests du socle.
 5. Retours du propriétaire rangés par onglet dans la mémoire privée.
