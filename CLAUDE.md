@@ -1,0 +1,54 @@
+# CLAUDE.md · Reelin
+
+Lis ce fichier en entier avant de toucher au projet. Le dépôt est **public** : il ne contient que le code et la marche à suivre. Les noms, les rôles, les décisions détaillées et le cahier des charges sont privés (voir « Reprise »). Chaque session repart de zéro : ce fichier et la mémoire privée sont la mémoire partagée entre sessions. Toute décision importante y est consignée avant de fermer la session.
+
+> **Règle de méthode** : sur un chantier structurant, on consigne d'abord l'intention et les décisions (pourquoi, ce qui est acté, ce qui reste en suspens), on fait valider, **puis** on code. Garder l'historique de l'intention, ne pas l'écraser.
+
+## Ce qu'est Reelin
+
+Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes, suivi, aide par LLM), dossiers, devis, facturation (électronique comprise), achats, taux, coûts et marges. Elle remplace l'ancien logiciel de facturation et les fichiers Excel de prospection.
+
+- **Nom** : de l'anglais *reel in*, « ramener au moulinet ».
+- **Lien avec Cleis** : Cleis (dépôt `matv-studio/Cleis`) est l'app de travail interne. Reelin est une deuxième app cliente du **même serveur** de Cleis, dans la même organisation : mêmes comptes, espaces, droits et chiffrement.
+- **Facturation** : elle quitte Cleis et appartient à Reelin, qui la maintient et l'améliore.
+
+## Reprise (nouvelle session)
+
+1. Lire ce fichier.
+2. Lire la mémoire privée, dans les documents du projet claude.ai « Apps interne » (outil Projects) : `claude/reelin-decisions.md` (décisions numérotées), `claude/reelin-cahier.md` (cahier des charges), `claude/reelin-pour-matthis.md` (ce qui attend le développeur de Cleis). Équipe et rôles : document Claude « Reelin, mémoire privée » (https://claude.ai/artifact/MwBcdBvTWh8csQ9dU72SRS).
+3. Vérifier le compte GitHub : `gh api repos/Alunites/Reelin --jq .permissions` (push attendu). Les sessions ne peuvent pas créer de dépôt.
+4. Rattacher les dépôts utiles : `Alunites/Reelin` en écriture ; `matv-studio/Cleis` en lecture seule.
+5. `outils/preparer-cleis.sh`, puis reprendre à « Prochaine étape ».
+
+## Pile
+
+- **App** : Rust, interface GPUI comme Cleis, pour Windows et macOS. Pas de version téléphone pour l'instant.
+- **Moteur** : crates de Cleis figées sur un commit (`outils/preparer-cleis.sh`) avec le correctif `outils/cleis-r.patch` (sortes `r.…` acceptées par le serveur et le coffre).
+- **Serveur** : `cleis-server` de l'organisation. Reelin n'a pas de serveur à lui.
+- **Tâches de fond** : un robot Reelin sans fenêtre, plus tard.
+
+## Règles
+
+- **Commits** : auteur `Alunites <191973627+Alunites@users.noreply.github.com>`, jamais une adresse réelle. Messages en français : `feat:`, `fix:`, `docs:`, `chore:`… Terminer par les lignes `Co-Authored-By` et `Claude-Session`.
+- **Dépôt public** : aucune donnée personnelle, aucun nom de l'équipe, aucun secret, aucune information interne dans git (ni fichiers, ni messages de commit). Jeux d'essai fictifs. Ce qui est interne va dans la mémoire privée.
+- **Cleis** : on ne modifie pas le dépôt de Cleis. Ce qui manque côté serveur est noté dans `claude/reelin-pour-matthis.md` ; un point bloquant est signalé au propriétaire.
+- **Interface** : maquette validée avant code. Textes en français, sans tiret cadratin ; peu de texte visible, des info-bulles.
+- **Limites** : rien n'est envoyé automatiquement sur LinkedIn ; toute proposition d'un LLM est vérifiée par un humain ; « Ne plus contacter » est définitif (RGPD).
+- **Avant chaque envoi** : format, analyse, tests et essais de bout en bout, puis suivre la CI du dernier commit.
+
+## Construire, essayer, capturer
+
+- `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
+- `cargo test -p reelin-core -p reelin-app` ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages`, `--theme light`.
+- `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
+- Versions : workflow `Version` lancé à la main (`gh workflow run version.yml`) ; zip Mac (Apple silicon) et `reelin.exe` dans les « Artifacts » du passage. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
+- Première construction complète dans la session : une quarantaine de minutes (2 cœurs).
+
+## Prochaine étape
+
+1. **Étape 1 bis** : copier dans le dépôt de Reelin tout le code de la facturation de Cleis (modèle, PDF, écrans, avec la structure d'app dont ils dépendent), pour qu'il appartienne à Reelin ; garder les sortes `b…` de Cleis.
+2. **Mises à jour** dans l'app, sur le modèle de Cleis (versions publiées sur GitHub, dépôt public).
+3. **Étape 2** : dossier, client d'abord (la piste ouvre un projet de la facturation) ; retrait du devis simplifié de `reelin-core`.
+4. Puis, onglet par onglet : Prospection et Ma journée (fiche au centre, suivi sans trou), import et export Excel, Contacts, Réglages et menu Mac (repris de Cleis), branchement au serveur.
+5. Retours du propriétaire rangés par onglet dans la mémoire privée.
