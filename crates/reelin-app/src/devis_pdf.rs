@@ -1,4 +1,4 @@
-//! Un devis en PDF, par le générateur de Cleis (`cleis_app::bill_pdf`, D-245) : même mise en page
+//! Un devis en PDF, par le générateur de Cleis (`reelin_socle::bill_pdf`, D-245) : même mise en page
 //! et mêmes totaux par taux de TVA.
 
 use cleis_core::billing::{Line, LineKind, Party, Settings, Unit};
@@ -120,7 +120,7 @@ pub fn fabriquer(base: &Base, devis: &str) -> anyhow::Result<(String, Vec<u8>)> 
         mentions.push(format!("Dossier {}", x.numero));
     }
     let fin = jours(&d.date).map(|j| jour_de((j + d.validite_jours as i64) * 86_400_000));
-    let p = cleis_app::bill_pdf::Printed {
+    let p = reelin_socle::bill_pdf::Printed {
         title: "Devis".into(),
         number: &d.numero,
         date: date_longue(&d.date),
@@ -130,7 +130,7 @@ pub fn fabriquer(base: &Base, devis: &str) -> anyhow::Result<(String, Vec<u8>)> 
         company: &company,
         client: &client,
         lines: &lines,
-        labels: cleis_app::bill_pdf::Labels {
+        labels: reelin_socle::bill_pdf::Labels {
             client: "Client".into(),
             description: "Désignation".into(),
             unit: "Unité".into(),
@@ -156,7 +156,7 @@ pub fn fabriquer(base: &Base, devis: &str) -> anyhow::Result<(String, Vec<u8>)> 
     };
     Ok((
         format!("{}.pdf", d.numero),
-        cleis_app::bill_pdf::document(&p, None),
+        reelin_socle::bill_pdf::document(&p, None),
     ))
 }
 

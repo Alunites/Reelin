@@ -1,0 +1,201 @@
+//! Picking several things with a rectangle drawn by the mouse (D-184): the calendar's cards,
+//! a page's blocks. The rectangle takes the accent's colour.
+
+use crate::app::{CleisApp, Session};
+use crate::theme::Tokens;
+use gpui_kit::prelude::*;
+use gpui_kit::{Bounds, Context, MouseButton, Pixels, Point, div, px};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    /// Where each thing that can be picked was drawn, by area, at the last frame.
+    static PLACES: RefCell<HashMap<&'static str, HashMap<String, Bounds<Pixels>>>> =
+        RefCell::default();
+}
+
+/// A rectangle being drawn.
+#[derive(Clone, Debug)]
+pub struct Marquee {
+    pub area: &'static str,
+    pub from: Point<Pixels>,
+    pub to: Point<Pixels>,
+    /// Moved far enough to be a rectangle (not a click).
+    pub moved: bool,
+}
+
+impl Marquee {
+    fn rect(&self) -> Bounds<Pixels> {
+        let (x0, x1) = (self.from.x.min(self.to.x), self.from.x.max(self.to.x));
+        let (y0, y1) = (self.from.y.min(self.to.y), self.from.y.max(self.to.y));
+        Bounds::new(gpui_kit::point(x0, y0), gpui_kit::size(x1 - x0, y1 - y0))
+    }
+}
+
+/// An area is drawn again: what it holds marks itself anew.
+pub fn begin(area: &'static str) {
+    PLACES.with(|p| p.borrow_mut().entry(area).or_default().clear());
+}
+
+/// Where `key` is drawn (a canvas over its parent, which must be `relative`).
+pub fn mark(area: &'static str, key: String) -> impl IntoElement {
+    gpui_kit::canvas(
+        move |bounds, _, _| {
+            PLACES.with(|p| {
+                p.borrow_mut()
+                    .entry(area)
+                    .or_default()
+                    .insert(key.clone(), bounds)
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+fn hit(area: &'static str, at: Point<Pixels>) -> bool {
+    PLACES.with(|p| {
+        p.borrow()
+            .get(area)
+            .is_some_and(|m| m.values().any(|b| b.contains(&at)))
+    })
+}
+
+fn inside(area: &'static str, r: Bounds<Pixels>) -> Vec<String> {
+    PLACES.with(|p| {
+        p.borrow()
+            .get(area)
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, b)| b.intersects(&r))
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// The rectangle, over everything, in the accent's colours.
+fn drawn(s: &Session, area: &'static str, t: &Tokens) -> Option<gpui_kit::AnyElement> {
+    let m = s.marquee.as_ref().filter(|m| m.area == area && m.moved)?;
+    let r = m.rect();
+    Some(
+        gpui_kit::deferred(
+            gpui_kit::anchored()
+                .position_mode(gpui_kit::AnchoredPositionMode::Window)
+                .position(r.origin)
+                .child(
+                    div()
+                        .id("marquee")
+                        .w(r.size.width)
+                        .h(r.size.height)
+                        .rounded(px(2.))
+                        .bg(t.accent_soft.opacity(0.45))
+                        .border_1()
+                        .border_color(t.accent_text),
+                ),
+        )
+        .with_priority(3)
+        .into_any_element(),
+    )
+}
+
+/// `el` takes rectangles drawn from an empty spot; `pick` gets the keys of what they touch.
+pub fn area<E: InteractiveElement + ParentElement + IntoElement>(
+    s: &Session,
+    el: E,
+    area: &'static str,
+    t: &Tokens,
+    pick: fn(&mut CleisApp, Vec<String>, &mut Context<CleisApp>),
+    cx: &mut Context<CleisApp>,
+) -> E {
+    let shown = drawn(s, area, t);
+    let mut el = el
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, window, _| {
+                if ev.click_count > 1 || hit(area, ev.position) || near_edge(window, ev.position) {
+                    return;
+                }
+                if let Some(s) = this.session() {
+                    s.marquee = Some(Marquee {
+                        area,
+                        from: ev.position,
+                        to: ev.position,
+                        moved: false,
+                    });
+                }
+            }),
+        )
+        .on_mouse_move(
+            cx.listener(move |this, ev: &gpui_kit::MouseMoveEvent, _, cx| {
+                let Some(s) = this.session() else { return };
+                let Some(m) = s.marquee.as_mut().filter(|m| m.area == area) else {
+                    return;
+                };
+                // 03/12/2026: a panel's edge, a column's grip or an item being dragged is not a
+                // rectangle (it showed while a side window was resized).
+                let dragging = cx.has_active_drag() || s.panel_drag.is_some();
+                if ev.pressed_button != Some(MouseButton::Left) || dragging {
+                    s.marquee = None;
+                    cx.notify();
+                    return;
+                }
+                m.to = ev.position;
+                let d = m.to - m.from;
+                if !m.moved && f32::from(d.x).abs() + f32::from(d.y).abs() < 6. {
+                    return;
+                }
+                m.moved = true;
+                let keys = inside(area, m.rect());
+                pick(this, keys, cx);
+                cx.notify();
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| end(this, cx)),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| end(this, cx)),
+        );
+    if let Some(r) = shown {
+        el = el.child(r);
+    }
+    el
+}
+
+/// A press on the window's border (resized by the system: the window has no frame of its own)
+/// starts no rectangle.
+fn near_edge(window: &gpui_kit::Window, p: gpui_kit::Point<gpui_kit::Pixels>) -> bool {
+    let size = window.viewport_size();
+    let e = 8.;
+    f32::from(p.x) < e
+        || f32::from(p.y) < e
+        || f32::from(size.width - p.x) < e
+        || f32::from(size.height - p.y) < e
+}
+
+/// The mouse let go. The click that follows a rectangle (on the empty spot) is not a click:
+/// `just_drawn` says so for a moment.
+fn end(this: &mut CleisApp, cx: &mut Context<CleisApp>) {
+    if let Some(s) = this.session()
+        && let Some(m) = s.marquee.take()
+    {
+        if m.moved {
+            s.marquee_done = Some(std::time::Instant::now());
+        }
+        cx.notify();
+    }
+}
+
+/// A rectangle was just drawn: the click it ends with does not clear what it picked.
+pub fn just_drawn(s: &Session) -> bool {
+    s.marquee.as_ref().is_some_and(|m| m.moved)
+        || s.marquee_done
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250))
+}

@@ -3,10 +3,10 @@
 //! Reelin. `--demo` : coffre de démonstration neuf, jeu fictif. `--theme dark|light`,
 //! `--tab journee|prospection|dossiers|...`, `--size 1440x900`, `--open <id>` pour les captures.
 
-use cleis_app::theme::{self, Appearance, Mode};
 use gpui_kit::prelude::*;
 use gpui_kit::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use reelin_app::app::{Ouverture, ReelinApp};
+use reelin_socle::theme::{self, Appearance, Mode};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -32,11 +32,11 @@ fn main() {
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     });
     gpui_kit::platform::application()
-        .with_assets(cleis_app::assets::Assets)
+        .with_assets(reelin_socle::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            cleis_app::assets::load_fonts(cx);
-            cleis_app::i18n::set_language("fr");
+            reelin_socle::assets::load_fonts(cx);
+            reelin_socle::i18n::set_language("fr");
             let appearance = Appearance {
                 mode,
                 dark_logo: false,

@@ -1,0 +1,3488 @@
+//! Billing's documents: quotes and their forecast (70c), invoices, credit notes and their
+//! history (70d), purchases received or typed (70e), and what is done with them (PDF,
+//! Factur-X, e-mail from the account signed in, payments).
+
+use super::billing::*;
+use crate::app::{CleisApp, Session};
+use crate::billing as b;
+use crate::i18n::tr;
+use crate::theme::*;
+use crate::ui::*;
+use cleis_core::PageId;
+use cleis_core::billing::*;
+use gpui_kit::TestSupportExt;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, Div, ExternalPaths, SharedString, Window, div, px};
+
+// ------------------------------------------------------------------ changes
+
+/// An invoice's new state (70d), noted in its history.
+pub fn set_state(s: &mut Session, id: DocId, st: InvoiceState, note: String) -> Result<(), String> {
+    let Some(mut inv) = b::invoice(s, id).cloned() else {
+        return Ok(());
+    };
+    if !inv.issued() {
+        return Err(tr("Issue the invoice first").to_owned());
+    }
+    inv.steps.push(Step {
+        state: st,
+        at: cleis_core::now(),
+        note,
+    });
+    let what = crate::trf!("Invoice {}", inv.number);
+    b::save(s, inv, &what)
+}
+
+/// A payment recorded; paid in full, the invoice is cashed.
+pub fn record_payment(
+    s: &mut Session,
+    id: DocId,
+    cents: i64,
+    day: i64,
+    note: String,
+) -> Result<(), String> {
+    let Some(mut inv) = b::invoice(s, id).cloned() else {
+        return Ok(());
+    };
+    if !inv.issued() {
+        return Err(tr("Issue the invoice first").to_owned());
+    }
+    inv.payments.push(Payment { day, cents, note });
+    if inv.paid() >= inv.totals().incl && inv.state() != InvoiceState::Cashed {
+        inv.steps.push(Step {
+            state: InvoiceState::Cashed,
+            at: cleis_core::now(),
+            note: tr("payment recorded").to_owned(),
+        });
+    }
+    let what = crate::trf!("Invoice {}", inv.number);
+    b::save(s, inv, &what)
+}
+
+/// Deletes a draft quote or invoice, or a purchase (an issued invoice is never deleted).
+pub fn delete_doc(s: &mut Session, id: DocId) -> Result<(), String> {
+    let sp = b::space(s).unwrap_or_default();
+    if let Some(q) = b::quote(s, id) {
+        let what = crate::trf!("Quote {}", q.number);
+        if s.billing.ui.view == View::Quote(id) {
+            s.billing.ui.view = View::Quotes;
+        }
+        return b::remove::<Quote>(s, &id.to_string(), sp, &what);
+    }
+    if let Some(i) = b::invoice(s, id) {
+        if i.issued() {
+            return Err(tr("An issued invoice is corrected by a credit note").to_owned());
+        }
+        let what = crate::trf!("Invoice {}", i.number);
+        s.billing.ui.invoice = None;
+        return b::remove::<Invoice>(s, &id.to_string(), sp, &what);
+    }
+    if let Some(p) = b::purchase(s, id) {
+        let what = p.supplier_name.clone();
+        s.billing.ui.purchase = None;
+        return b::remove::<Purchase>(s, &id.to_string(), sp, &what);
+    }
+    Ok(())
+}
+
+/// An invoice of a project (its quote's deposit, a step, the balance, or blank).
+pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Option<DocId>, String> {
+    let Some(sp) = b::space(s) else {
+        return Ok(None);
+    };
+    let st = b::settings(s);
+    let f = b::figures_of(s, page);
+    let quote = f.quote.and_then(|q| b::quote(s, q)).cloned();
+    let today = super::agenda::today();
+    let client = quote.as_ref().map(|q| q.client.clone()).unwrap_or_else(|| {
+        let c = b::projects(s)
+            .into_iter()
+            .find(|p| p.page == page)
+            .and_then(|p| p.client);
+        b::party_of(s, c)
+    });
+    let (kind, lines) = match (what, &quote) {
+        ("deposit", Some(q)) => (
+            InvoiceKind::Deposit(q.deposit),
+            deposit_lines(
+                q,
+                q.deposit,
+                &crate::trf!("Deposit {} % — quote {}", q.deposit, q.number),
+            ),
+        ),
+        ("step", Some(q)) => (
+            InvoiceKind::Step(30),
+            deposit_lines(q, 30, &crate::trf!("Step 30 % — quote {}", q.number)),
+        ),
+        ("balance", Some(q)) => {
+            let before: Vec<&Invoice> = b::invoices(s)
+                .into_iter()
+                .filter(|i| i.quote == Some(q.id))
+                .collect();
+            (
+                InvoiceKind::Balance,
+                balance_lines(q, &before, tr("Less invoiced before")),
+            )
+        }
+        _ => (InvoiceKind::Full, vec![]),
+    };
+    let inv = Invoice {
+        id: doc_id(),
+        space: sp,
+        number: String::new(),
+        kind,
+        title: quote
+            .as_ref()
+            .map(|q| q.title.clone())
+            .unwrap_or_else(|| b::project_name(s, Some(page))),
+        quote: quote.as_ref().map(|q| q.id),
+        project: Some(page),
+        client,
+        date: today,
+        due: today + i64::from(st.payment_days),
+        lines,
+        operation: quote.as_ref().map(|q| q.operation).unwrap_or_default(),
+        vat_on_debits: quote
+            .as_ref()
+            .map(|q| q.vat_on_debits)
+            .unwrap_or(st.vat_on_debits),
+        steps: vec![],
+        payments: vec![],
+        sent_to: String::new(),
+        notes: String::new(),
+        rebilled: vec![],
+        created: cleis_core::now(),
+        updated: 0,
+    };
+    let id = inv.id;
+    b::save(s, inv, tr("New invoice"))?;
+    Ok(Some(id))
+}
+
+/// The address and the subject of a document sent by e-mail.
+pub fn send_defaults(s: &Session, id: DocId) -> Option<(String, String)> {
+    let st = b::settings(s);
+    let _lang = crate::i18n::scoped(&st.doc_language);
+    let co = st.legal_name;
+    if let Some(q) = b::quote(s, id) {
+        let to = if q.client.person_email.is_empty() {
+            q.client.email.clone()
+        } else {
+            q.client.person_email.clone()
+        };
+        return Some((to, crate::trf!("Quote {} — {}", q.number, co)));
+    }
+    let i = b::invoice(s, id)?;
+    let to = if i.client.person_email.is_empty() {
+        i.client.email.clone()
+    } else {
+        i.client.person_email.clone()
+    };
+    let what = if i.is_credit() {
+        tr("Credit note")
+    } else {
+        tr("Invoice")
+    };
+    Some((to, format!("{what} {} — {co}", i.number)))
+}
+
+pub fn purchase_chip(t: &Tokens, st: PurchaseStatus) -> Div {
+    let tone = match st {
+        PurchaseStatus::Received => Tone::Warn,
+        PurchaseStatus::Approved => Tone::Set,
+        PurchaseStatus::Disputed => Tone::Danger,
+        PurchaseStatus::Paid => Tone::Ok,
+    };
+    chip(t, tone, crate::i18n::tr_owned(st.label()), false)
+}
+
+impl CleisApp {
+    /// A new quote (from Billing's "New quote", a project's menu).
+    pub fn bill_new_quote(&mut self, project: Option<PageId>, cx: &mut Context<Self>) {
+        if let Some(id) = self.bill_new_quote_with(project, vec![], cx) {
+            self.bill_go(View::Quote(id), cx);
+        }
+    }
+
+    pub fn bill_new_quote_with(
+        &mut self,
+        project: Option<PageId>,
+        lines: Vec<Line>,
+        cx: &mut Context<Self>,
+    ) -> Option<DocId> {
+        let s = self.session()?;
+        let sp = b::space(s)?;
+        let st = b::settings(s);
+        let today = super::agenda::today();
+        let client = project
+            .and_then(|pg| b::projects(s).into_iter().find(|p| p.page == pg))
+            .and_then(|p| p.client);
+        let q = Quote {
+            id: doc_id(),
+            space: sp,
+            number: b::next_quote_number(s, today),
+            title: b::project_name(s, project),
+            project,
+            client: b::party_of(s, client),
+            date: today,
+            valid_days: st.quote_valid_days,
+            lines,
+            status: QuoteStatus::Draft,
+            deposit: st.deposit,
+            operation: Operation::Services,
+            vat_on_debits: st.vat_on_debits,
+            payment: st.payment_terms.clone(),
+            created: cleis_core::now(),
+            ..Default::default()
+        };
+        let id = q.id;
+        let what = crate::trf!("Quote {}", q.number);
+        let r = b::save(s, q, &what);
+        if let Err(e) = r {
+            self.toast(e, cx);
+            return None;
+        }
+        self.billing_saved(cx);
+        Some(id)
+    }
+
+    pub fn bill_duplicate_quote(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let Some(q) = self.session().and_then(|s| b::quote(s, id).cloned()) else {
+            return;
+        };
+        let mut lines = q.lines.clone();
+        for l in &mut lines {
+            l.id = uid();
+        }
+        if let Some(new) = self.bill_new_quote_with(q.project, lines, cx) {
+            self.billing_do(cx, |s| {
+                let Some(mut n) = b::quote(s, new).cloned() else {
+                    return Ok(());
+                };
+                n.client = q.client.clone();
+                n.title = q.title.clone();
+                n.notes = q.notes.clone();
+                n.operation = q.operation;
+                n.deposit = q.deposit;
+                b::write(s, n)
+            });
+            self.bill_go(View::Quote(new), cx);
+        }
+    }
+
+    pub fn bill_quote_status(&mut self, id: DocId, st: QuoteStatus, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            let Some(mut q) = b::quote(s, id).cloned() else {
+                return Ok(());
+            };
+            q.status = st;
+            q.signed = (st == QuoteStatus::Signed).then(super::agenda::today);
+            if st == QuoteStatus::Sent && q.sent.is_none() {
+                q.sent = Some(cleis_core::now());
+            }
+            let what = crate::trf!("Quote {}", q.number);
+            b::save(s, q, &what)
+        });
+    }
+
+    /// Convert to invoice (70c): the deposit's invoice and the balance's, as drafts.
+    pub fn bill_convert(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let mut first = None;
+        self.billing_do(cx, |s| {
+            let Some(q) = b::quote(s, id).cloned() else {
+                return Ok(());
+            };
+            let Some(page) = q.project else {
+                return Err(tr("Give the quote a project first").to_owned());
+            };
+            let what = crate::trf!("Quote {}", q.number);
+            b::save_all(
+                s,
+                |s, ws| {
+                    let st = b::settings(s);
+                    let today = super::agenda::today();
+                    let base = Invoice {
+                        space: q.space,
+                        title: q.title.clone(),
+                        quote: Some(q.id),
+                        project: Some(page),
+                        client: q.client.clone(),
+                        date: today,
+                        due: today + i64::from(st.payment_days),
+                        operation: q.operation,
+                        vat_on_debits: q.vat_on_debits,
+                        created: cleis_core::now(),
+                        ..Default::default()
+                    };
+                    let mut less = vec![];
+                    if q.deposit > 0 {
+                        let dl = deposit_lines(
+                            &q,
+                            q.deposit,
+                            &crate::trf!("Deposit {} % — quote {}", q.deposit, q.number),
+                        );
+                        less = dl
+                            .iter()
+                            .map(|l| Line {
+                                id: uid(),
+                                description: tr("Less the deposit").to_owned(),
+                                price: -l.price,
+                                ..l.clone()
+                            })
+                            .collect();
+                        let dep = Invoice {
+                            id: doc_id(),
+                            kind: InvoiceKind::Deposit(q.deposit),
+                            lines: dl,
+                            ..base.clone()
+                        };
+                        first = Some(dep.id);
+                        b::also(s, ws, dep)?;
+                    }
+                    let mut lines: Vec<Line> = q
+                        .lines
+                        .iter()
+                        .cloned()
+                        .map(|mut l| {
+                            l.id = uid();
+                            l
+                        })
+                        .collect();
+                    lines.extend(less);
+                    let bal = Invoice {
+                        id: doc_id(),
+                        kind: if q.deposit > 0 {
+                            InvoiceKind::Balance
+                        } else {
+                            InvoiceKind::Full
+                        },
+                        lines,
+                        ..base
+                    };
+                    first = first.or(Some(bal.id));
+                    b::also(s, ws, bal)
+                },
+                &what,
+            )
+        });
+        if let (Some(s), Some(f)) = (self.session(), first) {
+            s.billing.ui.invoice = Some(f);
+        }
+        self.bill_go(View::Invoices, cx);
+    }
+
+    /// Issues a draft invoice: numbered in sequence, locked (70d).
+    pub fn bill_issue(&mut self, id: DocId, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            let Some(mut inv) = b::invoice(s, id).cloned() else {
+                return Ok(());
+            };
+            if inv.issued() {
+                return Ok(());
+            }
+            if inv.lines.iter().all(|l| l.amount() == 0) {
+                return Err(tr("The invoice has no amount").to_owned());
+            }
+            let st = b::settings(s);
+            let today = super::agenda::today();
+            // The client as it is now, kept with the invoice.
+            if let Some(c) = inv.client.contact {
+                let keep = (
+                    inv.client.person.clone(),
+                    inv.client.person_email.clone(),
+                    inv.client.purchase_order.clone(),
+                );
+                inv.client = b::party_of(s, Some(c));
+                (
+                    inv.client.person,
+                    inv.client.person_email,
+                    inv.client.purchase_order,
+                ) = keep;
+            }
+            inv.number = b::next_invoice_number(s, today, inv.is_credit());
+            inv.date = today;
+            inv.due = today + i64::from(st.payment_days);
+            inv.steps.push(Step {
+                state: InvoiceState::Issued,
+                at: cleis_core::now(),
+                note: String::new(),
+            });
+            let what = crate::trf!("Invoice {}", inv.number);
+            // The purchases rebilled on it are marked.
+            let rebilled: Vec<DocId> = inv
+                .lines
+                .iter()
+                .filter_map(|l| match l.kind {
+                    LineKind::Purchase(Some(p)) => Some(p),
+                    _ => None,
+                })
+                .collect();
+            inv.rebilled = rebilled.clone();
+            b::save_all(
+                s,
+                |s, ws| {
+                    for p in &rebilled {
+                        if let Some(mut pu) = b::purchase(s, *p).cloned() {
+                            pu.rebilled_on = Some(id);
+                            b::also(s, ws, pu)?;
+                        }
+                    }
+                    b::also(s, ws, inv)
+                },
+                &what,
+            )
+        });
+    }
+
+    /// A credit note for an issued invoice, as a draft (70d: an invoice is never deleted).
+    pub fn bill_credit(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let mut made = None;
+        self.billing_do(cx, |s| {
+            let Some(inv) = b::invoice(s, id).cloned() else {
+                return Ok(());
+            };
+            let today = super::agenda::today();
+            let c = Invoice {
+                id: doc_id(),
+                space: inv.space,
+                number: String::new(),
+                kind: InvoiceKind::Credit(inv.id),
+                title: crate::trf!("Credit note for {}", inv.number),
+                quote: inv.quote,
+                project: inv.project,
+                client: inv.client.clone(),
+                date: today,
+                due: today,
+                lines: credit_lines(&inv),
+                operation: inv.operation,
+                vat_on_debits: inv.vat_on_debits,
+                created: cleis_core::now(),
+                ..Default::default()
+            };
+            made = Some(c.id);
+            b::save(s, c, tr("Credit note"))
+        });
+        if let (Some(s), Some(m)) = (self.session(), made) {
+            s.billing.ui.invoice = Some(m);
+        }
+        self.bill_go(View::Invoices, cx);
+    }
+
+    /// The PDF of a quote, or an invoice's Factur-X: saved where the user chooses (tests and
+    /// the demo keep it in `last_pdf`).
+    pub fn bill_pdf(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let Some((name, pdf)) = self.session().and_then(|s| pdf_of(s, id)) else {
+            return;
+        };
+        if self.no_shortcuts {
+            if let Some(s) = self.session() {
+                s.billing.ui.last_pdf = Some((name, pdf));
+            }
+            self.toast(tr("PDF made"), cx);
+            return;
+        }
+        let dir = directories::UserDirs::new()
+            .and_then(|d| d.download_dir().map(|p| p.to_owned()))
+            .unwrap_or_else(std::env::temp_dir);
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = rx.await {
+                let r = std::fs::write(&path, pdf);
+                this.update(cx, |this, cx| {
+                    let msg = match r {
+                        Ok(()) => crate::trf!(
+                            "{} saved",
+                            path.file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        ),
+                        Err(e) => crate::trf!("Not saved: {}", e),
+                    };
+                    this.toast(msg, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Sends a quote or an invoice by e-mail, its PDF attached, from the account signed in in
+    /// Settings › Server (Microsoft work account: Graph's sendMail).
+    pub fn bill_send(
+        &mut self,
+        id: DocId,
+        to: String,
+        subject: String,
+        body: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.session() else { return };
+        let Some(m) = crate::mailbox::of_shown(s) else {
+            self.toast(tr("Sign in with a work account in Settings › Server"), cx);
+            return;
+        };
+        if m.service != cleis_core::mailbox::Service::Outlook {
+            self.toast(tr("Sending needs a Microsoft work account"), cx);
+            return;
+        }
+        if to.trim().is_empty() {
+            self.toast(tr("No address to send to"), cx);
+            return;
+        }
+        let Some((name, pdf)) = pdf_of(s, id) else {
+            return;
+        };
+        s.billing.ui.sending = true;
+        let e = self.cloud_hosts.of(crate::cloud::Cloud::Microsoft).clone();
+        let task = cx.background_spawn(async move {
+            send_mail(m, &e, &to, &subject, &body, &name, &pdf).map(|()| to)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |this, cx| {
+                if let Some(s) = this.session() {
+                    s.billing.ui.sending = false;
+                }
+                match r {
+                    Ok(to) => {
+                        this.billing_do(cx, |s| {
+                            if let Some(mut q) = b::quote(s, id).cloned() {
+                                if q.status == QuoteStatus::Draft {
+                                    q.status = QuoteStatus::Sent;
+                                }
+                                q.sent = Some(cleis_core::now());
+                                let what = crate::trf!("Quote {}", q.number);
+                                return b::save(s, q, &what);
+                            }
+                            if let Some(mut i) = b::invoice(s, id).cloned() {
+                                i.sent_to = to.clone();
+                                i.steps.push(Step {
+                                    state: InvoiceState::Sent,
+                                    at: cleis_core::now(),
+                                    note: to.clone(),
+                                });
+                                let what = crate::trf!("Invoice {}", i.number);
+                                return b::save(s, i, &what);
+                            }
+                            Ok(())
+                        });
+                        this.toast(crate::trf!("Sent to {}", to), cx);
+                    }
+                    Err(e) => this.toast_for(e, 8, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn bill_new_purchase(&mut self, project: Option<PageId>, cx: &mut Context<Self>) {
+        let mut made = None;
+        self.billing_do(cx, |s| {
+            let Some(sp) = b::space(s) else { return Ok(()) };
+            let p = Purchase {
+                id: doc_id(),
+                space: sp,
+                date: super::agenda::today(),
+                project,
+                category: "Freelance".into(),
+                status: PurchaseStatus::Received,
+                created: cleis_core::now(),
+                ..Default::default()
+            };
+            made = Some(p.id);
+            b::save(s, p, tr("New purchase"))
+        });
+        if let Some(s) = self.session() {
+            s.billing.ui.purchase = made;
+            s.billing.ui.bought = Bought::ToCheck;
+        }
+        self.bill_go(View::Purchases, cx);
+    }
+
+    pub fn bill_purchase_status(&mut self, id: DocId, st: PurchaseStatus, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            let Some(mut p) = b::purchase(s, id).cloned() else {
+                return Ok(());
+            };
+            p.status = st;
+            let what = p.supplier_name.clone();
+            b::save(s, p, &what)
+        });
+    }
+
+    /// Purchases from files: a Factur-X PDF or its XML filled in, any other file kept with a
+    /// purchase to type in (70e).
+    pub fn bill_add_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let mut last = None;
+        for path in paths {
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            last = self.bill_add_file(name, bytes, cx).or(last);
+        }
+        if let Some(s) = self.session() {
+            s.billing.ui.purchase = last;
+            s.billing.ui.bought = Bought::ToCheck;
+        }
+        self.bill_go(View::Purchases, cx);
+    }
+
+    pub fn bill_add_file(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) -> Option<DocId> {
+        let mut made = None;
+        self.billing_do(cx, |s| {
+            let Some(sp) = b::space(s) else { return Ok(()) };
+            let mut p = crate::bill_pdf::factur_x_of(&bytes)
+                .and_then(|x| purchase_from_cii(&x))
+                .unwrap_or_else(|| Purchase {
+                    id: doc_id(),
+                    date: super::agenda::today(),
+                    ..Default::default()
+                });
+            p.space = sp;
+            p.status = PurchaseStatus::Received;
+            p.created = cleis_core::now();
+            // The supplier found among the contacts by name.
+            let key = cleis_core::text::fold(&p.supplier_name);
+            p.supplier = s
+                .contacts
+                .iter()
+                .find(|c| {
+                    !key.is_empty()
+                        && (cleis_core::text::fold(&c.display_name()) == key
+                            || c.billing
+                                .as_ref()
+                                .is_some_and(|b| cleis_core::text::fold(&b.legal_name) == key))
+                })
+                .map(|c| c.id);
+            if p.supplier.is_some() && b::freelancers(s).contains(&p.supplier.unwrap()) {
+                p.category = "Freelance".into();
+            }
+            // The file itself, sealed in the Billing space.
+            let file = PageId::new();
+            let key = s.vault.blob_key(sp).map_err(|e| e.to_string())?;
+            for (n, chunk) in bytes.chunks(cleis_core::library::CHUNK).enumerate() {
+                let sealed = key.seal(file, n as u32, chunk).map_err(|e| e.to_string())?;
+                s.vault
+                    .put_sealed_blob(sp, file, n as u32, &sealed)
+                    .map_err(|e| e.to_string())?;
+            }
+            p.file = Some((file.to_string(), name.clone()));
+            made = Some(p.id);
+            let what = if p.supplier_name.is_empty() {
+                name.clone()
+            } else {
+                p.supplier_name.clone()
+            };
+            b::save(s, p, &what)
+        });
+        made
+    }
+
+    pub fn bill_choose_files(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr("Add purchases").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                this.update(cx, |this, cx| this.bill_add_files(paths, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Opens a purchase's file with the computer's application.
+    pub fn bill_purchase_file(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let Some(p) = b::purchase(s, id) else { return };
+        let Some((file, name)) = p.file.clone() else {
+            return;
+        };
+        let Ok(file) = serde_json::from_str::<PageId>(&format!("\"{file}\"")) else {
+            return;
+        };
+        let Ok(key) = s.vault.blob_key(p.space) else {
+            return;
+        };
+        let mut out = vec![];
+        let mut n = 0;
+        while let Ok(Some((_, sealed))) = s.vault.sealed_blob(file, n) {
+            match key.open(file, n, &sealed) {
+                Ok(plain) => out.extend(plain),
+                Err(_) => break,
+            }
+            n += 1;
+        }
+        if out.is_empty() {
+            self.toast(tr("The file has not arrived yet"), cx);
+            return;
+        }
+        let dir = std::env::temp_dir().join("cleis-billing");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(crate::format::backup_name(&name));
+        if std::fs::write(&path, out).is_ok() && !self.no_shortcuts {
+            cx.open_with_system(&path);
+        }
+    }
+
+    // ---- lines
+
+    fn bill_lines(
+        &mut self,
+        id: DocId,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Vec<Line>, &Settings, &Rates),
+    ) {
+        self.billing_do(cx, |s| {
+            let st = b::settings(s);
+            let r = b::rates(s);
+            if let Some(mut q) = b::quote(s, id).cloned() {
+                f(&mut q.lines, &st, &r);
+                let what = crate::trf!("Quote {}", q.number);
+                return b::save(s, q, &what);
+            }
+            if let Some(mut i) = b::invoice(s, id).cloned() {
+                if i.issued() {
+                    return Err(tr("An issued invoice is corrected by a credit note").to_owned());
+                }
+                f(&mut i.lines, &st, &r);
+                let what = crate::trf!("Invoice {}", i.number);
+                return b::save(s, i, &what);
+            }
+            Ok(())
+        });
+    }
+
+    pub fn bill_line_move(&mut self, id: DocId, i: usize, by: isize, cx: &mut Context<Self>) {
+        self.bill_lines(id, cx, |l, _, _| {
+            let j = i as isize + by;
+            if i < l.len() && j >= 0 && (j as usize) < l.len() {
+                l.swap(i, j as usize);
+            }
+        });
+    }
+    pub fn bill_line_dup(&mut self, id: DocId, i: usize, cx: &mut Context<Self>) {
+        self.bill_lines(id, cx, |l, _, _| {
+            if let Some(x) = l.get(i).cloned() {
+                l.insert(i + 1, Line { id: uid(), ..x });
+            }
+        });
+    }
+    pub fn bill_line_delete(&mut self, id: DocId, i: usize, cx: &mut Context<Self>) {
+        self.bill_lines(id, cx, |l, _, _| {
+            if i < l.len() {
+                l.remove(i);
+            }
+        });
+    }
+
+    /// A line added from the picker (70c): an activity, a flat rate, the purchases to rebill,
+    /// a text line, a section, a note.
+    pub fn bill_add_line(&mut self, id: DocId, what: String, cx: &mut Context<Self>) {
+        let rebill: Vec<(DocId, String, i64)> = self
+            .session()
+            .map(|s| {
+                let project = b::quote(s, id)
+                    .and_then(|q| q.project)
+                    .or_else(|| b::invoice(s, id).and_then(|i| i.project));
+                b::purchases(s)
+                    .into_iter()
+                    .filter(|p| {
+                        p.rebill
+                            && p.rebilled_on.is_none()
+                            && p.project.is_some()
+                            && p.project == project
+                    })
+                    .map(|p| {
+                        (
+                            p.id,
+                            format!("{} — {}", p.supplier_name, p.description),
+                            p.excl,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(s) = self.session() {
+            s.billing.ui.menu = None;
+            s.billing.ui.boxes.map.remove(&format!("add.{id}"));
+        }
+        let mut empty_rebill = false;
+        self.bill_lines(id, cx, |l, st, r| {
+            let vat = st.charged_rate();
+            match what.as_str() {
+                "section" => l.push(Line {
+                    id: uid(),
+                    kind: LineKind::Section,
+                    description: tr("Section").to_owned(),
+                    ..Default::default()
+                }),
+                "note" => l.push(Line {
+                    id: uid(),
+                    kind: LineKind::Note,
+                    description: String::new(),
+                    ..Default::default()
+                }),
+                "text" => l.push(Line {
+                    id: uid(),
+                    kind: LineKind::Text,
+                    unit: Unit::Flat,
+                    qty: 1000,
+                    vat,
+                    ..Default::default()
+                }),
+                "rebill" => {
+                    empty_rebill = rebill.is_empty();
+                    for (p, d, excl) in &rebill {
+                        l.push(Line {
+                            id: uid(),
+                            kind: LineKind::Purchase(Some(*p)),
+                            description: d.clone(),
+                            unit: Unit::Flat,
+                            qty: 1000,
+                            price: *excl,
+                            vat,
+                            ..Default::default()
+                        });
+                    }
+                }
+                a => {
+                    if let Some(a) = r.activity(a) {
+                        // Under its section, made if the quote has none of that name.
+                        if !a.section.is_empty()
+                            && !l
+                                .iter()
+                                .any(|x| x.kind == LineKind::Section && x.description == a.section)
+                        {
+                            l.push(Line {
+                                id: uid(),
+                                kind: LineKind::Section,
+                                description: a.section.clone(),
+                                ..Default::default()
+                            });
+                        }
+                        let line = Line {
+                            id: uid(),
+                            kind: LineKind::Activity(a.id.clone()),
+                            description: a.name.clone(),
+                            unit: a.unit,
+                            qty: 1000,
+                            price: a.price(),
+                            discount: 0,
+                            vat,
+                        };
+                        // After the last line of its section.
+                        let at = l
+                            .iter()
+                            .position(|x| x.kind == LineKind::Section && x.description == a.section)
+                            .map(|i| {
+                                let mut j = i + 1;
+                                while j < l.len() && l[j].kind != LineKind::Section {
+                                    j += 1;
+                                }
+                                j
+                            });
+                        match at {
+                            Some(j) => l.insert(j, line),
+                            None => l.push(line),
+                        }
+                    }
+                }
+            }
+        });
+        if empty_rebill {
+            self.toast(tr("No purchase to rebill on this project"), cx);
+        }
+    }
+
+    pub fn bill_doc_flag(&mut self, id: DocId, f: &'static str, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            if let Some(mut q) = b::quote(s, id).cloned() {
+                match f {
+                    "debits" => q.vat_on_debits = !q.vat_on_debits,
+                    "goods" => q.operation = Operation::Goods,
+                    "services" => q.operation = Operation::Services,
+                    "both" => q.operation = Operation::Both,
+                    _ => {}
+                }
+                let what = crate::trf!("Quote {}", q.number);
+                return b::save(s, q, &what);
+            }
+            if let Some(mut i) = b::invoice(s, id).cloned() {
+                if i.issued() {
+                    return Err(tr("An issued invoice is corrected by a credit note").to_owned());
+                }
+                match f {
+                    "debits" => i.vat_on_debits = !i.vat_on_debits,
+                    "goods" => i.operation = Operation::Goods,
+                    "services" => i.operation = Operation::Services,
+                    "both" => i.operation = Operation::Both,
+                    _ => {}
+                }
+                let what = crate::trf!("Invoice {}", i.number);
+                return b::save(s, i, &what);
+            }
+            if let Some(mut p) = b::purchase(s, id).cloned() {
+                if f == "rebill" {
+                    p.rebill = !p.rebill;
+                }
+                let what = p.supplier_name.clone();
+                return b::save(s, p, &what);
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Graph's sendMail with the PDF attached; the token renewed for Mail.Send.
+fn send_mail(
+    m: cleis_core::mailbox::Mailbox,
+    e: &crate::cloud::Endpoints,
+    to: &str,
+    subject: &str,
+    body: &str,
+    name: &str,
+    pdf: &[u8],
+) -> Result<(), String> {
+    let g =
+        crate::cloud::refresh_scoped(e, &m.refresh, "offline_access Mail.Send Mail.Send.Shared")
+            .map_err(|_| {
+                tr("Sign in again in Settings › Server to allow sending e-mail").to_owned()
+            })?;
+    let msg = serde_json::json!({
+        "message": {
+            "subject": subject,
+            "body": { "contentType": "Text", "content": body },
+            "toRecipients": to.split([',', ';']).map(str::trim).filter(|a| !a.is_empty()).map(|a| serde_json::json!({ "emailAddress": { "address": a } })).collect::<Vec<_>>(),
+            "attachments": [{
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": name,
+                "contentType": "application/pdf",
+                "contentBytes": data_encoding::BASE64.encode(pdf),
+            }],
+        },
+        "saveToSentItems": true,
+    });
+    let api = m.api.trim_end_matches('/');
+    crate::cloud::graph(
+        "POST",
+        &format!("{api}{}/sendMail", m.base()),
+        &g.token,
+        Some(&msg),
+    )
+    .map(|_| ())
+}
+
+/// A document's file name and PDF (an invoice's carries its Factur-X).
+pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
+    let st = b::settings(s);
+    // Written in the documents' language, whatever the interface's (11/12/2026).
+    let _lang = crate::i18n::scoped(&st.doc_language);
+    let terms = b::doc_default(&st.payment_terms);
+    let penalties = b::doc_default(&st.penalties);
+    let cur = st.currency.clone();
+    let money = |c: i64| crate::format::money_cents(c, &cur);
+    let qty = |q: i64| b::qty_text(q);
+    let unit = |u: Unit| {
+        tr(match u {
+            Unit::Day => "day",
+            Unit::Hour => "hour",
+            Unit::Flat => "flat",
+        })
+        .to_owned()
+    };
+    let pct = |p: u32| b::pct_text(p);
+    let labels = || crate::bill_pdf::Labels {
+        client: tr("Client").to_owned(),
+        description: tr("Description").to_owned(),
+        unit: tr("Unit").to_owned(),
+        qty: tr("Qty").to_owned(),
+        price: tr("Unit price").to_owned(),
+        discount: tr("Discount").to_owned(),
+        total: tr("Total excl. VAT").to_owned(),
+        excl: tr("Total excl. VAT").to_owned(),
+        vat: tr("VAT").to_owned(),
+        incl: tr("Total incl. VAT").to_owned(),
+        page: tr("Page").to_owned(),
+        siren: "SIREN".into(),
+        vat_number: tr("VAT number").to_owned(),
+        iban: "IBAN".into(),
+    };
+    let mut mentions = vec![];
+    if st.regime == Regime::Franchise {
+        mentions.push(tr("VAT not applicable, art. 293 B of the CGI").to_owned());
+    }
+    if let Some(q) = b::quote(s, id) {
+        let mut m = mentions.clone();
+        m.push(b::operation_mention(q.operation));
+        if q.deposit > 0 {
+            m.push(crate::trf!("Deposit on signature: {} %", q.deposit));
+        }
+        if !q.payment.is_empty() {
+            m.push(crate::trf!("Payment: {}", q.payment));
+        }
+        let p = crate::bill_pdf::Printed {
+            title: tr("Quote").to_owned(),
+            number: &q.number,
+            date: b::full_day(q.date),
+            when: crate::trf!(
+                "Valid until {}",
+                b::full_day(q.date + i64::from(q.valid_days))
+            ),
+            company: &st,
+            client: &q.client,
+            lines: &q.lines,
+            labels: labels(),
+            notes: &q.notes,
+            mentions: m,
+            currency: &cur,
+            money: &money,
+            qty: &qty,
+            unit: &unit,
+            pct: &pct,
+        };
+        return Some((
+            format!("{}.pdf", q.number),
+            crate::bill_pdf::document(&p, None),
+        ));
+    }
+    let i = b::invoice(s, id)?;
+    let mut m = mentions;
+    m.push(b::operation_mention(i.operation));
+    if i.vat_on_debits {
+        m.push(tr("Option for paying VAT on debits").to_owned());
+    }
+    m.push(crate::trf!(
+        "Payment: {} — due {}",
+        terms,
+        b::full_day(i.due)
+    ));
+    m.push(crate::trf!("Late penalties: {}", penalties));
+    if let InvoiceKind::Credit(of) = &i.kind
+        && let Some(o) = b::invoice(s, *of)
+    {
+        m.push(crate::trf!("Corrects invoice {}", o.number));
+    }
+    if !i.client.purchase_order.is_empty() {
+        m.push(crate::trf!("Purchase order: {}", i.client.purchase_order));
+    }
+    let number = if i.number.is_empty() {
+        tr("Draft").to_owned()
+    } else {
+        i.number.clone()
+    };
+    let p = crate::bill_pdf::Printed {
+        title: match i.kind {
+            InvoiceKind::Credit(_) => tr("Credit note"),
+            InvoiceKind::Deposit(_) => tr("Deposit invoice"),
+            _ => tr("Invoice"),
+        }
+        .to_owned(),
+        number: &number,
+        date: b::full_day(i.date),
+        when: if i.is_credit() {
+            String::new()
+        } else {
+            crate::trf!("Due {}", b::full_day(i.due))
+        },
+        company: &st,
+        client: &i.client,
+        lines: &i.lines,
+        labels: labels(),
+        notes: &i.notes,
+        mentions: m,
+        currency: &cur,
+        money: &money,
+        qty: &qty,
+        unit: &unit,
+        pct: &pct,
+    };
+    // A credit note on a deposit invoice is a 503 (BT-3).
+    let deposit_credited = match i.kind {
+        InvoiceKind::Credit(of) => {
+            b::invoice(s, of).is_some_and(|o| matches!(o.kind, InvoiceKind::Deposit(_)))
+        }
+        _ => false,
+    };
+    let attach = i.issued().then_some((i, &st, deposit_credited));
+    Some((
+        format!("{number}.pdf"),
+        crate::bill_pdf::document(&p, attach),
+    ))
+}
+
+// ------------------------------------------------------------------ quotes (70c)
+
+pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let cur = b::settings(s).currency;
+    let q = query(s, "quotes", cx);
+    let mut qs: Vec<&Quote> = b::quotes(s)
+        .into_iter()
+        .filter(|x| {
+            q.is_empty()
+                || cleis_core::text::fold(&x.number).contains(&q)
+                || cleis_core::text::fold(&x.title).contains(&q)
+                || cleis_core::text::fold(x.client.shown_name()).contains(&q)
+        })
+        .collect();
+    qs.sort_by_key(|x| std::cmp::Reverse((x.date, x.created)));
+    let cols = [
+        col(140.),
+        FILL,
+        col(180.),
+        col(100.),
+        col(110.),
+        num(120.),
+        num(120.),
+    ];
+    let mut list = div().flex().flex_col().child(head_row(
+        t,
+        &cols,
+        &[
+            "Number",
+            "Title",
+            "Client",
+            "Date",
+            "Status",
+            "Excl. VAT",
+            "Incl. VAT",
+        ],
+    ));
+    for x in &qs {
+        let id = x.id;
+        let tt = x.totals();
+        list = list.child(
+            row_of(format!("bill-quote-{id}"), t, false)
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    on_right(BillTarget::Quote(id), cx),
+                )
+                .child(cell(
+                    cols[0],
+                    div().font_weight(W_MEDIUM).child(x.number.clone()),
+                ))
+                .child(cell(
+                    cols[1],
+                    div()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(x.title.clone()),
+                ))
+                .child(cell(
+                    cols[2],
+                    div()
+                        .text_color(t.text_muted)
+                        .child(x.client.shown_name().to_owned()),
+                ))
+                .child(cell(
+                    cols[3],
+                    div().text_color(t.text_muted).child(b::short_day(x.date)),
+                ))
+                .child(cell(cols[4], super::bill_projects::quote_chip(t, x.status)))
+                .child(cell(cols[5], b::whole(tt.excl, &cur)))
+                .child(cell(
+                    cols[6],
+                    div()
+                        .text_color(t.text_muted)
+                        .child(b::whole(tt.incl, &cur)),
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| this.bill_go(View::Quote(id), cx)))
+                .test_support(),
+        );
+    }
+    if qs.is_empty() {
+        list = list.child(
+            div()
+                .p(px(16.))
+                .text_color(t.text_faint)
+                .child(tr("No quote yet")),
+        );
+    }
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(toolbar(
+            t,
+            search(s, "quotes", "Search quotes", t, cx),
+            div(),
+            cx,
+        ))
+        .child(crate::scroll::area(
+            "bill-quotes",
+            &s.scrolls,
+            div()
+                .id("bill-quotes")
+                .flex_1()
+                .overflow_y_scroll()
+                .p(px(12.))
+                .child(list),
+            t,
+            cx,
+        ))
+}
+
+/// A document's lines: editable boxes, or the text as printed.
+fn lines_table(
+    s: &Session,
+    id: DocId,
+    lines: &[Line],
+    key: &str,
+    edit: bool,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let cur = b::settings(s).currency;
+    let cols = [FILL, col(80.), num(70.), num(110.), num(90.), num(130.)];
+    let mut d = div().flex().flex_col().child(head_row(
+        t,
+        &cols,
+        &[
+            "Description",
+            "Unit",
+            "Qty",
+            "Unit price",
+            "Discount",
+            "Total excl. VAT",
+        ],
+    ));
+    for (i, l) in lines.iter().enumerate() {
+        let k = |f: &str| format!("{key}.{id}.l.{i}.{f}");
+        let rowid = SharedString::from(format!("bl-{i}"));
+        let base = div()
+            .id(rowid)
+            .flex()
+            .items_center()
+            .min_h(px(34.))
+            .border_b_1()
+            .border_color(t.line)
+            .group("bline")
+            .on_mouse_down(
+                gpui_kit::MouseButton::Right,
+                on_right(BillTarget::Line(id, i), cx),
+            );
+        let grip = div()
+            .id(SharedString::from(format!("bl-grip-{i}")))
+            .w(px(14.))
+            .flex_none()
+            .invisible()
+            .group_hover("bline", |d| d.visible())
+            .child(icon("grip", 12., t.text_faint))
+            .tooltip(tip(tr("Right click: move, duplicate, delete")));
+        match l.kind {
+            LineKind::Section => {
+                d = d.child(base.pt(px(6.)).child(grip).child(cell(
+                    FILL,
+                    div().font_weight(W_STRONG).w_full().child(if edit {
+                        bare_box(s, k("desc"), &l.description, "Section", t)
+                    } else {
+                        l.description.clone().into_any_element()
+                    }),
+                )));
+            }
+            LineKind::Note => {
+                d = d.child(base.child(grip).child(cell(
+                    FILL,
+                    div().text_color(t.text_muted).w_full().child(if edit {
+                        bare_box(s, k("desc"), &l.description, "Note", t)
+                    } else {
+                        l.description.clone().into_any_element()
+                    }),
+                )));
+            }
+            _ => {
+                let unit_label = crate::i18n::tr_owned(l.unit.label());
+                let unit: AnyElement = if edit {
+                    div()
+                        .w_full()
+                        .child(select_bare(
+                            format!("bl-unit-{i}"),
+                            s,
+                            t,
+                            unit_label,
+                            Field::LineUnit(id, i),
+                            cx,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .text_color(t.text_muted)
+                        .child(unit_label)
+                        .into_any_element()
+                };
+                let val = |f: &str, v: String, ph: &'static str| -> AnyElement {
+                    if edit {
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_end()
+                            .child(bare_box(s, k(f), &v, ph, t))
+                            .into_any_element()
+                    } else {
+                        div().child(v).into_any_element()
+                    }
+                };
+                d = d.child(
+                    base.child(grip)
+                        .child(
+                            cell(
+                                cols[0],
+                                div().w_full().whitespace_normal().child(if edit {
+                                    bare_box(s, k("desc"), &l.description, "Description", t)
+                                } else {
+                                    l.description.clone().into_any_element()
+                                }),
+                            )
+                            .whitespace_normal(),
+                        )
+                        .child(cell(cols[1], unit))
+                        .child(cell(cols[2], val("qty", b::qty_text(l.qty), "1")))
+                        .child(cell(
+                            cols[3],
+                            val("price", crate::format::money_cents(l.price, &cur), "0"),
+                        ))
+                        .child(cell(
+                            cols[4],
+                            val(
+                                "discount",
+                                if l.discount > 0 {
+                                    b::pct_text(l.discount)
+                                } else {
+                                    "—".into()
+                                },
+                                "—",
+                            ),
+                        ))
+                        .child(cell(
+                            cols[5],
+                            div()
+                                .font_weight(W_MEDIUM)
+                                .child(crate::format::money_cents(l.amount(), &cur)),
+                        )),
+                );
+            }
+        }
+    }
+    if edit {
+        let open = s.billing.ui.menu == Some(Menu::AddLine(id));
+        d = d.child(
+            div()
+                .relative()
+                .pt(px(8.))
+                .flex()
+                .child(
+                    button(
+                        SharedString::from(format!("bl-add-{key}")),
+                        t,
+                        BtnKind::Ghost,
+                        true,
+                    )
+                    .child(icon("plus", 14., t.text_muted))
+                    .child(tr("Add a line"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.bill_menu(Menu::AddLine(id), cx)
+                    }))
+                    .test_support(),
+                )
+                .when(open, |d| d.child(add_menu(s, id, t, cx))),
+        );
+    }
+    d
+}
+
+/// The line picker (70c): typed text filters the activities.
+fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+    let cur = b::settings(s).currency;
+    let q = cleis_core::text::fold(s.billing.ui.text(&format!("add.{id}"), cx).trim());
+    let r = b::rates(s);
+    let price = |a: &Activity| {
+        let mut v = vec![];
+        if let Some(d) = a.day.filter(|_| a.unit != Unit::Flat) {
+            v.push(crate::trf!("{} / day", b::whole(d, &cur)));
+        }
+        if let Some(h) = a.hour {
+            v.push(crate::trf!("{} / h", b::whole(h, &cur)));
+        }
+        if a.unit == Unit::Flat {
+            v.push(crate::trf!("{} flat", b::whole(a.price(), &cur)));
+        }
+        v.join(" · ")
+    };
+    let row = |idk: String,
+               ico: &str,
+               label: String,
+               right: String,
+               what: String,
+               cx: &mut Context<CleisApp>| {
+        menu_item(SharedString::from(idk), t, Some(ico), label, false)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(t.text_muted)
+                    .child(right),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.bill_add_line(id, what.clone(), cx)
+            }))
+            .test_support()
+    };
+    let matches = |a: &Activity| q.is_empty() || cleis_core::text::fold(&a.name).contains(&q);
+    let mut m = menu_box(t)
+        .id("bill-add-menu")
+        .w(px(330.))
+        .max_h(px(420.))
+        .overflow_y_scroll()
+        .occlude()
+        .child(div().p(px(4.)).child(field_box(
+            s,
+            format!("add.{id}"),
+            "",
+            "Search activities",
+            t,
+            false,
+        )));
+    let acts: Vec<&Activity> = r
+        .activities
+        .iter()
+        .filter(|a| a.unit != Unit::Flat && matches(a))
+        .collect();
+    if !acts.is_empty() {
+        m = m.child(
+            div()
+                .px(px(8.))
+                .pt(px(6.))
+                .text_size(TEXT_XS)
+                .text_color(t.text_muted)
+                .child(tr("Activities")),
+        );
+        for a in acts {
+            m = m.child(row(
+                format!("bla-{}", a.id),
+                act_icon(Some(a)),
+                a.name.clone(),
+                price(a),
+                a.id.clone(),
+                cx,
+            ));
+        }
+    }
+    let flats: Vec<&Activity> = r
+        .activities
+        .iter()
+        .filter(|a| a.unit == Unit::Flat && matches(a))
+        .collect();
+    if !flats.is_empty() {
+        m = m.child(
+            div()
+                .px(px(8.))
+                .pt(px(6.))
+                .text_size(TEXT_XS)
+                .text_color(t.text_muted)
+                .child(tr("Flat rates")),
+        );
+        for a in flats {
+            m = m.child(row(
+                format!("bla-{}", a.id),
+                act_icon(Some(a)),
+                a.name.clone(),
+                price(a),
+                a.id.clone(),
+                cx,
+            ));
+        }
+    }
+    m = m
+        .child(div().h(px(1.)).my(px(4.)).bg(t.line))
+        .child(row(
+            "bla-rebill".into(),
+            "cart",
+            tr("Purchase to rebill…").to_owned(),
+            String::new(),
+            "rebill".into(),
+            cx,
+        ))
+        .child(row(
+            "bla-text".into(),
+            "text",
+            tr("Text line").to_owned(),
+            String::new(),
+            "text".into(),
+            cx,
+        ))
+        .child(row(
+            "bla-section".into(),
+            "heading",
+            tr("Section").to_owned(),
+            String::new(),
+            "section".into(),
+            cx,
+        ))
+        .child(row(
+            "bla-note".into(),
+            "note",
+            tr("Note").to_owned(),
+            String::new(),
+            "note".into(),
+            cx,
+        ));
+    popup_below_left(drop_in(m.test_support()), CONTROL_SM).into_any_element()
+}
+
+fn totals_block(s: &Session, lines: &[Line], deposit: Option<u32>, t: &Tokens) -> Div {
+    let cur = b::settings(s).currency;
+    let tt = totals(lines);
+    let row = |l: String, v: String| {
+        div()
+            .flex()
+            .justify_between()
+            .gap(px(40.))
+            .text_color(t.text_muted)
+            .child(l)
+            .child(div().text_color(t.text).child(v))
+    };
+    let mut d = div().w(px(300.)).flex().flex_col().gap(px(6.)).child(row(
+        tr("Total excl. VAT").to_owned(),
+        crate::format::money_cents(tt.excl, &cur),
+    ));
+    for (r, _, v) in &tt.vat {
+        d = d.child(row(
+            format!("{} {}", tr("VAT"), b::pct_text(*r)),
+            crate::format::money_cents(*v, &cur),
+        ));
+    }
+    d = d.child(
+        div()
+            .id("bill-total-incl")
+            .flex()
+            .justify_between()
+            .font_weight(W_STRONG)
+            .text_size(TEXT_LG)
+            .child(tr("Total incl. VAT"))
+            .child(crate::format::money_cents(tt.incl, &cur))
+            .test_support(),
+    );
+    if let Some(p) = deposit.filter(|p| *p > 0) {
+        d = d.child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(TEXT_SM)
+                .text_color(t.text_muted)
+                .child(crate::trf!("Deposit on signature {} %", p))
+                .child(crate::format::money_cents(
+                    tt.incl * i64::from(p) / 100,
+                    &cur,
+                )),
+        );
+    }
+    d
+}
+
+/// The forecast of a quote (70c, never printed): each activity's cost and margin.
+fn forecast(s: &Session, q: &Quote, t: &Tokens) -> Div {
+    let st = b::settings(s);
+    let cur = st.currency.clone();
+    let mad = st.minutes_a_day();
+    let r = b::rates(s);
+    let costs = b::costs(s).filter(|_| b::sees_costs(s));
+    let tasks: Vec<Work> = q.project.map(|p| b::work_of(s, p)).unwrap_or_default();
+    let mut panel = div().flex().flex_col().gap(px(10.)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .font_weight(W_MEDIUM)
+            .child(icon("chart", 14., t.text_muted))
+            .child(tr("Forecast"))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("bill-forecast-lock")
+                    .child(
+                        chip(t, Tone::Neutral, tr("Not on the quote").to_owned(), false)
+                            .child(icon("lock", 11., t.text_muted)),
+                    )
+                    .tooltip(tip(tr("Seen in Cleis only, never printed nor sent"))),
+            ),
+    );
+    let mut freelance = 0i64;
+    let mut internal = 0i64;
+    for l in &q.lines {
+        let LineKind::Activity(a) = &l.kind else {
+            continue;
+        };
+        let act = r.activity(a);
+        let name = act
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| l.description.clone());
+        let minutes = l.minutes(mad);
+        // Who does it: the project's tasks of this activity, else the catalog's usual person.
+        let member = tasks
+            .iter()
+            .find(|w| w.activity.as_deref() == Some(a.as_str()))
+            .and_then(|w| w.member);
+        let person = costs.as_ref().and_then(|c| {
+            member.and_then(|m| c.of_member(m)).or_else(|| {
+                c.people
+                    .iter()
+                    .find(|p| p.activities.iter().any(|x| x == a))
+            })
+        });
+        let (who, cost) = match person {
+            Some(p) => {
+                let rate = p
+                    .per_day
+                    .map(|d| crate::trf!("{} / day", b::whole(d, &cur)))
+                    .or(p.per_hour.map(|h| crate::trf!("{} / h", b::whole(h, &cur))))
+                    .unwrap_or_default();
+                let kind = if p.kind == CostKind::Staff {
+                    tr("internal")
+                } else {
+                    tr("freelance")
+                };
+                let c = p.cost_of(minutes, mad);
+                if p.kind == CostKind::Staff {
+                    internal += c;
+                } else {
+                    freelance += c;
+                }
+                (format!("{} · {} {}", p.name, kind, rate), Some(c))
+            }
+            None => (tr("No cost known").to_owned(), None),
+        };
+        let margin = cost.map(|c| l.amount() - c);
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .font_weight(W_MEDIUM)
+                        .child(name)
+                        .child(
+                            div()
+                                .text_color(if margin.unwrap_or(0) < 0 {
+                                    t.danger_text
+                                } else {
+                                    t.success_text
+                                })
+                                .child(
+                                    margin
+                                        .map(|m| {
+                                            format!(
+                                                "{}{}",
+                                                if m >= 0 { "+" } else { "" },
+                                                b::whole(m, &cur)
+                                            )
+                                        })
+                                        .unwrap_or_else(|| "—".into()),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(TEXT_SM)
+                        .text_color(t.text_muted)
+                        .child(who)
+                        .child(
+                            cost.map(|c| crate::trf!("cost {}", b::whole(c, &cur)))
+                                .unwrap_or_default(),
+                        ),
+                ),
+        );
+    }
+    // The project's purchases without activity weigh on its main quote only (not on a quote of
+    // an overrun).
+    let main = q.project.and_then(|p| {
+        let qs: Vec<&Quote> = b::quotes(s)
+            .into_iter()
+            .filter(|x| x.project == Some(p))
+            .collect();
+        main_quote(&qs).map(|m| m.id)
+    });
+    let planned: i64 = q
+        .project
+        .filter(|_| main == Some(q.id))
+        .map(|p| {
+            b::purchases(s)
+                .iter()
+                .filter(|x| x.project == Some(p) && x.activity.is_none() && x.counts())
+                .map(|x| x.excl)
+                .sum()
+        })
+        .unwrap_or(0);
+    let total = q.totals().excl;
+    let gross = total - freelance - planned;
+    let net = gross - internal;
+    let pc = |v: i64| if total > 0 { v * 100 / total } else { 0 };
+    let line = |id: &str, l: &str, v: String, c: gpui_kit::Hsla| {
+        div()
+            .id(SharedString::from(id.to_owned()))
+            .flex()
+            .justify_between()
+            .text_color(t.text_muted)
+            .child(crate::i18n::tr_owned(l))
+            .child(div().text_color(c).child(v))
+            .test_support()
+    };
+    panel
+        .child(div().h(px(1.)).bg(t.line))
+        .child(line(
+            "fc-planned",
+            "Purchases planned",
+            b::whole(planned, &cur),
+            t.text,
+        ))
+        .child(line(
+            "fc-gross",
+            "Gross margin",
+            format!("{} · {} %", b::whole(gross, &cur), pc(gross)),
+            t.success_text,
+        ))
+        .child(line(
+            "fc-net",
+            "Net margin",
+            if costs.is_some() {
+                format!("{} · {} %", b::whole(net, &cur), pc(net))
+            } else {
+                "—".into()
+            },
+            t.success_text,
+        ))
+}
+
+/// The mentions of a quote or a draft invoice (70c): operation, VAT on debits, terms.
+#[allow(clippy::too_many_arguments)]
+fn mentions(
+    s: &Session,
+    id: DocId,
+    op: Operation,
+    debits: bool,
+    edit: bool,
+    extra: Div,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let _ = s;
+    let sel = match op {
+        Operation::Goods => 0,
+        Operation::Services => 1,
+        Operation::Both => 2,
+    };
+    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<CleisApp>| {
+        crate::ui::seg_option(SharedString::from(format!("bm-op-{k}")), t, on)
+            .px(px(8.))
+            .child(crate::i18n::tr_owned(label))
+            .when(edit, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| this.bill_doc_flag(id, k, cx)))
+            })
+            .test_support()
+            .into_any_element()
+    };
+    let row = |l: &str, el: AnyElement| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .min_h(px(28.))
+            .child(
+                div()
+                    .text_color(t.text_muted)
+                    .child(crate::i18n::tr_owned(l)),
+            )
+            .child(el)
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().font_weight(W_MEDIUM).child(tr("Mentions")))
+        .child(row(
+            "Operation",
+            div()
+                .flex()
+                .child(crate::ui::slide_seg(
+                    "bm-op",
+                    t,
+                    sel,
+                    vec![
+                        seg("goods", "Goods", sel == 0, cx),
+                        seg("services", "Services", sel == 1, cx),
+                        seg("both", "Both", sel == 2, cx),
+                    ],
+                ))
+                .into_any_element(),
+        ))
+        .child(row(
+            "VAT on debits",
+            switch("bm-debits", t, debits)
+                .when(edit, |d| {
+                    d.on_click(
+                        cx.listener(move |this, _, _, cx| this.bill_doc_flag(id, "debits", cx)),
+                    )
+                })
+                .test_support()
+                .into_any_element(),
+        ))
+        .child(extra)
+}
+
+pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let Some(q) = b::quote(s, id) else {
+        return div()
+            .p(px(24.))
+            .text_color(t.text_faint)
+            .child(tr("This quote no longer exists"));
+    };
+    let edit = q.status == QuoteStatus::Draft && !s.billing.ui.preview;
+    let k = |f: &str| format!("q.{id}.{f}");
+    let more_open = s.billing.ui.menu == Some(Menu::More(id));
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            button("bq-preview", t, BtnKind::Ghost, false)
+                .when(s.billing.ui.preview, |d| d.bg(t.surface_hover))
+                .child(icon("eye", 14., t.text_muted))
+                .child(tr("Preview"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(s) = this.session() {
+                        s.billing.ui.preview = !s.billing.ui.preview;
+                    }
+                    cx.notify();
+                }))
+                .test_support(),
+        )
+        .child(
+            button("bq-pdf", t, BtnKind::Default, false)
+                .child(icon("download", 14., t.text_muted))
+                .child(tr("PDF"))
+                .on_click(cx.listener(move |this, _, _, cx| this.bill_pdf(id, cx)))
+                .test_support(),
+        )
+        .child(
+            button("bq-send", t, BtnKind::Default, false)
+                .child(icon("send", 14., t.text_muted))
+                .child(tr("Send"))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.bill_dialog(Some(Dialog::Send(id)), cx)),
+                )
+                .test_support(),
+        )
+        .when(
+            matches!(q.status, QuoteStatus::Draft | QuoteStatus::Sent),
+            |d| {
+                d.child(
+                    button("bq-sign", t, BtnKind::Default, false)
+                        .child(icon("check", 14., t.text_muted))
+                        .child(tr("Mark signed"))
+                        .tooltip(tip(tr("Its days become the project's sold days")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bill_quote_status(id, QuoteStatus::Signed, cx)
+                        }))
+                        .test_support(),
+                )
+            },
+        )
+        .when(q.status == QuoteStatus::Signed, |d| {
+            d.child(
+                button("bq-convert", t, BtnKind::Primary, false)
+                    .child(icon("receipt", 14., t.primary_ink))
+                    .child(tr("Convert to invoice"))
+                    .tooltip(tip(tr(
+                        "The deposit's invoice and the balance's, as drafts",
+                    )))
+                    .on_click(cx.listener(move |this, _, _, cx| this.bill_convert(id, cx)))
+                    .test_support(),
+            )
+        })
+        .child(
+            div()
+                .relative()
+                .child(
+                    icon_button("bq-more", t, "more", false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.bill_menu(Menu::More(id), cx)
+                        }))
+                        .test_support(),
+                )
+                .when(more_open, |d| d.child(quote_more(s, q, t, cx))),
+        );
+    let top = div()
+        .h(px(48.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(12.))
+        .border_b_1()
+        .border_color(t.line)
+        .child(super::main::sidebar_toggle(
+            "billing-sidebar-toggle",
+            "billing",
+            t,
+            cx,
+        ))
+        .child(
+            div()
+                .id("bq-crumb")
+                .cursor_pointer()
+                .text_color(t.text_muted)
+                .hover(|d| d.text_color(t.text))
+                .child(tr("Quotes"))
+                .on_click(cx.listener(|this, _, _, cx| this.bill_go(View::Quotes, cx)))
+                .test_support(),
+        )
+        .child(icon("chevronR", 12., t.text_faint))
+        .child(
+            div()
+                .text_color(t.text_muted)
+                .child(b::project_name(s, q.project)),
+        )
+        .child(super::bill_projects::quote_chip(t, q.status))
+        .child(div().flex_1())
+        .child(actions);
+    let label = |l: &str| {
+        div()
+            .text_size(TEXT_SM)
+            .text_color(t.text_muted)
+            .child(crate::i18n::tr_owned(l))
+    };
+    let client = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(label("Client"))
+        .child(if edit {
+            select(
+                "bq-client",
+                s,
+                t,
+                if q.client.shown_name().is_empty() {
+                    tr("Choose a client").to_owned()
+                } else {
+                    q.client.shown_name().to_owned()
+                },
+                Field::QuoteClient(id),
+                cx,
+            )
+        } else {
+            div()
+                .font_weight(W_MEDIUM)
+                .child(q.client.shown_name().to_owned())
+                .into_any_element()
+        })
+        .when(
+            !q.client.siren.is_empty() || !q.client.vat_number.is_empty(),
+            |d| {
+                d.child(
+                    div()
+                        .text_size(TEXT_SM)
+                        .text_color(t.text_muted)
+                        .child(format!(
+                            "SIREN {} · {} {}",
+                            q.client.siren,
+                            tr("VAT"),
+                            q.client.vat_number
+                        )),
+                )
+            },
+        )
+        .when(!q.client.address.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(t.text_muted)
+                    .child(crate::trf!("Billing: {}", q.client.address)),
+            )
+        })
+        .when(
+            q.client.contact.is_some()
+                && q.client.siren.is_empty()
+                && !q.client.legal_name.is_empty(),
+            |d| {
+                d.child(
+                    div()
+                        .text_size(TEXT_SM)
+                        .text_color(t.warning_text)
+                        .child(tr("No SIREN: add it in Contacts › Billing")),
+                )
+            },
+        );
+    let contact = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(label("Contact"))
+        .child(if edit {
+            field_box(s, k("person"), &q.client.person, "Name · role", t, false)
+        } else {
+            div().child(q.client.person.clone()).into_any_element()
+        })
+        .child(if edit {
+            field_box(
+                s,
+                k("person_email"),
+                &q.client.person_email,
+                "name@example-client.com",
+                t,
+                false,
+            )
+        } else {
+            div()
+                .text_color(t.text_muted)
+                .child(q.client.person_email.clone())
+                .into_any_element()
+        });
+    let project = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(label("Project"))
+        .child(if edit {
+            select(
+                "bq-project",
+                s,
+                t,
+                if q.project.is_none() {
+                    tr("No project").to_owned()
+                } else {
+                    b::project_name(s, q.project)
+                },
+                Field::QuoteProject(id),
+                cx,
+            )
+        } else {
+            div()
+                .font_weight(W_MEDIUM)
+                .child(b::project_name(s, q.project))
+                .into_any_element()
+        })
+        .child(
+            div()
+                .text_size(TEXT_SM)
+                .text_color(t.text_muted)
+                .child(crate::trf!(
+                    "Operation: {}",
+                    crate::i18n::tr_owned(q.operation.label()).to_lowercase()
+                )),
+        );
+    let doc = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .id("bq-title")
+                        .text_size(TEXT_XL)
+                        .font_weight(W_STRONG)
+                        .child(crate::trf!("Quote {}", q.number))
+                        .test_support(),
+                )
+                .child(div().text_color(t.text_muted).child(crate::trf!(
+                    "{} · valid {} days",
+                    b::short_day(q.date),
+                    q.valid_days
+                ))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(24.))
+                .child(client)
+                .child(contact)
+                .child(project),
+        )
+        .child(lines_table(s, id, &q.lines, "q", edit, t, cx))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .child(totals_block(s, &q.lines, Some(q.deposit), t)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(label("Notes"))
+                .child(if edit {
+                    field_box(
+                        s,
+                        k("notes"),
+                        &q.notes,
+                        "Printed under the totals",
+                        t,
+                        false,
+                    )
+                } else {
+                    div().child(q.notes.clone()).into_any_element()
+                }),
+        );
+    let side = div()
+        .w(px(300.))
+        .flex_none()
+        .h_full()
+        .border_l_1()
+        .border_color(t.line)
+        .p(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .when(!s.billing.ui.preview, |d| {
+            d.child(forecast(s, q, t))
+                .child(div().h(px(1.)).bg(t.line))
+                .child(mentions(
+                    s,
+                    id,
+                    q.operation,
+                    q.vat_on_debits,
+                    edit,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(div().text_color(t.text_muted).child(tr("Payment")))
+                                .child(div().w(px(150.)).child(if edit {
+                                    field_box(
+                                        s,
+                                        k("payment"),
+                                        &q.payment,
+                                        "30 days, transfer",
+                                        t,
+                                        true,
+                                    )
+                                } else {
+                                    div().child(q.payment.clone()).into_any_element()
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(div().text_color(t.text_muted).child(tr("Deposit")))
+                                .child(div().w(px(80.)).child(if edit {
+                                    field_box(
+                                        s,
+                                        k("deposit"),
+                                        &format!("{} %", q.deposit),
+                                        "30 %",
+                                        t,
+                                        true,
+                                    )
+                                } else {
+                                    div().child(format!("{} %", q.deposit)).into_any_element()
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(div().text_color(t.text_muted).child(tr("Valid (days)")))
+                                .child(div().w(px(80.)).child(if edit {
+                                    field_box(
+                                        s,
+                                        k("valid"),
+                                        &q.valid_days.to_string(),
+                                        "30",
+                                        t,
+                                        true,
+                                    )
+                                } else {
+                                    div().child(q.valid_days.to_string()).into_any_element()
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(div().text_color(t.text_muted).child(tr("Delivery address")))
+                                .child(div().text_color(t.text_muted).child(
+                                    if q.client.delivery.is_empty() {
+                                        tr("Same as billing").to_owned()
+                                    } else {
+                                        q.client.delivery.clone()
+                                    },
+                                )),
+                        ),
+                    t,
+                    cx,
+                ))
+        });
+    div().flex_1().min_h_0().flex().flex_col().child(top).child(
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(crate::scroll::area(
+                "bill-quote",
+                &s.scrolls,
+                div()
+                    .id("bill-quote")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p(px(24.))
+                    .child(doc),
+                t,
+                cx,
+            ))
+            .child(side),
+    )
+}
+
+fn quote_more(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+    let _ = s;
+    let id = q.id;
+    let mut m = menu_box(t).id("bq-more-menu").min_w(px(200.)).occlude();
+    let item = |idk: &'static str, ico: &'static str, label: &str, danger: bool| {
+        menu_item(idk, t, Some(ico), crate::i18n::tr_owned(label), danger)
+    };
+    m = m.child(
+        item("bqm-dup", "copy", "Duplicate", false)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.bill_duplicate_quote(id, cx)
+            }))
+            .test_support(),
+    );
+    if q.status != QuoteStatus::Draft {
+        m = m.child(
+            item("bqm-draft", "undo", "Back to draft", false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.bill_quote_status(id, QuoteStatus::Draft, cx)
+                }))
+                .test_support(),
+        );
+    }
+    if q.status != QuoteStatus::Refused {
+        m = m.child(
+            item("bqm-refused", "x", "Mark refused", false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.bill_quote_status(id, QuoteStatus::Refused, cx)
+                }))
+                .test_support(),
+        );
+    }
+    if q.status == QuoteStatus::Draft {
+        m = m.child(
+            item("bqm-sent", "send", "Mark sent", false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.bill_quote_status(id, QuoteStatus::Sent, cx)
+                }))
+                .test_support(),
+        );
+    }
+    m = m.child(div().h(px(1.)).my(px(4.)).bg(t.line)).child(
+        item("bqm-delete", "trash", "Delete", true)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.bill_dialog(Some(Dialog::Delete(id)), cx)
+            }))
+            .test_support(),
+    );
+    popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
+}
+
+// ------------------------------------------------------------------ invoices (70d)
+
+pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let cur = b::settings(s).currency;
+    let today = super::agenda::today();
+    let q = query(s, "invoices", cx);
+    let mut list: Vec<&Invoice> = b::invoices(s)
+        .into_iter()
+        .filter(|i| {
+            q.is_empty()
+                || cleis_core::text::fold(&i.number).contains(&q)
+                || cleis_core::text::fold(i.client.shown_name()).contains(&q)
+                || cleis_core::text::fold(&i.title).contains(&q)
+        })
+        .collect();
+    // Drafts first, then the newest numbers.
+    list.sort_by_key(|i| (i.issued(), std::cmp::Reverse((i.date, i.number.clone()))));
+    let sel = s
+        .billing
+        .ui
+        .invoice
+        .filter(|id| list.iter().any(|i| i.id == *id))
+        .or(list.first().map(|i| i.id));
+    let cols = [col(120.), FILL, num(100.), col(130.)];
+    let mut rows = div().flex().flex_col().child(head_row(
+        t,
+        &cols,
+        &["Number", "Client", "Incl. VAT", "Status"],
+    ));
+    for i in &list {
+        let id = i.id;
+        rows = rows.child(
+            row_of(format!("bill-inv-{id}"), t, sel == Some(id))
+                .h(px(40.))
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    on_right(BillTarget::Invoice(id), cx),
+                )
+                .child(cell(
+                    cols[0],
+                    if i.number.is_empty() {
+                        div().text_color(t.text_muted).child(tr("Draft"))
+                    } else {
+                        div().child(i.number.clone())
+                    },
+                ))
+                .child(cell(
+                    cols[1],
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(i.client.shown_name().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(TEXT_XS)
+                                .text_color(t.text_muted)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(format!(
+                                    "{} · {}",
+                                    b::project_name(s, i.project),
+                                    super::bill_projects::invoice_label(i).to_lowercase()
+                                )),
+                        ),
+                ))
+                .child(cell(cols[2], b::whole(i.totals().incl, &cur)))
+                .child(cell(cols[3], state_chip(t, i, today)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.bill_focus(window, cx);
+                    if let Some(s) = this.session() {
+                        s.billing.ui.invoice = Some(id);
+                    }
+                    cx.notify();
+                }))
+                .test_support(),
+        );
+    }
+    if list.is_empty() {
+        rows = rows.child(
+            div()
+                .p(px(16.))
+                .text_color(t.text_faint)
+                .child(tr("No invoice yet")),
+        );
+    }
+    let left = div()
+        .w(px(540.))
+        .flex_none()
+        .h_full()
+        .border_r_1()
+        .border_color(t.line)
+        .flex()
+        .flex_col()
+        .child(toolbar(
+            t,
+            search(s, "invoices", "Search invoices", t, cx),
+            div(),
+            cx,
+        ))
+        .child(crate::scroll::area(
+            "bill-invoices",
+            &s.scrolls,
+            div()
+                .id("bill-invoices")
+                .flex_1()
+                .overflow_y_scroll()
+                .p(px(12.))
+                .child(rows),
+            t,
+            cx,
+        ));
+    let right: AnyElement = match sel.and_then(|id| b::invoice(s, id)) {
+        Some(i) => crate::ui::panel_in(format!("binv-{}", i.id), invoice_detail(s, i, t, cx))
+            .into_any_element(),
+        None => div().flex_1().into_any_element(),
+    };
+    div().flex_1().min_h_0().flex().child(left).child(right)
+}
+
+fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let st = b::settings(s);
+    let cur = st.currency.clone();
+    let today = super::agenda::today();
+    let id = i.id;
+    let more_open = s.billing.ui.menu == Some(Menu::More(id));
+    let state_open = s.billing.ui.menu == Some(Menu::Pick(Field::InvoiceState(id)));
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .id("binv-number")
+                .text_size(TEXT_XL)
+                .font_weight(W_STRONG)
+                .child(if i.number.is_empty() {
+                    tr("Draft invoice").to_owned()
+                } else {
+                    i.number.clone()
+                })
+                .test_support(),
+        )
+        .child(state_chip(t, i, today))
+        .child(div().flex_1())
+        .when(!i.issued(), |d| {
+            d.child(
+                button("binv-issue", t, BtnKind::Primary, false)
+                    .child(icon("check", 14., t.primary_ink))
+                    .child(tr("Issue"))
+                    .tooltip(tip(tr("Numbered in sequence, then never changed")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.bill_issue(id, cx)))
+                    .test_support(),
+            )
+        })
+        .when(i.issued(), |d| {
+            d.child(
+                button("binv-facturx", t, BtnKind::Default, false)
+                    .child(icon("download", 14., t.text_muted))
+                    .child(tr("Factur-X"))
+                    .tooltip(tip(tr("PDF/A-3 with its EN 16931 XML")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.bill_pdf(id, cx)))
+                    .test_support(),
+            )
+            .child(
+                button("binv-send", t, BtnKind::Default, false)
+                    .child(icon("send", 14., t.text_muted))
+                    .child(tr("Send"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.bill_dialog(Some(Dialog::Send(id)), cx)
+                    }))
+                    .test_support(),
+            )
+            .when(!i.is_credit(), |d| {
+                d.child(
+                    button("binv-credit", t, BtnKind::Default, false)
+                        .child(icon("undo", 14., t.text_muted))
+                        .child(tr("Credit note"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.bill_credit(id, cx)))
+                        .test_support(),
+                )
+            })
+        })
+        .child(
+            div()
+                .relative()
+                .child(
+                    icon_button("binv-more", t, "more", false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.bill_menu(Menu::More(id), cx)
+                        }))
+                        .test_support(),
+                )
+                .when(more_open, |d| d.child(invoice_more(s, i, t, cx)))
+                .when(state_open, |d| {
+                    d.child(pick_menu(s, Field::InvoiceState(id), t, cx))
+                }),
+        );
+    let sub = div()
+        .flex()
+        .gap(px(16.))
+        .text_color(t.text_muted)
+        .child(i.client.shown_name().to_owned())
+        .child(format!(
+            "{} · {}",
+            b::project_name(s, i.project),
+            super::bill_projects::invoice_label(i).to_lowercase()
+        ))
+        .child(crate::trf!(
+            "{} excl. VAT",
+            crate::format::money_cents(i.totals().excl, &cur)
+        ));
+    let mut body = div()
+        .flex_1()
+        .min_w_0()
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(head)
+        .child(sub);
+    if !i.issued() {
+        // A draft: its client, its lines, its mentions.
+        body = body
+            .child(
+                div()
+                    .flex()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .w(px(260.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(TEXT_SM)
+                                    .text_color(t.text_muted)
+                                    .child(tr("Client")),
+                            )
+                            .child(select(
+                                "binv-client",
+                                s,
+                                t,
+                                if i.client.shown_name().is_empty() {
+                                    tr("Choose a client").to_owned()
+                                } else {
+                                    i.client.shown_name().to_owned()
+                                },
+                                Field::InvoiceClient(id),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(TEXT_SM)
+                                    .text_color(t.text_muted)
+                                    .child(tr("Purchase order")),
+                            )
+                            .child(field_box(
+                                s,
+                                format!("i.{id}.po"),
+                                &i.client.purchase_order,
+                                "PO number",
+                                t,
+                                false,
+                            )),
+                    ),
+            )
+            .child(lines_table(s, id, &i.lines, "i", true, t, cx))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(
+                        mentions(s, id, i.operation, i.vat_on_debits, true, div(), t, cx)
+                            .w(px(320.)),
+                    )
+                    .child(totals_block(s, &i.lines, None, t)),
+            );
+        return body;
+    }
+    // History (in-house: issued, sent by e-mail, the client's answers noted by hand).
+    let mut hist = card(t).flex_1().min_w_0().child(card_head(
+        "binv-hist",
+        t,
+        "send",
+        "History",
+        Some("Issued, sent by e-mail; the client's answers and payments noted here"),
+    ));
+    let created = i.created;
+    let mut steps: Vec<(String, String)> =
+        vec![(tr("Created").to_owned(), crate::format::date_time(created))];
+    for st in &i.steps {
+        let note = if st.note.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", st.note)
+        };
+        steps.push((
+            crate::i18n::tr_owned(st.state.label()),
+            format!("{}{note}", crate::format::date_time(st.at)),
+        ));
+    }
+    for (n, (a, b2)) in steps.iter().enumerate() {
+        hist = hist.child(
+            div()
+                .id(SharedString::from(format!("binv-step-{n}")))
+                .flex()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(
+                            div()
+                                .size(px(8.))
+                                .mt(px(5.))
+                                .rounded_full()
+                                .bg(t.success_text),
+                        )
+                        .when(n + 1 < steps.len(), |d| {
+                            d.child(div().w(px(1.)).h(px(24.)).bg(t.line))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(W_MEDIUM).child(a.clone()))
+                        .child(
+                            div()
+                                .text_size(TEXT_SM)
+                                .text_color(t.text_muted)
+                                .whitespace_normal()
+                                .child(b2.clone()),
+                        ),
+                )
+                .test_support(),
+        );
+    }
+    hist = hist.child(
+        div()
+            .mt(px(10.))
+            .flex()
+            .gap(px(6.))
+            .child(
+                button("binv-state", t, BtnKind::Default, true)
+                    .child(tr("Change status"))
+                    .child(icon("chevron", 12., t.text_muted))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.bill_menu(Menu::Pick(Field::InvoiceState(id)), cx)
+                    }))
+                    .test_support(),
+            )
+            .when(!i.is_credit() && i.to_collect() > 0, |d| {
+                d.child(
+                    button("binv-pay", t, BtnKind::Default, true)
+                        .child(icon("euro", 12., t.text_muted))
+                        .child(tr("Record a payment"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bill_dialog(Some(Dialog::Payment(id)), cx)
+                        }))
+                        .test_support(),
+                )
+            }),
+    );
+    // Checked before sending.
+    let mut checked = card(t).flex_1().min_w_0().child(card_head(
+        "binv-checks",
+        t,
+        "shield",
+        "Checked before sending",
+        None,
+    ));
+    for (n, c) in checks(i, &st, b::in_sequence(s, i)).into_iter().enumerate() {
+        checked = checked.child(
+            div()
+                .id(SharedString::from(format!("binv-check-{n}")))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(26.))
+                .child(icon(
+                    if c.ok { "check" } else { "warn" },
+                    13.,
+                    if c.ok { t.success_text } else { t.warning_text },
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(t.text_muted)
+                        .child(crate::i18n::tr_owned(c.label)),
+                )
+                .child(div().child(crate::i18n::tr_owned(&c.value)))
+                .when(!c.ok, |d| d.tooltip(tip(tr(c.fix))))
+                .test_support(),
+        );
+    }
+    let from = crate::mailbox::of_shown(s)
+        .map(|m| m.shared_or_account().to_owned())
+        .unwrap_or_default();
+    checked = checked.child(div().h(px(1.)).my(px(8.)).bg(t.line)).child(
+        div()
+            .id("binv-from")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icon("mail", 13., t.text_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .text_color(t.text_muted)
+                    .child(tr("Sent from")),
+            )
+            .child(
+                div()
+                    .text_color(if from.is_empty() {
+                        t.warning_text
+                    } else {
+                        t.text
+                    })
+                    .child(if from.is_empty() {
+                        tr("Settings › Server").to_owned()
+                    } else {
+                        from.to_string()
+                    }),
+            )
+            .tooltip(tip(tr("The account signed in in Settings › Server")))
+            .test_support(),
+    );
+    body = body.child(div().flex().gap(px(16.)).child(hist).child(checked));
+    // Rejected or disputed: why, and the client to fix.
+    if matches!(i.state(), InvoiceState::Rejected | InvoiceState::Disputed) {
+        let note = i.steps.last().map(|x| x.note.clone()).unwrap_or_default();
+        let c = i.client.contact;
+        body = body.child(
+            div()
+                .p(px(14.))
+                .rounded(RADIUS_LG)
+                .border_1()
+                .border_color(t.danger_text.opacity(0.4))
+                .bg(t.danger_bg)
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(icon("warn", 16., t.danger_text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(W_MEDIUM).child(crate::trf!(
+                            "{} was {}",
+                            i.number,
+                            tr(i.state().label()).to_lowercase()
+                        )))
+                        .child(
+                            div()
+                                .text_size(TEXT_SM)
+                                .text_color(t.text_muted)
+                                .child(note),
+                        ),
+                )
+                .when_some(c, |d, c| {
+                    d.child(
+                        button("binv-open-client", t, BtnKind::Default, false)
+                            .child(icon("building", 14., t.text_muted))
+                            .child(crate::trf!("Open {}", i.client.shown_name()))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.show_contact(c, window, cx)
+                            }))
+                            .test_support(),
+                    )
+                }),
+        );
+    }
+    // The lines as issued, and the payments.
+    body = body
+        .child(lines_table(s, id, &i.lines, "i", false, t, cx))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .child(totals_block(s, &i.lines, None, t)),
+        );
+    if !i.payments.is_empty() {
+        let mut pays = card(t).child(card_head("binv-pays", t, "euro", "Payments", None));
+        for (n, p) in i.payments.iter().enumerate() {
+            pays = pays.child(
+                div()
+                    .id(SharedString::from(format!("binv-pay-{n}")))
+                    .flex()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .w(px(110.))
+                            .text_color(t.text_muted)
+                            .child(b::short_day(p.day)),
+                    )
+                    .child(div().flex_1().child(p.note.clone()))
+                    .child(crate::format::money_cents(p.cents, &cur))
+                    .test_support(),
+            );
+        }
+        body = body.child(pays);
+    }
+    let _ = &st;
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(crate::scroll::area(
+            "binv-detail",
+            &s.scrolls,
+            div()
+                .id("binv-detail")
+                .flex_1()
+                .overflow_y_scroll()
+                .child(body),
+            t,
+            cx,
+        ))
+}
+
+fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+    let _ = s;
+    let id = i.id;
+    let mut m = menu_box(t).id("binv-more-menu").min_w(px(200.)).occlude();
+    let item = |idk: &'static str, ico: &'static str, label: &str, danger: bool| {
+        menu_item(idk, t, Some(ico), crate::i18n::tr_owned(label), danger)
+    };
+    m = m.child(
+        item("binvm-pdf", "download", "PDF", false)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.bill_pdf(id, cx)
+            }))
+            .test_support(),
+    );
+    if let Some(p) = i.project {
+        m = m.child(
+            item("binvm-project", "briefcase", "Open the project", false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.bill_go(View::Project(p), cx)
+                }))
+                .test_support(),
+        );
+    }
+    if !i.issued() {
+        m = m.child(div().h(px(1.)).my(px(4.)).bg(t.line)).child(
+            item("binvm-delete", "trash", "Delete", true)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.bill_dialog(Some(Dialog::Delete(id)), cx)
+                }))
+                .test_support(),
+        );
+    }
+    popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
+}
+
+// ------------------------------------------------------------------ purchases (70e)
+
+pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let cur = b::settings(s).currency;
+    let ui = &s.billing.ui;
+    let q = query(s, "purchases", cx);
+    let all = b::purchases(s);
+    let to_check = all
+        .iter()
+        .filter(|p| p.status == PurchaseStatus::Received)
+        .count();
+    let mut list: Vec<&Purchase> = all
+        .iter()
+        .copied()
+        .filter(|p| match ui.bought {
+            Bought::ToCheck => matches!(
+                p.status,
+                PurchaseStatus::Received | PurchaseStatus::Disputed
+            ),
+            Bought::Approved => p.status == PurchaseStatus::Approved,
+            Bought::Paid => p.status == PurchaseStatus::Paid,
+            Bought::All => true,
+        })
+        .filter(|p| {
+            q.is_empty()
+                || cleis_core::text::fold(&p.supplier_name).contains(&q)
+                || cleis_core::text::fold(&p.number).contains(&q)
+                || cleis_core::text::fold(&b::project_name(s, p.project)).contains(&q)
+        })
+        .collect();
+    list.sort_by_key(|p| std::cmp::Reverse((p.date, p.created)));
+    let sel = ui
+        .purchase
+        .filter(|id| list.iter().any(|p| p.id == *id))
+        .or(list.first().map(|p| p.id));
+    let seg_sel = match ui.bought {
+        Bought::ToCheck => 0,
+        Bought::Approved => 1,
+        Bought::Paid => 2,
+        Bought::All => 3,
+    };
+    let seg = |k: Bought, label: String, on: bool, cx: &mut Context<CleisApp>| {
+        crate::ui::seg_option(SharedString::from(format!("bb-{k:?}")), t, on)
+            .px(px(8.))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(s) = this.session() {
+                    s.billing.ui.bought = k;
+                }
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    };
+    let filter = div().flex().child(crate::ui::slide_seg(
+        "bb-filter",
+        t,
+        seg_sel,
+        vec![
+            seg(
+                Bought::ToCheck,
+                crate::trf!("To check · {}", to_check),
+                seg_sel == 0,
+                cx,
+            ),
+            seg(
+                Bought::Approved,
+                tr("Approved").to_owned(),
+                seg_sel == 1,
+                cx,
+            ),
+            seg(Bought::Paid, tr("Paid").to_owned(), seg_sel == 2, cx),
+            seg(Bought::All, tr("All").to_owned(), seg_sel == 3, cx),
+        ],
+    ));
+    let r = b::rates(s);
+    let cols = [
+        col(150.),
+        col(120.),
+        col(70.),
+        num(100.),
+        num(80.),
+        FILL,
+        col(130.),
+        col(100.),
+    ];
+    let mut rows = div().flex().flex_col().child(head_row(
+        t,
+        &cols,
+        &[
+            "Supplier",
+            "Number",
+            "Date",
+            "Excl. VAT",
+            "VAT",
+            "Project",
+            "Category",
+            "Status",
+        ],
+    ));
+    for p in &list {
+        let id = p.id;
+        rows = rows.child(
+            row_of(format!("bill-buy-{id}"), t, sel == Some(id))
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    on_right(BillTarget::Purchase(id), cx),
+                )
+                .child(cell(
+                    cols[0],
+                    div()
+                        .font_weight(W_MEDIUM)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(if p.supplier_name.is_empty() {
+                            tr("Supplier?").to_owned()
+                        } else {
+                            p.supplier_name.clone()
+                        }),
+                ))
+                .child(cell(
+                    cols[1],
+                    div().text_color(t.text_muted).child(p.number.clone()),
+                ))
+                .child(cell(
+                    cols[2],
+                    div().text_color(t.text_muted).child(b::short_day(p.date)),
+                ))
+                .child(cell(cols[3], crate::format::money_cents(p.excl, &cur)))
+                .child(cell(
+                    cols[4],
+                    div()
+                        .text_color(t.text_muted)
+                        .child(crate::format::money_cents(p.vat, &cur)),
+                ))
+                .child(cell(
+                    cols[5],
+                    if p.project.is_some() {
+                        b::project_name(s, p.project)
+                    } else {
+                        tr("— Overheads").to_owned()
+                    },
+                ))
+                .child(cell(
+                    cols[6],
+                    if p.category.is_empty() {
+                        div()
+                    } else {
+                        chip(t, Tone::Neutral, crate::i18n::tr_owned(&p.category), false)
+                    },
+                ))
+                .child(cell(cols[7], purchase_chip(t, p.status)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.bill_focus(window, cx);
+                    if let Some(s) = this.session() {
+                        s.billing.ui.purchase = Some(id);
+                    }
+                    cx.notify();
+                }))
+                .test_support(),
+        );
+    }
+    let drop_bg = t.accent_soft;
+    let list_area = div()
+        .id("bill-buy-drop")
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .drag_over::<ExternalPaths>(move |d, _, _, _| d.bg(drop_bg))
+        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.bill_add_files(paths.paths().to_vec(), cx);
+        }))
+        .child(crate::scroll::area(
+            "bill-buys",
+            &s.scrolls,
+            div()
+                .id("bill-buys")
+                .flex_1()
+                .overflow_y_scroll()
+                .p(px(12.))
+                .child(rows)
+                .when(list.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id("bill-buy-empty")
+                            .mt(px(16.))
+                            .p(px(24.))
+                            .rounded(RADIUS_LG)
+                            .border_1()
+                            .border_dashed()
+                            .border_color(t.line_strong)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_color(t.text_muted)
+                            .child(icon("upload", 16., t.text_muted))
+                            .child(tr("Drop a supplier's invoice here"))
+                            .tooltip(tip(tr("A Factur-X PDF or its XML is read; any other file is kept with a purchase to fill in")))
+                            .test_support(),
+                    )
+                }),
+            t,
+            cx,
+        ));
+    let right: AnyElement = match sel.and_then(|id| b::purchase(s, id)) {
+        Some(p) => crate::ui::panel_in(format!("bbuy-{}", p.id), purchase_panel(s, p, &r, t, cx))
+            .into_any_element(),
+        None => div().into_any_element(),
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(toolbar(
+            t,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(filter)
+                .child(search(s, "purchases", "Search purchases", t, cx)),
+            button("bill-buy-files", t, BtnKind::Default, false)
+                .child(icon("upload", 14., t.text_muted))
+                .child(tr("Add from files…"))
+                .tooltip(tip(tr(
+                    "Supplier and freelancer invoices: Factur-X is read",
+                )))
+                .on_click(cx.listener(|this, _, _, cx| this.bill_choose_files(cx)))
+                .test_support(),
+            cx,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(list_area)
+                .child(right),
+        )
+}
+
+fn purchase_panel(
+    s: &Session,
+    p: &Purchase,
+    r: &Rates,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let cur = b::settings(s).currency;
+    let id = p.id;
+    let k = |f: &str| format!("p.{id}.{f}");
+    let label = |l: &str| {
+        div()
+            .text_size(TEXT_SM)
+            .text_color(t.text_muted)
+            .child(crate::i18n::tr_owned(l))
+    };
+    let supplier = if p.supplier_name.is_empty() {
+        tr("Supplier?").to_owned()
+    } else {
+        p.supplier_name.clone()
+    };
+    div()
+        .w(px(320.))
+        .flex_none()
+        .h_full()
+        .border_l_1()
+        .border_color(t.line)
+        .flex()
+        .flex_col()
+        .child(crate::scroll::area(
+            "bbuy-panel",
+            &s.scrolls,
+            div()
+                .id("bbuy-panel")
+                .flex_1()
+                .overflow_y_scroll()
+                .p(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(avatar(t, &crate::org::initials(&supplier), 26.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(div().font_weight(W_MEDIUM).child(supplier.clone()))
+                                .child(div().text_size(TEXT_SM).text_color(t.text_muted).child(
+                                    format!(
+                                        "{} · {}",
+                                        crate::i18n::tr_owned(&p.category),
+                                        p.number
+                                    ),
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("bbuy-file")
+                        .h(px(120.))
+                        .rounded(RADIUS_LG)
+                        .border_1()
+                        .border_color(t.line)
+                        .bg(t.surface_raised)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.))
+                        .text_size(TEXT_SM)
+                        .text_color(t.text_muted)
+                        .child(icon("file", 22., t.text_muted))
+                        .child(
+                            p.file
+                                .as_ref()
+                                .map(|f| f.1.clone())
+                                .unwrap_or_else(|| tr("No file").to_owned()),
+                        )
+                        .when(p.file.is_some(), |d| {
+                            d.cursor_pointer()
+                                .hover(|d| d.bg(t.surface_hover))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.bill_purchase_file(id, cx)
+                                }))
+                        })
+                        .test_support(),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().text_color(t.text_muted).child(p.description.clone()))
+                        .child(
+                            div()
+                                .font_weight(W_MEDIUM)
+                                .child(crate::format::money_cents(p.excl, &cur)),
+                        ),
+                )
+                .when(!p.mention.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(TEXT_SM)
+                            .text_color(t.text_muted)
+                            .child(crate::i18n::tr_owned(&p.mention)),
+                    )
+                })
+                .child(label("Supplier"))
+                .child(select(
+                    "bbuy-supplier",
+                    s,
+                    t,
+                    supplier.clone(),
+                    Field::PurchaseSupplier(id),
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(label("Number"))
+                                .child(field_box(s, k("number"), &p.number, "No.", t, false)),
+                        )
+                        .child(
+                            div()
+                                .w(px(120.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(label("Date"))
+                                .child(field_box(
+                                    s,
+                                    k("date"),
+                                    &cleis_core::work::iso(p.date),
+                                    "YYYY-MM-DD",
+                                    t,
+                                    false,
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(label("Excl. VAT"))
+                                .child(field_box(
+                                    s,
+                                    k("excl"),
+                                    &crate::format::money_cents(p.excl, &cur),
+                                    "0",
+                                    t,
+                                    false,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(label("VAT"))
+                                .child(field_box(
+                                    s,
+                                    k("vat"),
+                                    &crate::format::money_cents(p.vat, &cur),
+                                    "0",
+                                    t,
+                                    false,
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(label("Description"))
+                        .child(field_box(
+                            s,
+                            k("desc"),
+                            &p.description,
+                            "3 days camera operator × 400 €",
+                            t,
+                            false,
+                        )),
+                )
+                .child(label("Project"))
+                .child(select(
+                    "bbuy-project",
+                    s,
+                    t,
+                    if p.project.is_some() {
+                        b::project_name(s, p.project)
+                    } else {
+                        tr("— Overheads").to_owned()
+                    },
+                    Field::PurchaseProject(id),
+                    cx,
+                ))
+                .child(label("Activity"))
+                .child(select(
+                    "bbuy-activity",
+                    s,
+                    t,
+                    p.activity
+                        .as_deref()
+                        .and_then(|a| r.activity(a))
+                        .map(|a| a.name.clone())
+                        .unwrap_or_else(|| tr("No activity").to_owned()),
+                    Field::PurchaseActivity(id),
+                    cx,
+                ))
+                .child(label("Category"))
+                .child(select(
+                    "bbuy-category",
+                    s,
+                    t,
+                    if p.category.is_empty() {
+                        tr("Choose").to_owned()
+                    } else {
+                        crate::i18n::tr_owned(&p.category)
+                    },
+                    Field::PurchaseCategory(id),
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_color(t.text_muted)
+                                .child(tr("Rebill to the client")),
+                        )
+                        .child(
+                            switch("bbuy-rebill", t, p.rebill)
+                                .tooltip(tip(tr("Offered on the client's next invoice")))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.bill_doc_flag(id, "rebill", cx)
+                                }))
+                                .test_support(),
+                        ),
+                )
+                .when_some(p.rebilled_on.and_then(|i| b::invoice(s, i)), |d, i| {
+                    d.child(
+                        div()
+                            .text_size(TEXT_SM)
+                            .text_color(t.text_muted)
+                            .child(crate::trf!("Rebilled on {}", i.number)),
+                    )
+                }),
+            t,
+            cx,
+        ))
+        .child(
+            div()
+                .p(px(14.))
+                .border_t_1()
+                .border_color(t.line)
+                .flex()
+                .gap(px(8.))
+                .when(p.status != PurchaseStatus::Disputed, |d| {
+                    d.child(
+                        button("bbuy-dispute", t, BtnKind::Default, false)
+                            .flex_1()
+                            .justify_center()
+                            .child(icon("x", 14., t.text_muted))
+                            .child(tr("Dispute"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.bill_purchase_status(id, PurchaseStatus::Disputed, cx)
+                            }))
+                            .test_support(),
+                    )
+                })
+                .when(
+                    matches!(
+                        p.status,
+                        PurchaseStatus::Received | PurchaseStatus::Disputed
+                    ),
+                    |d| {
+                        d.child(
+                            button("bbuy-approve", t, BtnKind::Primary, false)
+                                .flex_1()
+                                .justify_center()
+                                .child(icon("check", 14., t.primary_ink))
+                                .child(tr("Approve"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.bill_purchase_status(id, PurchaseStatus::Approved, cx)
+                                }))
+                                .test_support(),
+                        )
+                    },
+                )
+                .when(p.status == PurchaseStatus::Approved, |d| {
+                    d.child(
+                        button("bbuy-paid", t, BtnKind::Primary, false)
+                            .flex_1()
+                            .justify_center()
+                            .child(icon("euro", 14., t.primary_ink))
+                            .child(tr("Mark paid"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.bill_purchase_status(id, PurchaseStatus::Paid, cx)
+                            }))
+                            .test_support(),
+                    )
+                }),
+        )
+}
+
+#[allow(dead_code)]
+fn _unused(_: &Window) {}

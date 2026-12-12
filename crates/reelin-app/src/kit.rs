@@ -1,10 +1,10 @@
 //! Petits éléments communs aux écrans, dans la charte de Cleis.
 
 use crate::app::ReelinApp;
-use cleis_app::theme::*;
-use cleis_app::ui::{W_MEDIUM, W_STRONG};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, Div, Hsla, SharedString, Stateful, Window, div, px};
+use reelin_socle::theme::*;
+use reelin_socle::ui::{W_MEDIUM, W_STRONG};
 
 pub type Clic = Box<dyn Fn(&mut ReelinApp, &mut Window, &mut Context<ReelinApp>) + 'static>;
 

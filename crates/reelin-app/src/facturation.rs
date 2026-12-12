@@ -1,14 +1,14 @@
 //! La facturation de Cleis (lot 70, D-245), reprise telle quelle : ses écrans, ses données et ses
 //! règles tournent dans Reelin (D-32). Dossiers, devis, factures, avoirs, Factur-X, achats,
-//! catalogue, taux, coûts, marges et relances viennent de `cleis_app`, figé sur un commit.
+//! catalogue, taux, coûts, marges et relances viennent du socle de Reelin (`crates/reelin-socle`), repris de Cleis et maintenu ici.
 //!
 //! Version de test : un coffre de Cleis rempli du jeu de démonstration de Cleis (données fictives),
 //! gardé sur ce poste d'une ouverture à l'autre. Le branchement au serveur remplacera ce coffre.
 
-use cleis_app::app::{CleisApp, Tab};
-use cleis_app::screens::billing::View;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Window, div};
+use reelin_socle::app::{CleisApp, Tab};
+use reelin_socle::screens::billing::View;
 use std::path::PathBuf;
 
 fn chemin(demo: bool) -> PathBuf {
@@ -24,7 +24,7 @@ fn chemin(demo: bool) -> PathBuf {
 /// Ouvre la facturation de Cleis dans une entité à elle, que Reelin dessine dans ses onglets.
 pub fn ouvrir<V: 'static>(
     demo: bool,
-    mode: cleis_app::theme::Mode,
+    mode: reelin_socle::theme::Mode,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> anyhow::Result<Entity<CleisApp>> {
@@ -34,9 +34,9 @@ pub fn ouvrir<V: 'static>(
     }
     let neuf = !path.exists();
     if neuf {
-        cleis_app::demo::create(&path)?;
+        reelin_socle::demo::create(&path)?;
     }
-    let vault = cleis_store::LockedVault::open(&path)?.unlock(cleis_app::demo::PASSWORD)?;
+    let vault = cleis_store::LockedVault::open(&path)?.unlock(reelin_socle::demo::PASSWORD)?;
     let p = path.clone();
     let app = cx.new(|cx| {
         let mut app = CleisApp::new(p, Some(mode), window, cx);
@@ -47,17 +47,17 @@ pub fn ouvrir<V: 'static>(
         app.update.enabled = false;
         app.enter(vault, window, cx);
         // Cleis prend la langue de ses préférences à l'ouverture : Reelin est en français.
-        cleis_app::i18n::set_language("fr");
+        reelin_socle::i18n::set_language("fr");
         if let Some(s) = app.session() {
             s.prefs.language = "fr".into();
             // L'organisation de démonstration (en mémoire) ; les espaces Facturation et
             // Admins, eux, restent dans le coffre après la première ouverture.
-            cleis_app::demo::org(s);
+            reelin_socle::demo::org(s);
             if neuf {
-                cleis_app::demo::library(s);
-                cleis_app::demo::billing(s);
+                reelin_socle::demo::library(s);
+                reelin_socle::demo::billing(s);
             } else {
-                cleis_app::billing::reload(s);
+                reelin_socle::billing::reload(s);
             }
             s.tab = Tab::Billing;
         }
@@ -78,8 +78,8 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
         let Some(s) = app.session() else {
             return div().into_any_element();
         };
-        let page = cleis_app::screens::billing::page(s, &t, window, cx);
-        let dialog = cleis_app::screens::billing::dialog(s, &t, cx);
+        let page = reelin_socle::screens::billing::page(s, &t, window, cx);
+        let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
         if !s.billing.ui.boxes.want.borrow().is_empty() {
             cx.notify();
         }
@@ -110,7 +110,7 @@ pub fn bouton_principal(
 ) -> Option<(&'static str, &'static str)> {
     cleis.update(cx, |app, _| {
         let s = app.session()?;
-        cleis_app::billing::space(s)?;
+        reelin_socle::billing::space(s)?;
         match s.billing.ui.view {
             View::Quotes | View::Quote(_) => Some(("bill-new-quote", "Nouveau devis")),
             View::Invoices => Some(("bill-new-invoice-top", "Nouvelle facture")),

@@ -2,13 +2,13 @@
 
 use crate::app::{ReelinApp, maintenant};
 use crate::kit::{self, clic};
-use cleis_app::theme::*;
-use cleis_app::ui::{self, BtnKind, Tone, W_MEDIUM};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Div, SharedString, Window, div, px};
 use reelin_core::Statut;
 use reelin_core::rules::date_courte;
+use reelin_socle::theme::*;
+use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
 
 pub fn panel(
     app: &mut ReelinApp,

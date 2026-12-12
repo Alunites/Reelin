@@ -16,11 +16,17 @@ reelin-core = { path = "crates/reelin-core" }
 cleis-core = { path = "vendor/cleis/crates/cleis-core" }
 cleis-store = { path = "vendor/cleis/crates/cleis-store" }
 cleis-crypto = { path = "vendor/cleis/crates/cleis-crypto" }
-cleis-app = { path = "vendor/cleis/crates/cleis-app" }
+reelin-socle = { path = "crates/reelin-socle" }
+cleis-autofill = { path = "vendor/cleis/crates/cleis-autofill" }
+cleis-net = { path = "vendor/cleis/crates/cleis-net" }
+data-encoding = "2.11"
+zeroize = { version = "1.9", features = ["derive"] }
+sha2 = "0.11"
+rusqlite = { version = "0.43", features = ["bundled"] }
 gpui-kit = { version = "=0.11.0", features = ["syntect"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v4", "v7", "serde"] }
+uuid = { version = "1", features = ["v4", "v5", "v7", "serde"] }
 thiserror = "2"
 
 [workspace.lints.rust]

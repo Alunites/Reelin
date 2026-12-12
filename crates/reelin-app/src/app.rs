@@ -1,12 +1,12 @@
 //! L'état de l'app, le cadre (barre du haut, onglets, scène) et les actions communes.
 
 use crate::store::Store;
-use cleis_app::theme::*;
-use cleis_app::ui::{self, BtnKind, NoDrag, W_MEDIUM};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
 use reelin_core::{Base, Refus, rules};
+use reelin_socle::theme::*;
+use reelin_socle::ui::{self, BtnKind, NoDrag, W_MEDIUM};
 
 #[derive(Clone, Debug, Default)]
 pub struct Ouverture {
@@ -136,7 +136,7 @@ pub struct ReelinApp {
     pub toast: Option<String>,
     pub erreur_store: Option<String>,
     /// La facturation de Cleis, reprise telle quelle (D-32).
-    pub cleis: Option<Entity<cleis_app::app::CleisApp>>,
+    pub cleis: Option<Entity<reelin_socle::app::CleisApp>>,
     _subs: Vec<Subscription>,
 }
 
@@ -284,7 +284,7 @@ impl ReelinApp {
 
     /// L'onglet choisi ouvre la vue correspondante de la facturation de Cleis.
     pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
-        use cleis_app::screens::billing::{Pick, View};
+        use reelin_socle::screens::billing::{Pick, View};
         let v = match self.onglet {
             Onglet::Dossiers => View::Projects(Pick::All),
             Onglet::Ventes => View::Quotes,

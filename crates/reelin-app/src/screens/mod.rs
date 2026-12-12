@@ -7,9 +7,9 @@ pub mod prospection;
 pub mod ventes;
 
 use crate::app::ReelinApp;
-use cleis_app::theme::*;
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, div, px};
+use reelin_socle::theme::*;
 
 /// Onglets prévus, pas encore construits (Achats, Pilotage).
 pub fn a_venir(app: &ReelinApp, t: &Tokens) -> Div {

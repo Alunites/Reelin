@@ -2,12 +2,12 @@
 
 use crate::app::{FiltreJour, ReelinApp, maintenant};
 use crate::kit::{self, clic};
-use cleis_app::theme::*;
-use cleis_app::ui::{self, Tone, W_MEDIUM};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
 use reelin_core::money::{euros, totaux};
 use reelin_core::rules::{Action, actions_du_jour, date_courte};
+use reelin_socle::theme::*;
+use reelin_socle::ui::{self, Tone, W_MEDIUM};
 
 pub fn render(
     app: &mut ReelinApp,

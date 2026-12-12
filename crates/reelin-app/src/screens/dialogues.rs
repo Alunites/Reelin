@@ -3,11 +3,11 @@
 
 use crate::app::{Dialogue, ReelinApp, maintenant};
 use crate::kit::{self, clic};
-use cleis_app::theme::*;
-use cleis_app::ui::{self, BtnKind, Tone, W_MEDIUM};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, PathPromptOptions, SharedString, Window, div, px};
+use reelin_socle::theme::*;
+use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
 
 pub fn render(
     app: &mut ReelinApp,

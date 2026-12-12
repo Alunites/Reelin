@@ -2,13 +2,13 @@
 
 use crate::app::{FiltrePistes, ReelinApp};
 use crate::kit::{self, clic};
-use cleis_app::theme::*;
-use cleis_app::ui::{self, BtnKind, Tone, W_MEDIUM};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
 use reelin_core::rules::{clients_dormants, date_courte};
 use reelin_core::{Piste, Statut};
+use reelin_socle::theme::*;
+use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
 
 pub fn render(
     app: &mut ReelinApp,

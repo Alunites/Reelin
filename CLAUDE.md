@@ -23,7 +23,8 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Pile
 
 - **App** : Rust, interface GPUI comme Cleis, pour Windows et macOS. Pas de version téléphone pour l'instant.
-- **Moteur** : crates de Cleis figées sur un commit (`outils/preparer-cleis.sh`) avec le correctif `outils/cleis-r.patch` (sortes `r.…` acceptées par le serveur et le coffre).
+- **Socle** : `crates/reelin-socle` (bibliothèque `reelin_socle`) est la copie de l'app Cleis au commit `33642af`, devenue code de Reelin : structure d'app, thème, composants, PDF et **toute la facturation** (écrans et logique). Reelin la maintient et l'améliore ; on en retire au fur et à mesure ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda…).
+- **Moteur** : crates de Cleis sans interface figées sur un commit (`outils/preparer-cleis.sh`) avec le correctif `outils/cleis-r.patch` (sortes `r.…` acceptées par le serveur et le coffre). Les types de données de la facturation restent ceux de `cleis-core` (`billing.rs`, sortes `b…` du serveur), partagés avec les contacts.
 - **Serveur** : `cleis-server` de l'organisation. Reelin n'a pas de serveur à lui.
 - **Tâches de fond** : un robot Reelin sans fenêtre, plus tard.
 
@@ -47,7 +48,7 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 
 ## Prochaine étape
 
-1. **Étape 1 bis** : copier dans le dépôt de Reelin tout le code de la facturation de Cleis (modèle, PDF, écrans, avec la structure d'app dont ils dépendent), pour qu'il appartienne à Reelin ; garder les sortes `b…` de Cleis.
+1. Étape 1 bis faite le 12/12 : facturation copiée dans `crates/reelin-socle`.
 2. **Mises à jour** dans l'app, sur le modèle de Cleis (versions publiées sur GitHub, dépôt public).
 3. **Étape 2** : dossier, client d'abord (la piste ouvre un projet de la facturation) ; retrait du devis simplifié de `reelin-core`.
 4. Puis, onglet par onglet : Prospection et Ma journée (fiche au centre, suivi sans trou), import et export Excel, Contacts, Réglages et menu Mac (repris de Cleis), branchement au serveur.
