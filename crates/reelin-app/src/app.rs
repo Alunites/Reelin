@@ -135,6 +135,8 @@ pub struct ReelinApp {
     pub dialogue: Option<Dialogue>,
     pub toast: Option<String>,
     pub erreur_store: Option<String>,
+    /// La facturation de Cleis, reprise telle quelle (D-32).
+    pub cleis: Option<Entity<cleis_app::app::CleisApp>>,
     _subs: Vec<Subscription>,
 }
 
@@ -197,6 +199,17 @@ impl ReelinApp {
                 }
             }),
         );
+        let mode = tokens(cx).mode;
+        let cleis = match crate::facturation::ouvrir(o.demo, mode, window, cx) {
+            Ok(c) => {
+                subs.push(cx.observe(&c, |_, _, cx| cx.notify()));
+                Some(c)
+            }
+            Err(e) => {
+                erreur_store = Some(format!("Facturation : {e}"));
+                None
+            }
+        };
         let mut app = ReelinApp {
             base,
             store,
@@ -219,8 +232,10 @@ impl ReelinApp {
             dialogue: None,
             toast: None,
             erreur_store,
+            cleis,
             _subs: subs,
         };
+        app.vue_facturation(cx);
         // Captures : une fiche ouverte d'office.
         match app.onglet {
             Onglet::Prospection | Onglet::Journee => {
@@ -265,6 +280,21 @@ impl ReelinApp {
             _ => {}
         }
         app
+    }
+
+    /// L'onglet choisi ouvre la vue correspondante de la facturation de Cleis.
+    pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
+        use cleis_app::screens::billing::{Pick, View};
+        let v = match self.onglet {
+            Onglet::Dossiers => View::Projects(Pick::All),
+            Onglet::Ventes => View::Quotes,
+            Onglet::Achats => View::Purchases,
+            Onglet::Pilotage => View::Overview,
+            _ => return,
+        };
+        if let Some(c) = &self.cleis {
+            crate::facturation::aller(c, v, cx);
+        }
     }
 
     /// Enregistre ce qui a changé, ou affiche le refus.
@@ -683,13 +713,22 @@ pub fn prix_texte(c: i64) -> String {
 impl Render for ReelinApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let page = match self.onglet {
-            Onglet::Journee => crate::screens::journee::render(self, &t, window, cx),
-            Onglet::Prospection => crate::screens::prospection::render(self, &t, window, cx),
-            Onglet::Dossiers => crate::screens::dossiers::render(self, &t, window, cx),
-            Onglet::Contacts => crate::screens::contacts::render(self, &t, window, cx),
-            Onglet::Ventes => crate::screens::ventes::render(self, &t, window, cx),
-            Onglet::Achats | Onglet::Pilotage => crate::screens::a_venir(self, &t),
+        let page: gpui_kit::AnyElement = match self.onglet {
+            Onglet::Journee => {
+                crate::screens::journee::render(self, &t, window, cx).into_any_element()
+            }
+            Onglet::Prospection => {
+                crate::screens::prospection::render(self, &t, window, cx).into_any_element()
+            }
+            Onglet::Contacts => {
+                crate::screens::contacts::render(self, &t, window, cx).into_any_element()
+            }
+            Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage => {
+                match &self.cleis {
+                    Some(c) => crate::facturation::vue(c, window, cx),
+                    None => crate::screens::a_venir(self, &t).into_any_element(),
+                }
+            }
         };
         let dialogue = crate::screens::dialogues::render(self, &t, window, cx);
         let toast = self.toast.clone();
@@ -778,6 +817,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.garder_message(cx);
                     this.onglet = o;
+                    this.vue_facturation(cx);
                     if o == Onglet::Prospection
                         && this.piste.is_none()
                         && let Some(id) = this.base.pistes.keys().next().cloned()
@@ -805,12 +845,29 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                     "Alunites · sans coffre"
                 },
             ));
+    let principal = app
+        .cleis
+        .as_ref()
+        .filter(|_| {
+            matches!(
+                app.onglet,
+                Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage
+            )
+        })
+        .and_then(|c| crate::facturation::bouton_principal(c, cx).map(|b| (c.clone(), b)));
     let right = div()
         .flex()
         .items_center()
         .justify_end()
         .gap(px(6.))
         .pr(px(8.))
+        .when_some(principal, |d, (c, (id, label))| {
+            d.child(bouton(id, t, BtnKind::Primary, label).no_drag().on_click(
+                move |_, window, cx| {
+                    c.update(cx, |app, cx| app.bill_primary(id, window, cx));
+                },
+            ))
+        })
         .child(
             div()
                 .id("reglages")

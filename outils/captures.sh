@@ -32,7 +32,8 @@ for theme in ${THEMES:-dark}; do
   shot "journee-$theme" --tab journee --theme $theme
   shot "prospection-$theme" --tab prospection --theme $theme
   shot "dossier-$theme" --tab dossiers --theme $theme
-  shot "devis-$theme" --tab dossiers --menu devis --theme $theme
+  shot "achats-$theme" --tab achats --theme $theme
+  shot "pilotage-$theme" --tab pilotage --theme $theme
   shot "contacts-$theme" --tab contacts --theme $theme
   shot "ventes-$theme" --tab ventes --theme $theme
   shot "nouvelle-piste-$theme" --tab prospection --menu nouvelle-piste --theme $theme

@@ -1,0 +1,121 @@
+//! La facturation de Cleis (lot 70, D-245), reprise telle quelle : ses écrans, ses données et ses
+//! règles tournent dans Reelin (D-32). Dossiers, devis, factures, avoirs, Factur-X, achats,
+//! catalogue, taux, coûts, marges et relances viennent de `cleis_app`, figé sur un commit.
+//!
+//! Version de test : un coffre de Cleis rempli du jeu de démonstration de Cleis (données fictives),
+//! gardé sur ce poste d'une ouverture à l'autre. Le branchement au serveur remplacera ce coffre.
+
+use cleis_app::app::{CleisApp, Tab};
+use cleis_app::screens::billing::View;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, Entity, Window, div};
+use std::path::PathBuf;
+
+fn chemin(demo: bool) -> PathBuf {
+    if demo {
+        return std::env::temp_dir()
+            .join(format!("reelin-facturation-{}.cleis", std::process::id()));
+    }
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin")
+        .map(|d| d.data_dir().join("reelin-facturation-test.cleis"))
+        .unwrap_or_else(|| std::env::temp_dir().join("reelin-facturation-test.cleis"))
+}
+
+/// Ouvre la facturation de Cleis dans une entité à elle, que Reelin dessine dans ses onglets.
+pub fn ouvrir<V: 'static>(
+    demo: bool,
+    mode: cleis_app::theme::Mode,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> anyhow::Result<Entity<CleisApp>> {
+    let path = chemin(demo);
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let neuf = !path.exists();
+    if neuf {
+        cleis_app::demo::create(&path)?;
+    }
+    let vault = cleis_store::LockedVault::open(&path)?.unlock(cleis_app::demo::PASSWORD)?;
+    let p = path.clone();
+    let app = cx.new(|cx| {
+        let mut app = CleisApp::new(p, Some(mode), window, cx);
+        // Comme la démonstration de Cleis : ni raccourcis du système, ni remplissage, ni mise à jour.
+        app.demo = true;
+        app.no_shortcuts = true;
+        app.autofill.dry_run = Some(vec![]);
+        app.update.enabled = false;
+        app.enter(vault, window, cx);
+        // Cleis prend la langue de ses préférences à l'ouverture : Reelin est en français.
+        cleis_app::i18n::set_language("fr");
+        if let Some(s) = app.session() {
+            s.prefs.language = "fr".into();
+            // L'organisation de démonstration (en mémoire) ; les espaces Facturation et
+            // Admins, eux, restent dans le coffre après la première ouverture.
+            cleis_app::demo::org(s);
+            if neuf {
+                cleis_app::demo::library(s);
+                cleis_app::demo::billing(s);
+            } else {
+                cleis_app::billing::reload(s);
+            }
+            s.tab = Tab::Billing;
+        }
+        app.load_library();
+        app
+    });
+    Ok(app)
+}
+
+/// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
+pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
+    cleis.update(cx, |app, cx| {
+        if let Some(s) = app.session() {
+            s.tab = Tab::Billing;
+        }
+        app.ensure_billing(window, cx);
+        let t = app.tokens(cx).clone();
+        let Some(s) = app.session() else {
+            return div().into_any_element();
+        };
+        let page = cleis_app::screens::billing::page(s, &t, window, cx);
+        let dialog = cleis_app::screens::billing::dialog(s, &t, cx);
+        if !s.billing.ui.boxes.want.borrow().is_empty() {
+            cx.notify();
+        }
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .child(page)
+            .children(dialog)
+            .into_any_element()
+    })
+}
+
+/// Change de vue de la facturation (onglet de Reelin choisi).
+pub fn aller(cleis: &Entity<CleisApp>, view: View, cx: &mut gpui_kit::App) {
+    cleis.update(cx, |app, cx| {
+        if let Some(s) = app.session() {
+            s.billing.ui.view = view;
+        }
+        cx.notify();
+    });
+}
+
+/// Le bouton principal de la vue ouverte (comme dans la barre du haut de Cleis).
+pub fn bouton_principal(
+    cleis: &Entity<CleisApp>,
+    cx: &mut gpui_kit::App,
+) -> Option<(&'static str, &'static str)> {
+    cleis.update(cx, |app, _| {
+        let s = app.session()?;
+        cleis_app::billing::space(s)?;
+        match s.billing.ui.view {
+            View::Quotes | View::Quote(_) => Some(("bill-new-quote", "Nouveau devis")),
+            View::Invoices => Some(("bill-new-invoice-top", "Nouvelle facture")),
+            View::Purchases => Some(("bill-new-purchase", "Nouvel achat")),
+            _ => None,
+        }
+    })
+}
