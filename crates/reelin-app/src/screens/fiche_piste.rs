@@ -243,7 +243,17 @@ pub fn panel(
                         if let Some(d) = this.base.pistes.get(&pid).and_then(|l| l.dossier.clone())
                         {
                             this.onglet = crate::app::Onglet::Dossiers;
-                            this.dossier = Some(d);
+                            if let (Some(c), Ok(page)) =
+                                (this.cleis.clone(), d.parse::<uuid::Uuid>())
+                            {
+                                crate::facturation::aller(
+                                    &c,
+                                    reelin_socle::screens::billing::View::Project(
+                                        cleis_core::PageId(page),
+                                    ),
+                                    cx,
+                                );
+                            }
                         } else {
                             this.dialogue_nouveau_dossier(Some(pid.clone()), window, cx);
                         }

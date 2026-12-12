@@ -67,7 +67,6 @@ impl Onglet {
 pub enum FiltreJour {
     Tout,
     Pistes,
-    Devis,
     Dossiers,
     Retard,
 }
@@ -81,6 +80,21 @@ pub enum FiltrePistes {
     Opposees,
 }
 
+/// Le client d'un dossier : connu de la facturation, ou société de la prospection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChoixClient {
+    Facturation(cleis_core::ContactId, String),
+    Prospection(String),
+}
+
+impl ChoixClient {
+    pub fn nom(&self) -> &str {
+        match self {
+            ChoixClient::Facturation(_, n) | ChoixClient::Prospection(n) => n,
+        }
+    }
+}
+
 /// Les champs d'une boîte de dialogue ouverte.
 pub enum Dialogue {
     NouvellePiste {
@@ -89,7 +103,11 @@ pub enum Dialogue {
         erreur: Option<String>,
     },
     NouveauDossier {
+        /// Recherche du client (clients de la facturation et sociétés de la prospection).
+        recherche: Entity<InputState>,
+        client: Option<ChoixClient>,
         titre: Entity<InputState>,
+        marque: Option<String>,
         piste: Option<String>,
         erreur: Option<String>,
     },
@@ -103,15 +121,6 @@ pub enum Dialogue {
         premier: Entity<InputState>,
         erreur: Option<String>,
     },
-}
-
-/// L'éditeur d'un devis en brouillon.
-pub struct EditeurDevis {
-    pub devis: String,
-    pub objet: Entity<InputState>,
-    pub acompte: Entity<InputState>,
-    pub lignes: Vec<[Entity<InputState>; 4]>,
-    pub erreur: Option<String>,
 }
 
 pub struct ReelinApp {
@@ -130,14 +139,12 @@ pub struct ReelinApp {
     pub message: Option<(String, Entity<TextareaState>)>,
     pub note: Entity<InputState>,
     // Dossiers
-    pub dossier: Option<String>,
-    pub editeur: Option<EditeurDevis>,
     pub dialogue: Option<Dialogue>,
     pub toast: Option<String>,
     pub erreur_store: Option<String>,
     /// La facturation de Cleis, reprise telle quelle (D-32).
     pub cleis: Option<Entity<reelin_socle::app::CleisApp>>,
-    _subs: Vec<Subscription>,
+    pub _subs: Vec<Subscription>,
 }
 
 /// Instant présent en millisecondes.
@@ -227,8 +234,6 @@ impl ReelinApp {
             recherche,
             message: None,
             note,
-            dossier: None,
-            editeur: None,
             dialogue: None,
             toast: None,
             erreur_store,
@@ -255,28 +260,36 @@ impl ReelinApp {
                     app.filtre_pistes = FiltrePistes::Marque(m.id.clone());
                 }
             }
-            Onglet::Dossiers => {
-                app.dossier = o.selection.clone().or_else(|| {
-                    app.base
-                        .dossiers
-                        .values()
-                        .filter(|d| d.etape == reelin_core::Etape::AvantVente)
-                        .max_by_key(|d| d.probabilite)
-                        .map(|d| d.id.clone())
-                });
-                if o.menu.as_deref() == Some("devis")
-                    && let Some(d) = app.dossier.clone()
-                    && let Ok(v) = app.base.nouveau_devis(&d, maintenant())
-                {
-                    app.ouvrir_editeur(&v, window, cx);
-                }
-            }
             _ => {}
         }
         match o.menu.as_deref() {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
+            Some("nouveau-dossier") => {
+                let p = app
+                    .base
+                    .pistes
+                    .values()
+                    .find(|l| l.statut == reelin_core::Statut::EnDiscussion)
+                    .map(|l| l.id.clone());
+                app.dialogue_nouveau_dossier(p, window, cx)
+            }
+            Some("nouveau-dossier-vide") => app.dialogue_nouveau_dossier(None, window, cx),
+            // Essai de bout en bout : un dossier ouvert depuis une piste, jusqu'au projet.
+            Some("dossier-cree") => {
+                let p = app
+                    .base
+                    .pistes
+                    .values()
+                    .find(|l| l.statut == reelin_core::Statut::EnDiscussion)
+                    .map(|l| l.id.clone());
+                app.dialogue_nouveau_dossier(p, window, cx);
+                if let Some(Dialogue::NouveauDossier { titre, .. }) = &app.dialogue {
+                    titre.update(cx, |s, cx| s.set_value("Campagne de printemps", window, cx));
+                }
+                app.creer_dossier(cx);
+            }
             _ => {}
         }
         app
@@ -345,104 +358,6 @@ impl ReelinApp {
                 self.apres(r, cx);
             }
         }
-    }
-
-    pub fn ouvrir_editeur(&mut self, devis: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.base.devis.get(devis).cloned() else {
-            return;
-        };
-        let input = |v: String, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
-        };
-        let objet = input(d.objet.clone(), "Objet du devis", window, cx);
-        let acompte = input(d.acompte.to_string(), "30", window, cx);
-        let lignes = d
-            .lignes
-            .iter()
-            .map(|l| {
-                [
-                    input(l.libelle.clone(), "Prestation", window, cx),
-                    input(quantite_texte(l.quantite), "1", window, cx),
-                    input(prix_texte(l.prix), "0", window, cx),
-                    input(quantite_texte(l.tva), "20", window, cx),
-                ]
-            })
-            .collect();
-        self.editeur = Some(EditeurDevis {
-            devis: devis.to_owned(),
-            objet,
-            acompte,
-            lignes,
-            erreur: None,
-        });
-    }
-
-    pub fn ajouter_ligne(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mk = |ph: &'static str, v: &str, window: &mut Window, cx: &mut Context<Self>| {
-            let v = v.to_owned();
-            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
-        };
-        let l = [
-            mk("Prestation", "", window, cx),
-            mk("1", "1", window, cx),
-            mk("0", "", window, cx),
-            mk("20", "20", window, cx),
-        ];
-        if let Some(e) = &mut self.editeur {
-            e.lignes.push(l);
-        }
-    }
-
-    /// Relit l'éditeur et enregistre le devis.
-    pub fn enregistrer_devis(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(e) = &self.editeur else { return false };
-        let Some(mut d) = self.base.devis.get(&e.devis).cloned() else {
-            return false;
-        };
-        let val = |st: &Entity<InputState>, cx: &Context<Self>| st.read(cx).value().to_string();
-        d.objet = val(&e.objet, cx).trim().to_owned();
-        let mut erreur = None;
-        match val(&e.acompte, cx).trim().parse::<u8>() {
-            Ok(a) if a <= 100 => d.acompte = a,
-            _ => erreur = Some("Acompte : un pourcentage de 0 à 100.".to_owned()),
-        }
-        let mut lignes = vec![];
-        for (i, [lib, q, p, tva]) in e.lignes.iter().enumerate() {
-            let libelle = val(lib, cx).trim().to_owned();
-            let (qs, ps, ts) = (val(q, cx), val(p, cx), val(tva, cx));
-            if libelle.is_empty() && ps.trim().is_empty() {
-                continue;
-            }
-            let quantite = reelin_core::money::lire_euros(&qs);
-            let prix = reelin_core::money::lire_euros(&ps);
-            let taux = reelin_core::money::lire_euros(&ts);
-            match (quantite, prix, taux) {
-                (Some(quantite), Some(prix), Some(tva)) => lignes.push(reelin_core::Ligne {
-                    libelle,
-                    quantite,
-                    unite: d.lignes.get(i).map(|l| l.unite.clone()).unwrap_or_default(),
-                    prix,
-                    tva,
-                }),
-                _ => {
-                    erreur = Some(format!(
-                        "Ligne {} : quantité, prix ou TVA illisible.",
-                        i + 1
-                    ))
-                }
-            }
-        }
-        if let Some(err) = erreur {
-            if let Some(e) = &mut self.editeur {
-                e.erreur = Some(err);
-            }
-            return false;
-        }
-        d.lignes = lignes;
-        let r = self.base.modifier_devis(d, maintenant());
-        let ok = r.is_ok();
-        self.apres(r, cx);
-        ok
     }
 
     pub fn dialogue_nouvelle_piste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -578,7 +493,8 @@ impl ReelinApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let defaut = piste
+        // Depuis une piste : sa société comme client, sa marque.
+        let (societe, marque) = piste
             .as_ref()
             .and_then(|p| self.base.pistes.get(p))
             .map(|l| {
@@ -589,53 +505,155 @@ impl ReelinApp {
                     .and_then(|p| p.societe.as_deref())
                     .map(|s| self.base.nom_societe(Some(s)))
                     .unwrap_or_default();
-                format!("Proposition {s}").trim().to_owned()
+                (s, Some(l.marque.clone()))
             })
             .unwrap_or_default();
-        let titre = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Titre du dossier")
-                .default_value(defaut)
+        let client = (!societe.is_empty()).then(|| self.choix_client(&societe, cx));
+        let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Client"));
+        let titre = cx.new(|cx| InputState::new(window, cx).placeholder("Projet"));
+        let sub = cx.subscribe_in(&recherche, window, |_, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
         });
-        titre.update(cx, |s, cx| s.focus(window, cx));
+        self._subs.push(sub);
+        if client.is_some() {
+            titre.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            recherche.update(cx, |s, cx| s.focus(window, cx));
+        }
         self.dialogue = Some(Dialogue::NouveauDossier {
+            recherche,
+            client,
             titre,
+            marque,
             piste,
             erreur: None,
         });
     }
 
-    pub fn creer_dossier(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialogue::NouveauDossier { titre, piste, .. }) = &self.dialogue else {
+    /// Un client par son nom : celui de la facturation s'il existe, sinon une société de la
+    /// prospection qui deviendra cliente.
+    pub fn choix_client(&self, nom: &str, cx: &mut Context<Self>) -> ChoixClient {
+        let connu = self.cleis.as_ref().and_then(|c| {
+            c.update(cx, |app, _| reelin_socle::reelin::clients(app))
+                .into_iter()
+                .find(|x| cleis_core::text::fold(&x.nom) == cleis_core::text::fold(nom))
+        });
+        match connu {
+            Some(c) => ChoixClient::Facturation(c.id, c.nom),
+            None => ChoixClient::Prospection(nom.to_owned()),
+        }
+    }
+
+    /// Les clients proposés pour une recherche : ceux de la facturation, puis les sociétés de la
+    /// prospection qu'elle ne connaît pas encore.
+    pub fn clients_proposes(&self, q: &str, cx: &mut Context<Self>) -> Vec<(ChoixClient, bool)> {
+        let q = cleis_core::text::fold(q.trim());
+        let facturation = self
+            .cleis
+            .as_ref()
+            .map(|c| c.update(cx, |app, _| reelin_socle::reelin::clients(app)))
+            .unwrap_or_default();
+        let ok = |n: &str| q.is_empty() || cleis_core::text::fold(n).contains(&q);
+        let mut v: Vec<(ChoixClient, bool)> = facturation
+            .iter()
+            .filter(|c| ok(&c.nom))
+            .map(|c| (ChoixClient::Facturation(c.id, c.nom.clone()), c.client))
+            .collect();
+        let mut prospects: Vec<&reelin_core::Societe> = self
+            .base
+            .societes
+            .values()
+            .filter(|s| ok(&s.nom))
+            .filter(|s| {
+                !facturation
+                    .iter()
+                    .any(|c| cleis_core::text::fold(&c.nom) == cleis_core::text::fold(&s.nom))
+            })
+            .collect();
+        prospects.sort_by_key(|s| s.nom.to_lowercase());
+        v.extend(
+            prospects
+                .into_iter()
+                .map(|s| (ChoixClient::Prospection(s.nom.clone()), false)),
+        );
+        v.truncate(8);
+        v
+    }
+
+    pub fn creer_dossier(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialogue::NouveauDossier {
+            client,
+            titre,
+            marque,
+            piste,
+            ..
+        }) = &self.dialogue
+        else {
             return;
         };
-        let t = titre.read(cx).value().trim().to_string();
-        if t.is_empty() {
-            if let Some(Dialogue::NouveauDossier { erreur, .. }) = &mut self.dialogue {
-                *erreur = Some("Le titre est vide.".into());
+        let titre = titre.read(cx).value().trim().to_string();
+        let (client, marque, piste) = (client.clone(), marque.clone(), piste.clone());
+        let erreur = |this: &mut Self, e: &str| {
+            if let Some(Dialogue::NouveauDossier { erreur, .. }) = &mut this.dialogue {
+                *erreur = Some(e.to_owned());
             }
-            return;
+        };
+        let Some(client) = client else {
+            return erreur(self, "Choisissez d'abord le client.");
+        };
+        if titre.is_empty() {
+            return erreur(self, "Le projet n'a pas de titre.");
         }
-        let piste = piste.clone();
+        let Some(cleis) = self.cleis.clone() else {
+            return erreur(self, "La facturation n'est pas ouverte.");
+        };
+        let premier = self.base.reglages.premier_dossier;
+        let t = titre.clone();
+        let fait = cleis.update(cx, |app, cx| {
+            let id = match &client {
+                ChoixClient::Facturation(id, _) => Some(*id),
+                ChoixClient::Prospection(nom) => app.reelin_client(nom),
+            }?;
+            app.reelin_new_dossier(id, &t, premier, cx)
+        });
+        let Some((page, numero)) = fait else {
+            return erreur(
+                self,
+                "Le dossier n'a pas pu être créé (table des projets introuvable).",
+            );
+        };
+        // La société de la prospection devient cliente.
+        let societe = self
+            .base
+            .societes
+            .values()
+            .find(|s| cleis_core::text::fold(&s.nom) == cleis_core::text::fold(client.nom()))
+            .map(|s| s.id.clone());
         let d = reelin_core::Dossier {
-            titre: t,
+            id: page.to_string(),
+            numero,
+            titre,
+            societe,
+            marque,
             responsable: self.base.moi.clone(),
             probabilite: 50,
             ..Default::default()
         };
-        match self.base.ouvrir_dossier(d, piste.as_deref(), maintenant()) {
-            Ok(id) => {
-                let devis = self.base.nouveau_devis(&id, maintenant());
-                self.enregistrer();
-                self.dialogue = None;
-                self.onglet = Onglet::Dossiers;
-                self.dossier = Some(id);
-                if let Ok(v) = devis {
-                    self.ouvrir_editeur(&v, window, cx);
-                }
-            }
-            Err(e) => self.toast = Some(e.to_string()),
-        }
+        let r = self
+            .base
+            .ouvrir_dossier(d, piste.as_deref(), maintenant())
+            .map(|_| ());
+        self.apres(r, cx);
+        self.dialogue = None;
+        self.onglet = Onglet::Dossiers;
+        crate::facturation::aller(
+            &cleis,
+            reelin_socle::screens::billing::View::Project(page),
+            cx,
+        );
+        self.toast = Some(format!("Dossier {numero} ouvert"));
         cx.notify();
     }
 
@@ -687,26 +705,6 @@ impl ReelinApp {
         )
         .to_lowercase();
         q.split_whitespace().all(|w| texte.contains(w))
-    }
-}
-
-pub fn quantite_texte(c: i64) -> String {
-    if c % 100 == 0 {
-        (c / 100).to_string()
-    } else {
-        format!("{},{:02}", c / 100, c % 100)
-            .trim_end_matches('0')
-            .to_owned()
-    }
-}
-
-pub fn prix_texte(c: i64) -> String {
-    if c == 0 {
-        String::new()
-    } else if c % 100 == 0 {
-        (c / 100).to_string()
-    } else {
-        format!("{},{:02}", c / 100, c % 100)
     }
 }
 
@@ -855,19 +853,26 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             )
         })
         .and_then(|c| crate::facturation::bouton_principal(c, cx).map(|b| (c.clone(), b)));
+    let principal = principal.map(|(c, (id, label))| {
+        let el = bouton(id, t, BtnKind::Primary, label)
+            .no_drag()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if id == "reelin-new-dossier" {
+                    this.dialogue_nouveau_dossier(None, window, cx);
+                } else {
+                    c.update(cx, |app, cx| app.bill_primary(id, window, cx));
+                }
+                cx.notify();
+            }));
+        (el, ())
+    });
     let right = div()
         .flex()
         .items_center()
         .justify_end()
         .gap(px(6.))
         .pr(px(8.))
-        .when_some(principal, |d, (c, (id, label))| {
-            d.child(bouton(id, t, BtnKind::Primary, label).no_drag().on_click(
-                move |_, window, cx| {
-                    c.update(cx, |app, cx| app.bill_primary(id, window, cx));
-                },
-            ))
-        })
+        .when_some(principal, |d, (el, _)| d.child(el))
         .child(
             div()
                 .id("reglages")

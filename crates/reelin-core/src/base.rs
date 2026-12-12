@@ -15,7 +15,6 @@ pub struct Base {
     pub echanges: BTreeMap<String, Echange>,
     pub faits: BTreeMap<String, Fait>,
     pub dossiers: BTreeMap<String, Dossier>,
-    pub devis: BTreeMap<String, Devis>,
     /// Fiches changées, à sceller et enregistrer : (sorte, id, contenu).
     pub a_ecrire: Vec<(&'static str, String, serde_json::Value)>,
     /// Qui agit (nom affiché), pour l'historique.
@@ -45,7 +44,6 @@ impl Base {
             "r.activity" => put(&mut self.echanges, v),
             "r.fact" => put(&mut self.faits, v),
             "r.dossier" => put(&mut self.dossiers, v),
-            "r.quote" => put(&mut self.devis, v),
             "r.settings" => {
                 if let Ok(r) = serde_json::from_value(v) {
                     self.reglages = r;
@@ -55,7 +53,7 @@ impl Base {
         }
     }
 
-    pub const SORTES: [&'static str; 9] = [
+    pub const SORTES: [&'static str; 8] = [
         "r.settings",
         "r.brand",
         "r.company",
@@ -64,7 +62,6 @@ impl Base {
         "r.activity",
         "r.fact",
         "r.dossier",
-        "r.quote",
     ];
 
     pub fn prendre_a_ecrire(&mut self) -> Vec<(&'static str, String, serde_json::Value)> {
@@ -227,7 +224,7 @@ impl Base {
         Ok(())
     }
 
-    // ---- Dossiers et devis ----
+    // ---- Dossiers (suivi commercial d'un projet de la facturation) ----
 
     /// Ouvre un dossier en avant-vente, avec le prochain numéro (D-05, D-26).
     pub fn ouvrir_dossier(
@@ -236,8 +233,13 @@ impl Base {
         depuis_piste: Option<&str>,
         quand: i64,
     ) -> Result<String, Refus> {
-        d.id = new_id();
-        d.numero = rules::prochain_numero(self);
+        // `id` et `numero` sont ceux du projet de la facturation quand il existe.
+        if d.id.is_empty() {
+            d.id = new_id();
+        }
+        if d.numero == 0 {
+            d.numero = rules::prochain_numero(self);
+        }
         d.etape = Etape::AvantVente;
         d.cree = quand;
         d.modifie = quand;
@@ -274,127 +276,6 @@ impl Base {
         d.modifie = quand;
         note(&mut self.a_ecrire, &d);
         self.dossiers.insert(d.id.clone(), d);
-        Ok(())
-    }
-
-    pub fn nouveau_devis(&mut self, dossier: &str, quand: i64) -> Result<String, Refus> {
-        let d = self
-            .dossiers
-            .get(dossier)
-            .ok_or(Refus::Introuvable)?
-            .clone();
-        let annee = &rules::jour_de(quand)[..4];
-        let dv = Devis {
-            id: new_id(),
-            dossier: dossier.to_owned(),
-            numero: rules::prochain_devis(self, annee),
-            objet: d.titre.clone(),
-            date: rules::jour_de(quand),
-            validite_jours: 30,
-            lignes: vec![Ligne {
-                libelle: String::new(),
-                quantite: 100,
-                unite: "forfait".into(),
-                prix: 0,
-                tva: 2000,
-            }],
-            acompte: 30,
-            etat: EtatDevis::Brouillon,
-            conditions: "Paiement à 30 jours. Acompte à la signature.".into(),
-            modifie: quand,
-        };
-        note(&mut self.a_ecrire, &dv);
-        let id = dv.id.clone();
-        let texte = format!("Devis {} créé", dv.numero);
-        self.devis.insert(id.clone(), dv);
-        self.histo(None, d.contact.as_deref(), Some(dossier), texte, quand);
-        Ok(id)
-    }
-
-    pub fn modifier_devis(&mut self, dv: Devis, quand: i64) -> Result<(), Refus> {
-        let old = self.devis.get(&dv.id).ok_or(Refus::Introuvable)?;
-        if old.etat.fige() {
-            return Err(Refus::DevisFige);
-        }
-        let mut dv = dv;
-        dv.numero = old.numero.clone();
-        dv.dossier = old.dossier.clone();
-        dv.etat = old.etat;
-        dv.modifie = quand;
-        note(&mut self.a_ecrire, &dv);
-        self.devis.insert(dv.id.clone(), dv);
-        Ok(())
-    }
-
-    /// Envoyé, signé, refusé. Signer fait passer le dossier en « Signé » et la société en
-    /// cliente ; les autres devis du dossier encore en cours sont remplacés.
-    pub fn changer_etat_devis(
-        &mut self,
-        devis: &str,
-        etat: EtatDevis,
-        quand: i64,
-    ) -> Result<(), Refus> {
-        let mut dv = self.devis.get(devis).ok_or(Refus::Introuvable)?.clone();
-        if dv.etat == etat {
-            return Ok(());
-        }
-        dv.etat = etat;
-        dv.modifie = quand;
-        note(&mut self.a_ecrire, &dv);
-        let dossier = dv.dossier.clone();
-        let texte = format!("Devis {} : {}", dv.numero, etat.libelle());
-        self.devis.insert(dv.id.clone(), dv);
-        if etat == EtatDevis::Envoye {
-            let autres: Vec<String> = self
-                .devis
-                .values()
-                .filter(|o| o.dossier == dossier && o.id != devis && o.etat == EtatDevis::Envoye)
-                .map(|o| o.id.clone())
-                .collect();
-            for id in autres {
-                if let Some(o) = self.devis.get_mut(&id) {
-                    o.etat = EtatDevis::Remplace;
-                    o.modifie = quand;
-                    let o = o.clone();
-                    note(&mut self.a_ecrire, &o);
-                }
-            }
-        }
-        if etat == EtatDevis::Signe
-            && let Some(d) = self.dossiers.get_mut(&dossier)
-        {
-            if d.etape == Etape::AvantVente {
-                d.etape = Etape::Signe;
-                d.probabilite = 100;
-            }
-            d.modifie = quand;
-            let d = d.clone();
-            note(&mut self.a_ecrire, &d);
-            if let Some(s) = d.societe.as_ref().and_then(|s| self.societes.get_mut(s))
-                && !s.client
-            {
-                s.client = true;
-                s.modifie = quand;
-                let s = s.clone();
-                note(&mut self.a_ecrire, &s);
-            }
-            let pistes: Vec<String> = self
-                .pistes
-                .values()
-                .filter(|l| l.dossier.as_deref() == Some(dossier.as_str()))
-                .map(|l| l.id.clone())
-                .collect();
-            for id in pistes {
-                if let Some(l) = self.pistes.get_mut(&id) {
-                    l.statut = Statut::Gagnee;
-                    l.modifie = quand;
-                    let l = l.clone();
-                    note(&mut self.a_ecrire, &l);
-                }
-            }
-        }
-        let contact = self.dossiers.get(&dossier).and_then(|d| d.contact.clone());
-        self.histo(None, contact.as_deref(), Some(&dossier), texte, quand);
         Ok(())
     }
 
@@ -448,15 +329,6 @@ impl Base {
     pub fn historique(&self, f: impl Fn(&Echange) -> bool) -> Vec<&Echange> {
         let mut v: Vec<&Echange> = self.echanges.values().filter(|e| f(e)).collect();
         v.sort_by_key(|e| std::cmp::Reverse(e.modifie));
-        v
-    }
-    pub fn devis_du_dossier(&self, dossier: &str) -> Vec<&Devis> {
-        let mut v: Vec<&Devis> = self
-            .devis
-            .values()
-            .filter(|d| d.dossier == dossier)
-            .collect();
-        v.sort_by(|a, b| b.numero.cmp(&a.numero));
         v
     }
 }

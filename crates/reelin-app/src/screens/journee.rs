@@ -4,7 +4,6 @@ use crate::app::{FiltreJour, ReelinApp, maintenant};
 use crate::kit::{self, clic};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
-use reelin_core::money::{euros, totaux};
 use reelin_core::rules::{Action, actions_du_jour, date_courte};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, Tone, W_MEDIUM};
@@ -19,7 +18,6 @@ pub fn render(
     let actions = actions_du_jour(&app.base, &app.aujourdhui, Some(&moi));
     let n = |f: &dyn Fn(&Action) -> bool| actions.iter().filter(|a| f(a)).count();
     let n_pistes = n(&|a| matches!(a, Action::Piste { .. }));
-    let n_devis = n(&|a| matches!(a, Action::Devis { .. }));
     let n_dossiers = n(&|a| matches!(a, Action::Dossier { .. }));
     let n_retard = n(
         &|a| matches!(a, Action::Piste { retard, .. } | Action::Dossier { retard, .. } if *retard > 0),
@@ -39,13 +37,6 @@ pub fn render(
             FiltreJour::Pistes,
             "Prospection",
             n_pistes,
-            false,
-        ),
-        (
-            "j-devis",
-            FiltreJour::Devis,
-            "Devis à relancer",
-            n_devis,
             false,
         ),
         (
@@ -116,7 +107,6 @@ pub fn render(
     let garde = |a: &Action| match filtre {
         FiltreJour::Tout => true,
         FiltreJour::Pistes => matches!(a, Action::Piste { .. }),
-        FiltreJour::Devis => matches!(a, Action::Devis { .. }),
         FiltreJour::Dossiers => matches!(a, Action::Dossier { .. }),
         FiltreJour::Retard => {
             matches!(a, Action::Piste { retard, .. } | Action::Dossier { retard, .. } if *retard > 0)
@@ -125,10 +115,6 @@ pub fn render(
     let pistes: Vec<&Action> = actions
         .iter()
         .filter(|a| garde(a) && matches!(a, Action::Piste { .. }))
-        .collect();
-    let devis: Vec<&Action> = actions
-        .iter()
-        .filter(|a| garde(a) && matches!(a, Action::Devis { .. }))
         .collect();
     let dossiers: Vec<&Action> = actions
         .iter()
@@ -158,40 +144,6 @@ pub fn render(
                 continue;
             };
             liste = liste.child(ligne_piste(app, t, piste, *retard, cx));
-        }
-    }
-    if !devis.is_empty() {
-        vide = false;
-        liste = liste.child(groupe(t, "Devis à relancer", "", devis.len()));
-        for a in &devis {
-            let Action::Devis { devis, jours } = a else {
-                continue;
-            };
-            let Some(d) = app.base.devis.get(devis) else {
-                continue;
-            };
-            let dossier = app.base.dossiers.get(&d.dossier);
-            let titre = dossier
-                .map(|x| format!("{} · {}", x.numero, x.titre))
-                .unwrap_or_default();
-            let societe = dossier
-                .map(|x| app.base.nom_societe(x.societe.as_deref()))
-                .unwrap_or_default();
-            let did = d.dossier.clone();
-            let row = div()
-                .id(SharedString::from(format!("jd-{devis}")))
-                .child(rangee(
-                    t,
-                    titre,
-                    societe,
-                    euros(totaux(d).ht) + " HT",
-                    format!("{} · envoyé il y a {jours} jours", d.numero),
-                    Tone::Neutral,
-                ));
-            liste = liste.child(clic(row, cx, move |this, _, _| {
-                this.onglet = crate::app::Onglet::Dossiers;
-                this.dossier = Some(did.clone());
-            }));
         }
     }
     if !dossiers.is_empty() {
@@ -224,9 +176,15 @@ pub fn render(
                         Tone::Neutral
                     },
                 ));
-            liste = liste.child(clic(row, cx, move |this, _, _| {
+            liste = liste.child(clic(row, cx, move |this, _, cx| {
                 this.onglet = crate::app::Onglet::Dossiers;
-                this.dossier = Some(did.clone());
+                if let (Some(c), Ok(page)) = (this.cleis.clone(), did.parse::<uuid::Uuid>()) {
+                    crate::facturation::aller(
+                        &c,
+                        reelin_socle::screens::billing::View::Project(cleis_core::PageId(page)),
+                        cx,
+                    );
+                }
             }));
         }
     }

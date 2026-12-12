@@ -96,7 +96,7 @@ mod tests {
         s.charger(&mut b2).unwrap();
         assert_eq!(b2.pistes.len(), b.pistes.len());
         assert_eq!(b2.dossiers, b.dossiers);
-        assert_eq!(b2.devis, b.devis);
+        assert_eq!(b2.personnes, b.personnes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

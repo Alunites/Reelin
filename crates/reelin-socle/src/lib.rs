@@ -35,6 +35,7 @@ pub mod org;
 pub mod outlook;
 pub mod page_pdf;
 pub mod pdf_text;
+pub mod reelin;
 pub mod remote;
 pub mod screens;
 pub mod scroll;

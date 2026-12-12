@@ -221,6 +221,8 @@ impl Etape {
     }
 }
 
+/// Le suivi commercial d'un dossier. Le dossier lui-même (numéro, client, devis, factures) est
+/// un projet de la facturation, dans le socle ; `id` est l'identifiant de sa page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dossier {
@@ -242,65 +244,6 @@ pub struct Dossier {
     pub modifie: i64,
 }
 fiche!(Dossier, "r.dossier");
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EtatDevis {
-    #[default]
-    Brouillon,
-    Envoye,
-    Signe,
-    Refuse,
-    Remplace,
-}
-
-impl EtatDevis {
-    pub fn libelle(self) -> &'static str {
-        match self {
-            EtatDevis::Brouillon => "Brouillon",
-            EtatDevis::Envoye => "Envoyé",
-            EtatDevis::Signe => "Signé",
-            EtatDevis::Refuse => "Refusé",
-            EtatDevis::Remplace => "Remplacé",
-        }
-    }
-    /// Envoyé ou au-delà : le contenu ne change plus.
-    pub fn fige(self) -> bool {
-        !matches!(self, EtatDevis::Brouillon)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Ligne {
-    pub libelle: String,
-    /// Quantité en centièmes (1,5 jour = 150).
-    pub quantite: i64,
-    pub unite: String,
-    /// Prix unitaire HT en centimes.
-    pub prix: i64,
-    /// Taux de TVA en centièmes de pour cent (20 % = 2000).
-    pub tva: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Devis {
-    pub id: String,
-    pub dossier: String,
-    /// `DE-AAAA-NNNN`, donné à la création.
-    pub numero: String,
-    pub objet: String,
-    pub date: String,
-    pub validite_jours: u32,
-    pub lignes: Vec<Ligne>,
-    /// Acompte demandé à la signature, en pour cent.
-    pub acompte: u8,
-    pub etat: EtatDevis,
-    pub conditions: String,
-    pub modifie: i64,
-}
-fiche!(Devis, "r.quote");
 
 /// Réglages de l'organisation dans Reelin.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -148,87 +148,6 @@ pub fn remplir(b: &mut Base, maintenant: i64) {
             t - (40 - i as i64) * jour,
         );
     }
-    // Dossiers : avant-vente, signé, en production, payé.
-    let dossiers = [
-        (
-            "Film de marque",
-            9usize,
-            60u8,
-            Etape::AvantVente,
-            -9i64,
-            1_840_000i64,
-        ),
-        (
-            "Campagne printemps",
-            8,
-            80,
-            Etape::AvantVente,
-            -9,
-            2_480_000,
-        ),
-        ("Identité Oka", 4, 30, Etape::AvantVente, -2, 950_000),
-        ("Rapport annuel", 11, 100, Etape::Production, -40, 1_200_000),
-        ("Salon Eurexpo", 1, 100, Etape::Signe, -20, 3_100_000),
-        ("Site Ardéa", 2, 100, Etape::Paye, -120, 1_450_000),
-    ];
-    for (titre, soc, proba, etape, age, prix) in dossiers {
-        let contact = b
-            .personnes
-            .values()
-            .find(|p| p.societe.as_deref() == Some(societes[soc].as_str()))
-            .map(|p| p.id.clone());
-        let Ok(d) = b.ouvrir_dossier(
-            Dossier {
-                titre: titre.into(),
-                societe: Some(societes[soc].clone()),
-                contact,
-                marque: Some(marques[soc % 4].clone()),
-                responsable: "Alex".into(),
-                probabilite: proba,
-                signature_visee: Some(date(7)),
-                action: "Relancer".into(),
-                echeance: Some(date(if etape == Etape::AvantVente { 1 } else { 10 })),
-                ..Default::default()
-            },
-            None,
-            t + age * jour,
-        ) else {
-            continue;
-        };
-        if let Ok(v) = b.nouveau_devis(&d, t + age * jour) {
-            if let Some(dv) = b.devis.get(&v).cloned() {
-                let mut dv = dv;
-                dv.date = date(age);
-                dv.lignes = vec![
-                    Ligne {
-                        libelle: "Conception et direction artistique".into(),
-                        quantite: 300,
-                        unite: "jour".into(),
-                        prix: prix * 30 / 100 / 3,
-                        tva: 2000,
-                    },
-                    Ligne {
-                        libelle: "Production".into(),
-                        quantite: 100,
-                        unite: "forfait".into(),
-                        prix: prix * 70 / 100,
-                        tva: 2000,
-                    },
-                ];
-                let _ = b.modifier_devis(dv, t + age * jour);
-            }
-            let _ = b.changer_etat_devis(&v, EtatDevis::Envoye, t + age * jour);
-            if etape != Etape::AvantVente {
-                let _ = b.changer_etat_devis(&v, EtatDevis::Signe, t + (age + 3) * jour);
-            }
-        }
-        if let Some(dd) = b.dossiers.get(&d).cloned() {
-            let mut dd = dd;
-            dd.etape = etape;
-            dd.probabilite = proba;
-            let _ = b.modifier_dossier(dd, t);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -240,10 +159,5 @@ mod tests {
         assert_eq!(b.marques.len(), 4);
         assert_eq!(b.personnes.len(), 40);
         assert_eq!(b.pistes.len(), 40);
-        assert_eq!(b.dossiers.len(), 6);
-        let mut nums: Vec<u32> = b.dossiers.values().map(|d| d.numero).collect();
-        nums.sort();
-        assert_eq!(nums, (6000..6006).collect::<Vec<_>>());
-        assert!(b.devis.values().all(|d| crate::money::totaux(d).ht > 0));
     }
 }

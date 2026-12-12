@@ -3136,11 +3136,6 @@ pub fn ctx_menu(
                 cx,
                 move |this, _, cx| this.bill_go(View::Project(pg), cx),
             ));
-            r.row(act(
-                item("cx-bp-lib", t, "book", tr("Open in Library"), None, false),
-                cx,
-                move |this, window, cx| this.bill_open_library(pg, window, cx),
-            ));
             r.sep();
             r.row(act(
                 item("cx-bp-quote", t, "file", tr("New quote"), None, false),

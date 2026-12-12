@@ -4079,7 +4079,7 @@ impl CleisApp {
         self.lib_edit(id, false, f, cx)
     }
 
-    pub(crate) fn lib_edit<T>(
+    pub fn lib_edit<T>(
         &mut self,
         id: PageId,
         step: bool,

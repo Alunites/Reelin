@@ -600,15 +600,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                         )
                     })
                     .child(div().flex_1())
-                    .child(
-                        button("bill-open-library", t, BtnKind::Default, false)
-                            .child(icon("book", 14., t.text_muted))
-                            .child(tr("Open in Library"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.bill_open_library(page, window, cx)
-                            }))
-                            .test_support(),
-                    )
+                    // Reelin : pas de Bibliothèque, le dossier est ouvert ici.
                     .child(
                         div()
                             .relative()

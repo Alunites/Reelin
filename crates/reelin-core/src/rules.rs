@@ -69,18 +69,6 @@ pub fn premier_numero_possible(b: &Base, n: u32) -> Result<(), Refus> {
     Ok(())
 }
 
-/// `DE-2026-0001`, suite continue par année.
-pub fn prochain_devis(b: &Base, annee: &str) -> String {
-    let prefixe = format!("DE-{annee}-");
-    let max = b
-        .devis
-        .values()
-        .filter_map(|d| d.numero.strip_prefix(&prefixe)?.parse::<u32>().ok())
-        .max()
-        .unwrap_or(0);
-    format!("{prefixe}{:04}", max + 1)
-}
-
 /// Jour civil (UTC) d'un instant en millisecondes : `AAAA-MM-JJ`.
 pub fn jour_de(ms: i64) -> String {
     let (y, m, d) = civil(ms.div_euclid(86_400_000));
@@ -137,7 +125,6 @@ pub fn date_courte(date: &str, annee_courante: i64) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Piste { piste: String, retard: i64 },
-    Devis { devis: String, jours: i64 },
     Dossier { dossier: String, retard: i64 },
 }
 
@@ -175,20 +162,6 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<&str>) ->
                 dossier: d.id.clone(),
                 retard: today - e,
             });
-        }
-        for dv in b
-            .devis
-            .values()
-            .filter(|v| v.dossier == d.id && v.etat == EtatDevis::Envoye)
-        {
-            if let Some(j) = jours(&dv.date)
-                && today - j >= 7
-            {
-                out.push(Action::Devis {
-                    devis: dv.id.clone(),
-                    jours: today - j,
-                });
-            }
         }
     }
     out
@@ -366,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn devis_signe() {
+    fn dossier_depuis_une_piste() {
         let (mut b, m1, _, p) = base();
         let s = b
             .enregistrer_societe(
@@ -393,6 +366,8 @@ mod tests {
         let d = b
             .ouvrir_dossier(
                 Dossier {
+                    id: "page-1".into(),
+                    numero: 6123,
                     titre: "Campagne".into(),
                     ..Default::default()
                 },
@@ -400,22 +375,11 @@ mod tests {
                 3,
             )
             .unwrap();
+        assert_eq!(d, "page-1");
+        assert_eq!(b.dossiers[&d].numero, 6123);
         assert_eq!(b.dossiers[&d].societe.as_deref(), Some(s.as_str()));
         assert_eq!(b.pistes[&l].statut, Statut::Devis);
-        let v1 = b.nouveau_devis(&d, 4).unwrap();
-        let v2 = b.nouveau_devis(&d, 5).unwrap();
-        assert_ne!(b.devis[&v1].numero, b.devis[&v2].numero);
-        b.changer_etat_devis(&v1, EtatDevis::Envoye, 6).unwrap();
-        assert_eq!(
-            b.modifier_devis(b.devis[&v1].clone(), 7),
-            Err(Refus::DevisFige)
-        );
-        b.changer_etat_devis(&v2, EtatDevis::Envoye, 8).unwrap();
-        assert_eq!(b.devis[&v1].etat, EtatDevis::Remplace);
-        b.changer_etat_devis(&v2, EtatDevis::Signe, 9).unwrap();
-        assert_eq!(b.dossiers[&d].etape, Etape::Signe);
-        assert!(b.societes[&s].client);
-        assert_eq!(b.pistes[&l].statut, Statut::Gagnee);
+        assert_eq!(b.pistes[&l].dossier.as_deref(), Some("page-1"));
     }
 
     #[test]

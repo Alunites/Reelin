@@ -26,8 +26,6 @@ pub enum Refus {
     NumeroTropBas(u32),
     #[error("Le numéro {0} est déjà donné.")]
     NumeroPris(u32),
-    #[error("Un devis signé ou envoyé ne se modifie plus : faites-en une nouvelle version.")]
-    DevisFige,
     #[error("Élément introuvable.")]
     Introuvable,
     #[error("{0}")]

@@ -1,10 +1,8 @@
 pub mod contacts;
 pub mod dialogues;
-pub mod dossiers;
 pub mod fiche_piste;
 pub mod journee;
 pub mod prospection;
-pub mod ventes;
 
 use crate::app::ReelinApp;
 use gpui_kit::prelude::*;

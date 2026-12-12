@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
-pub mod devis_pdf;
 pub mod facturation;
 pub mod import;
 pub mod kit;

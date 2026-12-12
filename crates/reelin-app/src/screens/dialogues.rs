@@ -1,7 +1,7 @@
 //! Les boîtes de dialogue : nouvelle piste, nouveau dossier, propositions collées ou importées,
 //! réglages.
 
-use crate::app::{Dialogue, ReelinApp, maintenant};
+use crate::app::{ChoixClient, Dialogue, ReelinApp, maintenant};
 use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::*;
@@ -15,6 +15,18 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Option<AnyElement> {
+    // Les clients proposés, calculés avant de lire la boîte (ils demandent la facturation).
+    let proposes = match &app.dialogue {
+        Some(Dialogue::NouveauDossier {
+            recherche,
+            client: None,
+            ..
+        }) => {
+            let q = recherche.read(cx).value().to_string();
+            app.clients_proposes(&q, cx)
+        }
+        _ => vec![],
+    };
     let (titre, corps, largeur): (&str, Div, f32) = match app.dialogue.as_ref()? {
         Dialogue::NouvellePiste {
             champs,
@@ -39,27 +51,141 @@ pub fn render(
             ("Nouvelle piste", c, 520.)
         }
         Dialogue::NouveauDossier {
+            recherche,
+            client,
             titre,
+            marque,
             piste,
             erreur,
         } => {
             let sous = piste
                 .as_ref()
                 .and_then(|p| app.base.pistes.get(p))
-                .map(|l| format!("Depuis la piste de {}", app.base.nom_personne(&l.personne)))
-                .unwrap_or_else(|| "Dossier en avant-vente".into());
-            let numero = reelin_core::rules::prochain_numero(&app.base);
-            let c = div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(kit::faint(t, format!("{sous} · numéro {numero}")))
+                .map(|l| format!("Depuis la piste de {}", app.base.nom_personne(&l.personne)));
+            let mut c = div().flex().flex_col().gap(px(8.));
+            if let Some(s) = sous {
+                c = c.child(kit::faint(t, s));
+            }
+            c = c.child(kit::label(t, "Client"));
+            match client {
+                Some(ch) => {
+                    let (nom, prospect) = match ch {
+                        ChoixClient::Facturation(_, n) => (n.clone(), false),
+                        ChoixClient::Prospection(n) => (n.clone(), true),
+                    };
+                    c = c.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .rounded(RADIUS_MD)
+                            .border_1()
+                            .border_color(t.focus)
+                            .bg(t.accent_soft)
+                            .child(div().flex_1().font_weight(W_MEDIUM).child(nom))
+                            .when(prospect, |d| {
+                                d.child(
+                                    div()
+                                        .id("devient-client")
+                                        .tooltip(ui::tip(
+                                            "Société de la prospection : elle devient cliente",
+                                        ))
+                                        .child(ui::chip(t, Tone::Auto, "prospection", false)),
+                                )
+                            })
+                            .child(clic(
+                                ui::icon_button("client-x", t, "x", true),
+                                cx,
+                                |this, _, _| {
+                                    if let Some(Dialogue::NouveauDossier { client, .. }) =
+                                        &mut this.dialogue
+                                    {
+                                        *client = None;
+                                    }
+                                },
+                            )),
+                    );
+                }
+                None => {
+                    c = c.child(Input::new(recherche));
+                    let mut l = div()
+                        .flex()
+                        .flex_col()
+                        .border_1()
+                        .border_color(t.line)
+                        .rounded(RADIUS_LG)
+                        .overflow_hidden();
+                    let q = recherche.read(cx).value().trim().to_string();
+                    for (i, (ch, deja)) in proposes.iter().enumerate() {
+                        let (nom, prospect) = match ch {
+                            ChoixClient::Facturation(_, n) => (n.clone(), false),
+                            ChoixClient::Prospection(n) => (n.clone(), true),
+                        };
+                        let ch2 = ch.clone();
+                        let el = div()
+                            .id(SharedString::from(format!("cl-{i}")))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .border_b_1()
+                            .border_color(t.line)
+                            .hover(|d| d.bg(t.surface_hover))
+                            .child(div().flex_1().truncate().child(nom))
+                            .when(*deja, |d| d.child(ui::chip(t, Tone::Ok, "client", false)))
+                            .when(prospect, |d| {
+                                d.child(ui::chip(t, Tone::Auto, "prospection", false))
+                            });
+                        l = l.child(clic(el, cx, move |this, window, cx| {
+                            if let Some(Dialogue::NouveauDossier { client, titre, .. }) =
+                                &mut this.dialogue
+                            {
+                                *client = Some(ch2.clone());
+                                titre.update(cx, |s, cx| s.focus(window, cx));
+                            }
+                        }));
+                    }
+                    if !q.is_empty()
+                        && !proposes.iter().any(|(c, _)| {
+                            cleis_core::text::fold(c.nom()) == cleis_core::text::fold(&q)
+                        })
+                    {
+                        let nom = q.clone();
+                        let el = div()
+                            .id("cl-nouveau")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .hover(|d| d.bg(t.surface_hover))
+                            .text_color(t.accent_text)
+                            .child(format!("Nouveau client : {q}"));
+                        l = l.child(clic(el, cx, move |this, window, cx| {
+                            if let Some(Dialogue::NouveauDossier { client, titre, .. }) =
+                                &mut this.dialogue
+                            {
+                                *client = Some(ChoixClient::Prospection(nom.clone()));
+                                titre.update(cx, |s, cx| s.focus(window, cx));
+                            }
+                        }));
+                    }
+                    c = c.child(l);
+                }
+            }
+            c = c
+                .child(kit::label(t, "Projet"))
                 .child(Input::new(titre))
+                .child(kit::label(t, "Marque"))
+                .child(choix_marque(app, t, marque.clone(), cx))
                 .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
-                .child(pied(t, cx, "Ouvrir le dossier", |this, window, cx| {
-                    this.creer_dossier(window, cx)
+                .child(pied(t, cx, "Ouvrir le dossier", |this, _, cx| {
+                    this.creer_dossier(cx)
                 }));
-            ("Nouveau dossier", c, 460.)
+            ("Nouveau dossier", c, 480.)
         }
         Dialogue::Coller {
             texte,
@@ -355,7 +481,8 @@ fn choix_marque(
         r = r.child(clic(el, cx, move |this, _, _| {
             let base = this.base.clone();
             match &mut this.dialogue {
-                Some(Dialogue::NouvellePiste { marque, .. }) => *marque = Some(id.clone()),
+                Some(Dialogue::NouvellePiste { marque, .. })
+                | Some(Dialogue::NouveauDossier { marque, .. }) => *marque = Some(id.clone()),
                 Some(Dialogue::Coller {
                     marque,
                     propositions,
