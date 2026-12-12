@@ -1,0 +1,61 @@
+name: Version
+
+# Lancée à la main seulement (onglet Actions › Version › Run workflow) : fabrique l'app pour Mac
+# (Apple silicon) et pour Windows, à télécharger dans les « Artifacts » du passage.
+# Attention aux minutes gratuites de GitHub : une minute de Mac compte pour dix.
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: outils/preparer-cleis.sh
+      - run: cargo build --release -p reelin-app
+      - name: Paquet Reelin.app
+        run: |
+          app=Reelin.app
+          mkdir -p $app/Contents/MacOS
+          cp target/release/reelin $app/Contents/MacOS/reelin
+          cat > $app/Contents/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Reelin</string>
+            <key>CFBundleIdentifier</key><string>fr.alunites.reelin</string>
+            <key>CFBundleExecutable</key><string>reelin</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          codesign --force --deep -s - $app
+          ditto -c -k --keepParent $app Reelin-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Reelin-mac
+          path: Reelin-mac.zip
+          retention-days: 14
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cleis figé et corrigé
+        shell: bash
+        run: outils/preparer-cleis.sh
+      - run: cargo build --release -p reelin-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Reelin-windows
+          path: target/release/reelin.exe
+          retention-days: 14
