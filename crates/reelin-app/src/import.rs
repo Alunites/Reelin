@@ -384,7 +384,7 @@ mod tests {
         let mut props = lire_bloc("Nouvelle PERSONNE | Fondatrice | Société Neuve");
         controler(&b, &m, &mut props);
         assert!(props[0].refus.is_none());
-        valider(&mut b, &props[0], &m, "une personne de l'équipe", "2026-12-11", 1).unwrap();
+        valider(&mut b, &props[0], &m, "Sam", "2026-12-11", 1).unwrap();
         controler(&b, &autre, &mut props);
         assert!(props[0].refus.as_deref().unwrap().contains("déjà suivie"));
         controler(&b, &m, &mut props);

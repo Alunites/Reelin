@@ -148,7 +148,7 @@ pub fn maintenant() -> i64 {
 impl ReelinApp {
     pub fn new(o: Ouverture, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut base = Base {
-            moi: "le propriétaire".into(),
+            moi: "Alex".into(),
             ..Default::default()
         };
         let mut erreur_store = None;

@@ -42,7 +42,7 @@ const POSTES: [&str; 8] = [
     "Président",
     "Chargée de communication",
 ];
-pub const EQUIPE: [&str; 5] = ["le propriétaire", "une personne de l'équipe", "une personne de l'équipe", "une personne de l'équipe", "l'administration"];
+pub const EQUIPE: [&str; 5] = ["Alex", "Camille", "Sam", "Noa", "Lou"];
 
 /// Remplit une base vide.
 pub fn remplir(b: &mut Base, maintenant: i64) {
@@ -131,7 +131,7 @@ pub fn remplir(b: &mut Base, maintenant: i64) {
                 statut,
                 responsable: EQUIPE[i % 3].into(),
                 envoi: if i % 2 == 0 {
-                    "une personne de l'équipe".into()
+                    "Camille".into()
                 } else {
                     EQUIPE[i % 3].into()
                 },
@@ -183,7 +183,7 @@ pub fn remplir(b: &mut Base, maintenant: i64) {
                 societe: Some(societes[soc].clone()),
                 contact,
                 marque: Some(marques[soc % 4].clone()),
-                responsable: "le propriétaire".into(),
+                responsable: "Alex".into(),
                 probabilite: proba,
                 signature_visee: Some(date(7)),
                 action: "Relancer".into(),
