@@ -24,6 +24,8 @@ pub struct Billing {
     pub purchases: Vec<Purchase>,
     pub projects: Vec<ProjectBill>,
     pub shared: Vec<Shared>,
+    /// Reelin : les commandes fournisseurs (D-38).
+    pub orders: Vec<crate::commandes::Commande>,
     /// Ctrl+Z in the Billing tab: the records as they were before each change.
     pub undo: Vec<Step>,
     pub redo: Vec<Step>,
@@ -115,6 +117,7 @@ pub fn reload(s: &mut Session) {
     load::<Invoice>(s);
     load::<Purchase>(s);
     load::<ProjectBill>(s);
+    crate::commandes::charger(s);
 }
 
 // ------------------------------------------------------------------ scope

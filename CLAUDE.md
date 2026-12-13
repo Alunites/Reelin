@@ -40,20 +40,25 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 82 essais) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
 - `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
 - Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
-- Première construction complète dans la session : une quarantaine de minutes (2 cœurs).
+- Première construction complète dans la session : une quarantaine de minutes (2 cœurs). Le disque se remplit vite (binaires de débogage) : `cargo clean -p reelin-app -p reelin-socle -p reelin-core` quand il manque de place.
 
 ## Prochaine étape
 
-Fait le 12/12 (version 0.2.0) : facturation copiée dans le socle ; dossier ouvert en partant du client ; fiche de piste au centre (à faire, échéance, message, coordonnées, suivi) ; Contacts filtrés, triés, société modifiable ; import et export Excel ou CSV ; Réglages (premier numéro de dossier, clients dormants, marques) ; menu du Mac ; mises à jour dans l'app.
+Fait le 12/12 (version 0.2.0) : facturation copiée dans le socle ; dossier ouvert en partant du client ; fiche de piste au centre (à faire, échéance, message, coordonnées, suivi) ; import et export Excel ou CSV ; menu du Mac ; mises à jour dans l'app.
 
-Chantier en cours (décision privée D-38) : une base complète, tout ce qui est commun repris de Cleis.
-1. Réglages = page Réglages de Cleis (sans remplissage, agenda, bibliothèque) + rubrique Prospection ; menu À propos.
-2. Un seul coffre (celui de la session Cleis) ; fiches Reelin en sortes `r.…`.
-3. Contacts = écran Contacts de Cleis ; dossier de contacts « Prospection » propre à Reelin, dossiers partagés pour clients, fournisseurs, prestataires, intermittents, partenaires ; étiquettes ; une piste reliée à un contact.
-4. Commandes fournisseurs (sorte `r.…`) dans les dossiers, avec les devis, factures et achats.
-Ensuite : branchement au serveur de test, robot.
+Fait le 13/12 (version 0.3.0, décision privée D-38 : tout ce qui est commun vient de Cleis) :
+- Réglages = page Réglages de Cleis en mode Reelin (`settings::reelin_page`, sans remplissage, agenda, bibliothèque, logo, raccourcis du coffre) + page Prospection (`screens/reglages.rs`) ; carte Mises à jour dans Général ; menu À propos.
+- Un seul coffre : celui de la session Cleis (`facturation::ouvrir`). Fiches Reelin en sortes `r.…` (`store.rs`) ; personnes et sociétés en contacts de Cleis (`contacts.rs`, dossier « Prospection », étiquettes) ; fiches compagnes `r.person` et `r.company` pour ce que Cleis n'a pas.
+- Onglet Contacts = écran Contacts de Cleis ; un dossier ouvert rend la société cliente et la passe, avec ses personnes, au dossier partagé.
+- Commandes fournisseurs (`reelin-socle/src/commandes.rs`, sorte `r.order`, onglet Commandes du dossier) : numéro BC-AAAA-NNNN, étapes, rapprochement avec la facture d'achat, coûts engagés.
+
+Suite :
+1. PDF de la commande ; coûts engagés dans les marges du dossier.
+2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.
+3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
+4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.
 5. Retours du propriétaire rangés par onglet dans la mémoire privée.

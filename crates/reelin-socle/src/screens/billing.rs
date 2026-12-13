@@ -91,6 +91,8 @@ pub enum ProjTab {
     Overview,
     Quote,
     Time,
+    /// Reelin : les commandes fournisseurs du dossier.
+    Orders,
     Purchases,
     Invoices,
     Files,
@@ -452,6 +454,7 @@ impl CleisApp {
             ["i", id, "l", l, f] => commit_invoice(s, id, l.parse().ok(), f, &v),
             ["p", id, f] => commit_purchase(s, id, f, &v),
             ["c", id, f] => commit_contact(s, id, f, &v),
+            ["bc", id, f] => crate::commandes::commit(s, id, f, &v),
             _ => Ok(()),
         };
         if let Err(e) = r {

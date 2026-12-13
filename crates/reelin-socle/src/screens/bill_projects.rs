@@ -639,6 +639,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
         ProjTab::Overview => overview(s, &p, &f, sees, t, cx).into_any_element(),
         ProjTab::Quote => quotes_of(s, page, t, cx).into_any_element(),
         ProjTab::Time => time_of(s, &work, t, cx).into_any_element(),
+        ProjTab::Orders => orders_of(s, page, t, cx).into_any_element(),
         ProjTab::Purchases => purchases_of(s, page, t, cx).into_any_element(),
         ProjTab::Invoices => invoices_of(s, page, t, cx).into_any_element(),
         ProjTab::Files => files_of(s, page, t, cx).into_any_element(),
@@ -679,6 +680,7 @@ fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         (ProjTab::Overview, "Overview"),
         (ProjTab::Quote, "Quote"),
         (ProjTab::Time, "Time"),
+        (ProjTab::Orders, "Commandes"),
         (ProjTab::Purchases, "Purchases"),
         (ProjTab::Invoices, "Invoices"),
         (ProjTab::Files, "Files"),
@@ -1525,6 +1527,176 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp
                 .on_click(cx.listener(move |this, _, _, cx| this.bill_new_purchase(Some(page), cx)))
                 .test_support(),
         ),
+    )
+}
+
+/// Reelin (D-38) : les commandes fournisseurs du dossier, puis leur rapprochement avec la
+/// facture d'achat.
+fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    use crate::commandes::Statut;
+    let cur = b::settings(s).currency;
+    let cols = [col(120.), col(200.), FILL, num(110.), col(110.), col(150.)];
+    let mut list = div().flex().flex_col().child(head_row(
+        t,
+        &cols,
+        &[
+            "Numéro",
+            "Fournisseur",
+            "Objet",
+            "HT",
+            "Statut",
+            "Facture d'achat",
+        ],
+    ));
+    let commandes = crate::commandes::du_dossier(s, page);
+    let vide = commandes.is_empty();
+    for c in commandes {
+        let id = c.id.clone();
+        let (id2, id3) = (id.clone(), id.clone());
+        let figee = matches!(c.statut, Statut::Facturee | Statut::Annulee);
+        let achat = c.achat.and_then(|a| {
+            b::purchases(s)
+                .into_iter()
+                .find(|p| p.id == a)
+                .map(|p| p.number.clone())
+        });
+        list = list.child(
+            row_of(format!("pj-bc-row-{id}"), t, false)
+                .child(cell(
+                    cols[0],
+                    div().font_weight(W_MEDIUM).child(c.numero.clone()),
+                ))
+                .child(cell(
+                    cols[1],
+                    if figee {
+                        div().child(c.fournisseur_nom.clone()).into_any_element()
+                    } else {
+                        bare_box(
+                            s,
+                            format!("bc.{id}.fournisseur"),
+                            &c.fournisseur_nom,
+                            "Fournisseur",
+                            t,
+                        )
+                    },
+                ))
+                .child(cell(
+                    cols[2],
+                    if figee {
+                        div().child(c.objet.clone()).into_any_element()
+                    } else {
+                        bare_box(
+                            s,
+                            format!("bc.{id}.objet"),
+                            &c.objet,
+                            "Objet de la commande",
+                            t,
+                        )
+                    },
+                ))
+                .child(cell(
+                    cols[3],
+                    if figee {
+                        div()
+                            .child(crate::format::money_cents(c.ht, &cur))
+                            .into_any_element()
+                    } else {
+                        bare_box(
+                            s,
+                            format!("bc.{id}.ht"),
+                            &crate::format::money_cents(c.ht, &cur),
+                            "0",
+                            t,
+                        )
+                    },
+                ))
+                .child(cell(
+                    cols[4],
+                    div()
+                        .id(SharedString::from(format!("pj-bc-st-{id}")))
+                        .when(!figee && c.statut != Statut::Recue, |d| {
+                            d.cursor_pointer()
+                                .tooltip(crate::ui::tip("Étape suivante"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Err(e) = this.reelin_commande_suivante(&id2) {
+                                        this.toast(e, cx);
+                                    }
+                                    this.billing_saved(cx);
+                                }))
+                        })
+                        .child(chip(
+                            t,
+                            match c.statut {
+                                Statut::Facturee => Tone::Ok,
+                                Statut::Brouillon | Statut::Annulee => Tone::Neutral,
+                                _ => Tone::Set,
+                            },
+                            c.statut.libelle(),
+                            false,
+                        )),
+                ))
+                .child(cell(
+                    cols[5],
+                    match achat {
+                        Some(n) => div().text_color(t.text_muted).child(n).into_any_element(),
+                        None if c.statut != Statut::Brouillon && !figee => {
+                            button(format!("pj-bc-rap-{id3}"), t, BtnKind::Ghost, true)
+                                .child("Rapprocher")
+                                .tooltip(crate::ui::tip(
+                                    "La facture d'achat de ce fournisseur, dans ce dossier",
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    match this.reelin_rapprocher(&id3) {
+                                        Ok(n) => this.toast(format!("Rapprochée de {n}"), cx),
+                                        Err(e) => this.toast(e, cx),
+                                    }
+                                    this.billing_saved(cx);
+                                }))
+                                .into_any_element()
+                        }
+                        None => div().text_color(t.text_faint).child("—").into_any_element(),
+                    },
+                ))
+                .test_support(),
+        );
+    }
+    if vide {
+        list = list.child(
+            div()
+                .px(px(8.))
+                .py(px(12.))
+                .text_color(t.text_faint)
+                .child("Aucune commande"),
+        );
+    }
+    let engage = crate::commandes::engage(s, page);
+    div().flex().flex_col().gap(px(12.)).child(list).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                button("pj-new-order", t, BtnKind::Default, true)
+                    .child(icon("plus", 14., t.text_muted))
+                    .child("Nouvelle commande")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(e) = this.reelin_nouvelle_commande(page) {
+                            this.toast(e, cx);
+                        }
+                        this.billing_saved(cx);
+                    }))
+                    .test_support(),
+            )
+            .child(div().flex_1())
+            .when(engage > 0, |d| {
+                d.child(
+                    div()
+                        .id("pj-bc-engage")
+                        .text_color(t.text_muted)
+                        .tooltip(crate::ui::tip("Commandes passées, pas encore facturées"))
+                        .child(format!("Engagé : {}", b::whole(engage, &cur))),
+                )
+            }),
     )
 }
 

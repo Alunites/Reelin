@@ -386,6 +386,50 @@ impl ReelinApp {
                 }
                 app.creer_dossier(cx);
             }
+            // Essai de bout en bout des commandes : trois commandes dans un dossier, l'une
+            // rapprochée de sa facture d'achat.
+            Some("commandes") => {
+                app.onglet = Onglet::Dossiers;
+                if let Some(c) = app.cleis.clone() {
+                    let page = c.update(cx, |a, _| {
+                        let s = a.session()?;
+                        let page = reelin_socle::billing::purchases(s)
+                            .into_iter()
+                            .find(|p| p.supplier_name == "Nadia Petit")?
+                            .project?;
+                        let ajouter = |a: &mut reelin_socle::app::CleisApp,
+                                       f: &str,
+                                       o: &str,
+                                       ht: &str,
+                                       etapes: usize| {
+                            let id = a.reelin_nouvelle_commande(page).ok()?;
+                            let s = a.session()?;
+                            for (k, v) in [("fournisseur", f), ("objet", o), ("ht", ht)] {
+                                let _ = reelin_socle::commandes::commit(s, &id, k, v);
+                            }
+                            for _ in 0..etapes {
+                                let _ = a.reelin_commande_suivante(&id);
+                            }
+                            Some(id)
+                        };
+                        let id = ajouter(a, "Nadia Petit", "3 jours de cadreuse", "1200", 1)?;
+                        let _ = a.reelin_rapprocher(&id);
+                        ajouter(a, "Example Rental", "Location caméra et optiques", "850", 2);
+                        ajouter(a, "", "Étalonnage", "", 0);
+                        if let Some(s) = a.session() {
+                            s.billing.ui.proj_tab = reelin_socle::screens::billing::ProjTab::Orders;
+                        }
+                        Some(page)
+                    });
+                    if let Some(page) = page {
+                        crate::facturation::aller(
+                            &c,
+                            reelin_socle::screens::billing::View::Project(page),
+                            cx,
+                        );
+                    }
+                }
+            }
             // Essai de bout en bout de la circulation : dossier ouvert, puis la société
             // cliente dans le dossier de contacts partagé.
             Some("dossier-cree-contacts") => {
