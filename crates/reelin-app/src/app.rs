@@ -23,19 +23,16 @@ pub enum Onglet {
     Prospection,
     Contacts,
     Dossiers,
-    Ventes,
-    Achats,
     Pilotage,
 }
 
 impl Onglet {
-    pub const TOUS: [Onglet; 7] = [
+    /// Cinq onglets (D-41) : Ventes et Achats sont dans la colonne de gauche de Dossiers.
+    pub const TOUS: [Onglet; 5] = [
         Onglet::Journee,
         Onglet::Prospection,
         Onglet::Contacts,
         Onglet::Dossiers,
-        Onglet::Ventes,
-        Onglet::Achats,
         Onglet::Pilotage,
     ];
     pub fn libelle(self) -> &'static str {
@@ -44,8 +41,6 @@ impl Onglet {
             Onglet::Prospection => "Prospection",
             Onglet::Contacts => "Contacts",
             Onglet::Dossiers => "Dossiers",
-            Onglet::Ventes => "Ventes",
-            Onglet::Achats => "Achats",
             Onglet::Pilotage => "Pilotage",
         }
     }
@@ -55,8 +50,8 @@ impl Onglet {
             "prospection" => Onglet::Prospection,
             "contacts" => Onglet::Contacts,
             "dossiers" => Onglet::Dossiers,
-            "ventes" => Onglet::Ventes,
-            "achats" => Onglet::Achats,
+            // Anciens onglets : leurs listes sont dans Dossiers.
+            "ventes" | "achats" => Onglet::Dossiers,
             "pilotage" => Onglet::Pilotage,
             _ => return None,
         })
@@ -355,6 +350,13 @@ impl ReelinApp {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
+            Some("liste-devis") => app.voir_liste(reelin_socle::screens::billing::View::Quotes, cx),
+            Some("liste-achats") => {
+                app.voir_liste(reelin_socle::screens::billing::View::Purchases, cx)
+            }
+            Some("liste-commandes") => {
+                app.voir_liste(reelin_socle::screens::billing::View::Orders, cx)
+            }
             Some("reglages-general") => app.a_propos(window, cx),
             Some("reglages-reinit") => {
                 app.dialogue_reglages(window, cx);
@@ -567,13 +569,28 @@ impl ReelinApp {
         .detach();
     }
 
+    /// Une liste de la colonne de gauche de Dossiers (menu Affichage, captures).
+    pub fn voir_liste(&mut self, v: reelin_socle::screens::billing::View, cx: &mut Context<Self>) {
+        self.garder_message(cx);
+        self.reglages = None;
+        self.onglet = Onglet::Dossiers;
+        if let Some(c) = &self.cleis {
+            c.update(cx, |a, _| {
+                if let Some(s) = a.session() {
+                    s.billing.ui.liste = reelin_socle::screens::billing::Liste::Tout;
+                    s.billing.ui.bought = reelin_socle::screens::billing::Bought::All;
+                }
+            });
+            crate::facturation::aller(c, v, cx);
+        }
+        cx.notify();
+    }
+
     /// L'onglet choisi ouvre la vue correspondante de la facturation de Cleis.
     pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
         use reelin_socle::screens::billing::{Pick, View};
         let v = match self.onglet {
             Onglet::Dossiers => View::Projects(Pick::All),
-            Onglet::Ventes => View::Quotes,
-            Onglet::Achats => View::Purchases,
             Onglet::Pilotage => View::Overview,
             _ => return,
         };
@@ -1198,6 +1215,34 @@ impl ReelinApp {
 impl Render for ReelinApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ecrire(cx);
+        let veut_reglages = self.reglages.is_none()
+            && self.cleis.as_ref().is_some_and(|c| {
+                matches!(&c.read(cx).phase, reelin_socle::app::Phase::Main(s)
+                    if s.tab == reelin_socle::app::Tab::Settings)
+            });
+        if veut_reglages {
+            let page = self.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
+                reelin_socle::app::Phase::Main(s) => Some(s.settings_page),
+                _ => None,
+            });
+            self.dialogue_reglages(window, cx);
+            if let (Some(c), Some(page)) = (self.cleis.clone(), page) {
+                c.update(cx, |a, _| {
+                    if let Some(s) = a.session() {
+                        s.settings_page = page;
+                    }
+                });
+            }
+        }
+        // « Créer un dossier » cliqué dans la facturation : la fenêtre de Reelin (client d'abord).
+        let demande = self.cleis.clone().and_then(|c| {
+            c.update(cx, |a, _| {
+                a.session().and_then(|s| s.billing.ui.reelin_demande.take())
+            })
+        });
+        if demande == Some("nouveau-dossier") {
+            self.dialogue_nouveau_dossier(None, window, cx);
+        }
         let t = tokens(cx).clone();
         let page: gpui_kit::AnyElement = if self.reglages.is_some() {
             crate::screens::reglages::render(self, &t, window, cx)
@@ -1213,12 +1258,10 @@ impl Render for ReelinApp {
                     Some(c) => crate::facturation::contacts(c, window, cx),
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },
-                Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage => {
-                    match &self.cleis {
-                        Some(c) => crate::facturation::vue(c, window, cx),
-                        None => crate::screens::a_venir(self, &t).into_any_element(),
-                    }
-                }
+                Onglet::Dossiers | Onglet::Pilotage => match &self.cleis {
+                    Some(c) => crate::facturation::vue(c, window, cx),
+                    None => crate::screens::a_venir(self, &t).into_any_element(),
+                },
             }
         };
         let dialogue = crate::screens::dialogues::render(self, &t, window, cx);
@@ -1331,29 +1374,6 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                     "Alunites · sans coffre"
                 },
             ));
-    let principal = app
-        .cleis
-        .as_ref()
-        .filter(|_| {
-            matches!(
-                app.onglet,
-                Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage
-            )
-        })
-        .and_then(|c| crate::facturation::bouton_principal(c, cx).map(|b| (c.clone(), b)));
-    let principal = principal.map(|(c, (id, label))| {
-        let el = bouton(id, t, BtnKind::Primary, label)
-            .no_drag()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if id == "reelin-new-dossier" {
-                    this.dialogue_nouveau_dossier(None, window, cx);
-                } else {
-                    c.update(cx, |app, cx| app.bill_primary(id, window, cx));
-                }
-                cx.notify();
-            }));
-        (el, ())
-    });
     let version = app.mise_a_jour.as_ref().map(|r| {
         let label = if app.maj_en_cours {
             "Installation…".to_owned()
@@ -1377,7 +1397,6 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
         .gap(px(6.))
         .pr(px(8.))
         .when_some(version, |d, b| d.child(b))
-        .when_some(principal, |d, (el, _)| d.child(el))
         .child(
             div()
                 .id("reglages")

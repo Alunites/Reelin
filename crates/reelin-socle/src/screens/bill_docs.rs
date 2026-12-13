@@ -1130,8 +1130,10 @@ pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
 pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let cur = b::settings(s).currency;
     let q = query(s, "quotes", cx);
+    let liste = s.billing.ui.liste;
     let mut qs: Vec<&Quote> = b::quotes(s)
         .into_iter()
+        .filter(|x| liste.garde_devis(x))
         .filter(|x| {
             q.is_empty()
                 || cleis_core::text::fold(&x.number).contains(&q)
@@ -1219,7 +1221,17 @@ pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex_col()
         .child(toolbar(
             t,
-            search(s, "quotes", "Search quotes", t, cx),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(super::billing::bouton_creer(
+                    "bill-new-quote",
+                    "Nouveau devis",
+                    t,
+                    cx,
+                ))
+                .child(search(s, "quotes", "Search quotes", t, cx)),
             div(),
             cx,
         ))
@@ -2340,8 +2352,10 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let cur = b::settings(s).currency;
     let today = super::agenda::today();
     let q = query(s, "invoices", cx);
+    let liste = s.billing.ui.liste;
     let mut list: Vec<&Invoice> = b::invoices(s)
         .into_iter()
+        .filter(|i| liste.garde_facture(i, today))
         .filter(|i| {
             q.is_empty()
                 || cleis_core::text::fold(&i.number).contains(&q)
@@ -2435,7 +2449,17 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex_col()
         .child(toolbar(
             t,
-            search(s, "invoices", "Search invoices", t, cx),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(super::billing::bouton_creer(
+                    "bill-new-invoice-top",
+                    "Nouvelle facture",
+                    t,
+                    cx,
+                ))
+                .child(search(s, "invoices", "Search invoices", t, cx)),
             div(),
             cx,
         ))
@@ -2938,6 +2962,7 @@ pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             Bought::Paid => p.status == PurchaseStatus::Paid,
             Bought::All => true,
         })
+        .filter(|p| ui.liste.garde_achat(p))
         .filter(|p| {
             q.is_empty()
                 || cleis_core::text::fold(&p.supplier_name).contains(&q)
@@ -3137,6 +3162,12 @@ pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                .child(super::billing::bouton_creer(
+                    "bill-new-purchase",
+                    "Nouvel achat",
+                    t,
+                    cx,
+                ))
                 .child(filter)
                 .child(search(s, "purchases", "Search purchases", t, cx)),
             button("bill-buy-files", t, BtnKind::Default, false)

@@ -542,6 +542,12 @@ impl CleisApp {
         cx: &mut Context<Self>,
     ) {
         match id {
+            "reelin-new-dossier" => {
+                if let Some(s) = self.session() {
+                    s.billing.ui.reelin_demande = Some("nouveau-dossier");
+                }
+                cx.notify();
+            }
             "bill-new-quote" => self.bill_new_quote(None, cx),
             "bill-new-invoice-top" => {
                 let mut made = None;

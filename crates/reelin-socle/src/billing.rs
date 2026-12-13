@@ -1047,6 +1047,15 @@ pub fn project_name(s: &Session, page: Option<PageId>) -> String {
         .unwrap_or_default()
 }
 
+/// Reelin : le numéro de dossier d'un projet (colonne « no » du tableau des projets).
+pub fn project_no(s: &Session, page: PageId) -> Option<u32> {
+    match s.library.nodes.get(&page)?.cells.get("no") {
+        Some(cleis_core::library::Cell::Number(n)) => Some(*n as u32),
+        Some(cleis_core::library::Cell::Text(t)) => t.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 /// The organization's year to number a document.
 pub fn year_of(day: i64) -> i32 {
     cleis_core::work::ymd(day).0 as i32

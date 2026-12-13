@@ -34,14 +34,14 @@ for theme in ${THEMES:-dark}; do
   shot "prospection-$theme" --tab prospection --theme $theme
   shot "dossier-$theme" --tab dossiers --theme $theme
   shot "commandes-$theme" --tab dossiers --menu commandes --theme $theme
-  shot "achats-$theme" --tab achats --theme $theme
+  shot "achats-$theme" --tab dossiers --menu liste-achats --theme $theme
   shot "pilotage-$theme" --tab pilotage --theme $theme
   shot "nouveau-dossier-$theme" --tab dossiers --menu nouveau-dossier --theme $theme
   shot "nouveau-dossier-vide-$theme" --tab dossiers --menu nouveau-dossier-vide --theme $theme
   shot "dossier-cree-$theme" --tab prospection --menu dossier-cree --theme $theme
   shot "contacts-$theme" --tab contacts --theme $theme
   shot "circulation-$theme" --tab contacts --menu dossier-cree-contacts --theme $theme
-  shot "ventes-$theme" --tab ventes --theme $theme
+  shot "ventes-$theme" --tab dossiers --menu liste-devis --theme $theme
   shot "nouvelle-piste-$theme" --tab prospection --menu nouvelle-piste --theme $theme
   shot "coller-$theme" --tab prospection --menu coller --theme $theme
   shot "reglages-$theme" --tab journee --menu reglages --theme $theme

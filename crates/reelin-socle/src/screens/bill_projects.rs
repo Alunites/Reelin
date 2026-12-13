@@ -16,13 +16,13 @@ use gpui_kit::{AnyElement, Context, Div, SharedString, div, px};
 /// The columns of the projects' table that can be hidden.
 pub const COLUMNS: [(&str, &str); 9] = [
     ("client", "Client"),
-    ("lead", "Lead"),
+    ("lead", "Resp."),
     ("status", "Status"),
-    ("quoted", "Quoted (excl. VAT)"),
+    ("quoted", "Devisé HT"),
     ("invoiced", "Invoiced"),
     ("purchases", "Purchases"),
     ("gross", "Gross margin"),
-    ("time", "Time sold / spent"),
+    ("time", "Vendu / passé"),
     ("net", "Net margin"),
 ];
 
@@ -64,7 +64,12 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         })
         .filter(|l| match pick {
             Pick::All => in_period(s, &l.p, &l.f),
+            Pick::PreSale => matches!(
+                l.st,
+                ProjectStatus::NoQuote | ProjectStatus::QuoteDraft | ProjectStatus::QuoteSent
+            ),
             Pick::Production => l.st == ProjectStatus::InProduction,
+            Pick::Done => l.st == ProjectStatus::Paid,
             Pick::ToInvoice => l.st == ProjectStatus::ToInvoice,
             Pick::Overdue => l.st == ProjectStatus::Overdue,
         })
@@ -86,8 +91,47 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                 .unwrap_or_default(),
             _ => String::new(),
         };
-        (g, cleis_core::text::fold(&l.p.name))
+        g
     });
+    // Reelin (D-41) : puis la colonne choisie (numéro décroissant par défaut).
+    let tri = ui.tri.unwrap_or(("no", true));
+    let txt = |l: &Line| -> String {
+        match tri.0 {
+            "name" => cleis_core::text::fold(&l.p.name),
+            "client" => cleis_core::text::fold(&b::contact_name(s, l.p.client)),
+            "lead" => b::lead_of(s, &l.p)
+                .map(|m| b::member(s, m).0)
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    };
+    let n = |l: &Line| -> i64 {
+        match tri.0 {
+            "no" => l.p.no.trim().parse().unwrap_or(0),
+            "status" => l.st as i64,
+            "quoted" => l.f.quoted,
+            "invoiced" => l.f.invoiced,
+            "purchases" => l.f.purchases,
+            "gross" => l.f.gross().unwrap_or(0),
+            "time" => l.f.spent,
+            "net" => l.f.net().unwrap_or(0),
+            _ => 0,
+        }
+    };
+    lines.sort_by(|a, b2| {
+        let o = n(a).cmp(&n(b2)).then_with(|| txt(a).cmp(&txt(b2)));
+        if tri.1 { o.reverse() } else { o }
+    });
+    if ui.group.is_some() {
+        let g = |l: &Line| match ui.group {
+            Some("client") => cleis_core::text::fold(&b::contact_name(s, l.p.client)),
+            Some("status") => format!("{:02}", l.st as u8),
+            _ => b::lead_of(s, &l.p)
+                .map(|m| b::member(s, m).0)
+                .unwrap_or_default(),
+        };
+        lines.sort_by_key(g);
+    }
     let hidden = &ui.hidden_cols;
     let show = |k: &str| !hidden.contains(&k);
     // The strip (70a).
@@ -138,7 +182,7 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                 t.text,
                 format!(
                     "{} · {}",
-                    crate::i18n::plural(lines.len(), "{} project", "{} projects"),
+                    crate::i18n::plural(lines.len(), "{} dossier", "{} dossiers"),
                     tr("excl. VAT")
                 ),
                 None,
@@ -191,27 +235,32 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         ],
     );
     // The table.
-    let mut cols: Vec<(&str, Col, &str)> = vec![("name", FILL, "Project")];
+    let mut cols: Vec<(&'static str, Col, &str)> =
+        vec![("no", col(64.), "N°"), ("name", FILL, "Dossier")];
     for (k, name) in COLUMNS {
         if !show(k) {
             continue;
         }
         let c = match k {
-            "client" => col(140.),
-            "lead" => col(50.),
-            "status" => col(115.),
-            "quoted" => num(125.),
+            "client" => col(120.),
+            "lead" => col(44.),
+            "status" => col(100.),
+            "quoted" => num(100.),
             "invoiced" => num(90.),
-            "purchases" => num(90.),
-            "gross" => num(120.),
-            "time" => num(130.),
-            _ => num(110.),
+            "purchases" => num(85.),
+            "gross" => num(110.),
+            "time" => num(132.),
+            _ => num(100.),
         };
         cols.push((k, c, name));
     }
     let cs: Vec<Col> = cols.iter().map(|c| c.1).collect();
     let names: Vec<&str> = cols.iter().map(|c| c.2).collect();
-    let mut table = div().flex().flex_col().child(head_row(t, &cs, &names));
+    let _ = (&cs, &names);
+    let mut table = div()
+        .flex()
+        .flex_col()
+        .child(head_row_tri(t, &cols, tri, cx));
     let mut group: Option<String> = None;
     for l in &lines {
         if let Some(g) = ui.group {
@@ -249,6 +298,10 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         );
         for (k, c, _) in &cols {
             let el: AnyElement = match *k {
+                "no" => div()
+                    .font_weight(W_STRONG)
+                    .child(l.p.no.clone())
+                    .into_any_element(),
                 "name" => div()
                     .flex()
                     .items_center()
@@ -352,7 +405,7 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
     for (k, c, _) in &cols {
         let el: AnyElement = match *k {
             "name" => {
-                crate::i18n::plural(lines.len(), "{} project", "{} projects").into_any_element()
+                crate::i18n::plural(lines.len(), "{} dossier", "{} dossiers").into_any_element()
             }
             "quoted" => b::whole(quoted, &cur).into_any_element(),
             "invoiced" => b::whole(invoiced, &cur).into_any_element(),
@@ -380,7 +433,31 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
             })
             .into_any_element()
     } else {
-        table.child(total).into_any_element()
+        table
+            .child(total)
+            // Reelin (D-41) : créer un dossier aussi sous la liste, dans l'espace libre.
+            .child(
+                div()
+                    .id("reelin-new-dossier-bas")
+                    .mt(px(8.))
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(t.line_strong)
+                    .rounded(RADIUS_MD)
+                    .text_color(t.text_muted)
+                    .hover(|d| d.bg(t.surface_hover).text_color(t.text))
+                    .child(icon("plus", 14., t.text_muted))
+                    .child("Créer un dossier")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.bill_primary("reelin-new-dossier", window, cx)
+                    })),
+            )
+            .into_any_element()
     };
     let menu_btn = |id: &'static str,
                     ico: &'static str,
@@ -423,6 +500,13 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                 .flex()
                 .items_center()
                 .gap(px(4.))
+                .child(super::billing::bouton_creer(
+                    "reelin-new-dossier",
+                    "Créer un dossier",
+                    t,
+                    cx,
+                ))
+                .child(div().w(px(4.)))
                 .child(search(s, "projects", "Search projects", t, cx))
                 .child(menu_btn(
                     "bill-filter",
@@ -1528,6 +1612,102 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp
                 .test_support(),
         ),
     )
+}
+
+/// Reelin (D-41) : les commandes passées et pas encore facturées, tous dossiers confondus.
+pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let cur = b::settings(s).currency;
+    let cols = [col(120.), col(240.), col(200.), FILL, num(110.), col(110.)];
+    let mut list = div().flex().flex_col().child(head_row(
+        t,
+        &cols,
+        &["Numéro", "Dossier", "Fournisseur", "Objet", "HT", "Statut"],
+    ));
+    let mut v: Vec<&crate::commandes::Commande> = s
+        .billing
+        .orders
+        .iter()
+        .filter(|c| c.statut.engagee())
+        .collect();
+    v.sort_by(|a, b| b.numero.cmp(&a.numero));
+    let vide = v.is_empty();
+    let total: i64 = v.iter().map(|c| c.ht).sum();
+    for c in v {
+        let page = c.projet;
+        let dossier = match page {
+            Some(p) => format!(
+                "{} · {}",
+                b::project_no(s, p)
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
+                b::project_name(s, Some(p))
+            ),
+            None => "—".into(),
+        };
+        list = list.child(
+            row_of(format!("bc-all-{}", c.id), t, false)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(p) = page {
+                        if let Some(s) = this.session() {
+                            s.billing.ui.proj_tab = ProjTab::Orders;
+                        }
+                        this.bill_go(View::Project(p), cx);
+                    }
+                }))
+                .child(cell(
+                    cols[0],
+                    div().font_weight(W_MEDIUM).child(c.numero.clone()),
+                ))
+                .child(cell(cols[1], div().truncate().child(dossier)))
+                .child(cell(
+                    cols[2],
+                    div()
+                        .text_color(t.text_muted)
+                        .child(c.fournisseur_nom.clone()),
+                ))
+                .child(cell(
+                    cols[3],
+                    div()
+                        .truncate()
+                        .text_color(t.text_muted)
+                        .child(c.objet.clone()),
+                ))
+                .child(cell(
+                    cols[4],
+                    div().child(crate::format::money_cents(c.ht, &cur)),
+                ))
+                .child(cell(cols[5], chip(t, Tone::Set, c.statut.libelle(), false))),
+        );
+    }
+    if vide {
+        list = list.child(
+            div()
+                .px(px(8.))
+                .py(px(12.))
+                .text_color(t.text_faint)
+                .child("Aucune commande en cours"),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(20.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(crate::ui::page_heading("Commandes en cours"))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(format!("Engagé : {}", b::whole(total, &cur))),
+                ),
+        )
+        .child(list)
 }
 
 /// Reelin (D-38) : les commandes fournisseurs du dossier, puis leur rapprochement avec la

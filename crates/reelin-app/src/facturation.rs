@@ -186,23 +186,3 @@ pub fn aller(cleis: &Entity<CleisApp>, view: View, cx: &mut gpui_kit::App) {
         cx.notify();
     });
 }
-
-/// Le bouton principal de la vue ouverte (comme dans la barre du haut de Cleis).
-pub fn bouton_principal(
-    cleis: &Entity<CleisApp>,
-    cx: &mut gpui_kit::App,
-) -> Option<(&'static str, &'static str)> {
-    cleis.update(cx, |app, _| {
-        let s = app.session()?;
-        reelin_socle::billing::space(s)?;
-        match s.billing.ui.view {
-            View::Projects(_) | View::Project(_) | View::Overview => {
-                Some(("reelin-new-dossier", "Nouveau dossier"))
-            }
-            View::Quotes | View::Quote(_) => Some(("bill-new-quote", "Nouveau devis")),
-            View::Invoices => Some(("bill-new-invoice-top", "Nouvelle facture")),
-            View::Purchases => Some(("bill-new-purchase", "Nouvel achat")),
-            _ => None,
-        }
-    })
-}

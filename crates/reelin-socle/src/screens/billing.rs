@@ -34,6 +34,8 @@ pub enum View {
     Clients,
     Freelancers,
     Rates,
+    /// Reelin : les commandes fournisseurs passées, pas encore facturées, tous dossiers.
+    Orders,
 }
 
 /// The views of the projects (70a's sidebar).
@@ -41,9 +43,58 @@ pub enum View {
 pub enum Pick {
     #[default]
     All,
+    /// Reelin : avant-vente et appel d'offres (pas encore de devis signé).
+    PreSale,
     Production,
     ToInvoice,
     Overdue,
+    /// Reelin : payés.
+    Done,
+}
+
+/// Reelin (D-41) : le filtre des listes de devis, factures et achats choisi dans la colonne de
+/// gauche de Dossiers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Liste {
+    #[default]
+    Tout,
+    /// Devis envoyés, ni signés ni refusés.
+    ARelancer,
+    /// Factures en brouillon.
+    AEmettre,
+    /// Factures émises, pas encore payées.
+    AEncaisser,
+    /// Factures émises, échéance passée, pas payées.
+    EnRetard,
+    Encaissees,
+    /// Achats à refacturer au client, pas encore refacturés.
+    ARefacturer,
+}
+
+impl Liste {
+    pub fn garde_devis(self, q: &cleis_core::billing::Quote) -> bool {
+        match self {
+            Liste::ARelancer => q.status == cleis_core::billing::QuoteStatus::Sent,
+            _ => true,
+        }
+    }
+    pub fn garde_facture(self, i: &cleis_core::billing::Invoice, today: i64) -> bool {
+        use cleis_core::billing::InvoiceState as S;
+        let st = i.state();
+        match self {
+            Liste::AEmettre => st == S::Draft,
+            Liste::AEncaisser => !matches!(st, S::Draft | S::Cashed),
+            Liste::EnRetard => !matches!(st, S::Draft | S::Cashed) && i.due < today,
+            Liste::Encaissees => st == S::Cashed,
+            _ => true,
+        }
+    }
+    pub fn garde_achat(self, p: &cleis_core::billing::Purchase) -> bool {
+        match self {
+            Liste::ARefacturer => p.rebill && p.rebilled_on.is_none(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,6 +252,13 @@ impl Boxes {
 #[derive(Default)]
 pub struct BillingUi {
     pub view: View,
+    /// Reelin : filtre des listes de devis, factures et achats.
+    pub liste: Liste,
+    /// Reelin : ce que la facturation demande à Reelin (« nouveau-dossier » : sa fenêtre de
+    /// création), lu et vidé au dessin suivant.
+    pub reelin_demande: Option<&'static str>,
+    /// Reelin : tri de la liste des dossiers (colonne, décroissant) ; aucun : numéro décroissant.
+    pub tri: Option<(&'static str, bool)>,
     pub period: Period,
     pub proj_tab: ProjTab,
     pub bought: Bought,
@@ -890,6 +948,55 @@ pub fn head_row(t: &Tokens, cols: &[Col], names: &[&str]) -> Div {
         .text_color(t.text_muted);
     for (c, n) in cols.iter().zip(names) {
         r = r.child(cell(*c, crate::i18n::tr_owned(n)));
+    }
+    r
+}
+
+/// Reelin (D-41) : en-tête de la liste des dossiers, triée au clic (flèche sur la colonne
+/// triée, second clic : sens inverse).
+pub fn head_row_tri(
+    t: &Tokens,
+    cols: &[(&'static str, Col, &str)],
+    tri: (&'static str, bool),
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let mut r = div()
+        .h(px(32.))
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(t.line)
+        .text_size(TEXT_SM)
+        .text_color(t.text_muted);
+    for (k, c, n) in cols {
+        let k = *k;
+        let on = tri.0 == k;
+        let fleche = if on {
+            if tri.1 { " ↓" } else { " ↑" }
+        } else {
+            ""
+        };
+        r = r.child(cell(
+            *c,
+            div()
+                .id(SharedString::from(format!("tri-{k}")))
+                .cursor_pointer()
+                .when(on, |d| d.text_color(t.text))
+                .hover(|d| d.text_color(t.text))
+                .child(format!("{}{fleche}", crate::i18n::tr_owned(n)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(s) = this.session() {
+                        let cur = s.billing.ui.tri.unwrap_or(("no", true));
+                        let desc = if cur.0 == k {
+                            !cur.1
+                        } else {
+                            !matches!(k, "name" | "client" | "lead" | "status")
+                        };
+                        s.billing.ui.tri = Some((k, desc));
+                    }
+                    cx.notify();
+                })),
+        ));
     }
     r
 }
@@ -1600,6 +1707,7 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
             View::Clients => people(s, true, t, cx).into_any_element(),
             View::Freelancers => people(s, false, t, cx).into_any_element(),
             View::Rates => super::bill_rates::rates(s, t, cx).into_any_element(),
+            View::Orders => super::bill_projects::commandes_en_cours(s, t, cx).into_any_element(),
         }
     };
     let crumb = crumb(s);
@@ -1702,6 +1810,7 @@ fn view_icon(v: View) -> &'static str {
         View::Clients => "users",
         View::Freelancers => "user",
         View::Rates => "tag",
+        View::Orders => "cart",
     }
 }
 
@@ -1711,6 +1820,9 @@ fn crumb(s: &Session) -> String {
     match ui.view {
         View::Overview => format!("{} › {}", tr("Billing"), tr("Overview")),
         View::Projects(Pick::All) => format!("{} · {}", tr("Projects"), period),
+        View::Projects(Pick::PreSale) => "Dossiers · avant-vente et AO".to_owned(),
+        View::Projects(Pick::Done) => "Dossiers · terminés".to_owned(),
+        View::Orders => "Commandes en cours".to_owned(),
         View::Projects(Pick::Production) => format!("{} · {}", tr("Projects"), tr("In production")),
         View::Projects(Pick::ToInvoice) => format!("{} · {}", tr("Projects"), tr("To invoice")),
         View::Projects(Pick::Overdue) => format!("{} · {}", tr("Projects"), tr("Overdue")),
@@ -1743,59 +1855,84 @@ fn crumb(s: &Session) -> String {
     }
 }
 
-/// Counts of the sidebar.
-fn counts(s: &Session) -> (usize, usize, usize, usize, [usize; 3]) {
-    let projects = b::projects(s);
-    let mut views = [0; 3];
-    for p in &projects {
-        let f = b::figures_of(s, p.page);
-        match b::status_of(s, p, &f) {
-            ProjectStatus::InProduction => views[0] += 1,
-            ProjectStatus::ToInvoice => views[1] += 1,
-            ProjectStatus::Overdue => views[2] += 1,
-            _ => {}
-        }
-    }
-    (
-        projects.len(),
-        b::quotes(s).len(),
-        b::invoices(s).len(),
-        b::purchases(s).len(),
-        views,
-    )
-}
-
 fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div> {
+    // Reelin (D-41) : Ventes et Achats passent ici. Dossiers par étape, puis le côté client et
+    // le côté fournisseurs (droit Facturation : administrateurs pour l'instant).
     use super::contacts::{group_head, side_item};
     let v = s.billing.ui.view;
+    let liste = s.billing.ui.liste;
+    let bought = s.billing.ui.bought;
     let open = b::space(s).is_some();
-    let (np, nq, ni, nb, views) = if open {
-        counts(s)
-    } else {
-        (0, 0, 0, 0, [0; 3])
+    let today = super::agenda::today();
+    let mut picks = [0usize; 6];
+    if open {
+        for p in b::projects(s) {
+            let f = b::figures_of(s, p.page);
+            picks[0] += 1;
+            match b::status_of(s, &p, &f) {
+                ProjectStatus::NoQuote | ProjectStatus::QuoteDraft | ProjectStatus::QuoteSent => {
+                    picks[1] += 1
+                }
+                ProjectStatus::InProduction => picks[2] += 1,
+                ProjectStatus::ToInvoice => picks[3] += 1,
+                ProjectStatus::Overdue => picks[4] += 1,
+                ProjectStatus::Paid => picks[5] += 1,
+            }
+        }
+    }
+    let nq = |l: Liste| {
+        b::quotes(s)
+            .into_iter()
+            .filter(|q| l.garde_devis(q))
+            .count()
     };
-    let go = |view: View| {
+    let ni = |l: Liste| {
+        b::invoices(s)
+            .into_iter()
+            .filter(|i| l.garde_facture(i, today))
+            .count()
+    };
+    let np = |f: &dyn Fn(&cleis_core::billing::Purchase) -> bool| {
+        b::purchases(s).into_iter().filter(|p| f(p)).count()
+    };
+    let go = |view: View, l: Liste, bt: Option<Bought>| {
         move |this: &mut CleisApp,
               _: &gpui_kit::ClickEvent,
               window: &mut Window,
               cx: &mut Context<CleisApp>| {
             this.bill_focus(window, cx);
+            if let Some(s) = this.session() {
+                s.billing.ui.liste = l;
+                if let Some(bt) = bt {
+                    s.billing.ui.bought = bt;
+                }
+            }
             this.bill_go(view, cx)
         }
     };
+    #[allow(clippy::too_many_arguments)]
     let item = |id: &'static str,
                 ico: &'static str,
                 label: &str,
                 n: Option<usize>,
                 on: bool,
                 view: View,
+                l: Liste,
+                bt: Option<Bought>,
                 cx: &mut Context<CleisApp>| {
         side_item(id, t, Some(ico), crate::i18n::tr_owned(label), n, on)
-            .on_click(cx.listener(go(view)))
+            .on_click(cx.listener(go(view, l, bt)))
             .test_support()
     };
-    let in_projects = matches!(v, View::Projects(Pick::All) | View::Project(_));
-    let org = s.org.as_ref().map(|o| o.m.name.clone()).unwrap_or_default();
+    let droit = b::is_admin(s);
+    let lock = |titre: &str| {
+        group_head(t, titre)
+            .id(SharedString::from(format!("bill-g-{titre}")))
+            .tooltip(crate::ui::tip("Visible avec le droit Facturation"))
+    };
+    let pk = |p: Pick| v == View::Projects(p);
+    let lv = |vv: View, l: Liste| v == vv && liste == l;
+    let pv = |l: Liste, bt: Bought| v == View::Purchases && liste == l && bought == bt;
     div()
         .id("billing-sidebar")
         .w(crate::ui::panel_width(s, "billing-side", SIDEBAR_W))
@@ -1809,128 +1946,274 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
         .flex_col()
         .gap(px(2.))
         .when(open, |d| {
-            d.child(item(
-                "bill-overview",
-                "chart",
-                "Overview",
-                None,
-                v == View::Overview,
-                View::Overview,
-                cx,
-            ))
-            .child(item(
-                "bill-projects",
-                "briefcase",
-                "Projects",
-                Some(np),
-                in_projects,
-                View::Projects(Pick::All),
-                cx,
-            ))
-            .child(item(
-                "bill-quotes",
-                "file",
-                "Quotes",
-                Some(nq),
-                matches!(v, View::Quotes | View::Quote(_)),
-                View::Quotes,
-                cx,
-            ))
-            .child(item(
-                "bill-invoices",
-                "receipt",
-                "Invoices",
-                Some(ni),
-                v == View::Invoices,
-                View::Invoices,
-                cx,
-            ))
-            .child(item(
-                "bill-purchases",
-                "cart",
-                "Purchases",
-                Some(nb),
-                v == View::Purchases,
-                View::Purchases,
-                cx,
-            ))
-            .child(group_head(t, "Views"))
-            .child(item(
-                "bill-v-production",
-                "clock",
-                "In production",
-                Some(views[0]),
-                v == View::Projects(Pick::Production),
-                View::Projects(Pick::Production),
-                cx,
-            ))
-            .child(item(
-                "bill-v-toinvoice",
-                "send",
-                "To invoice",
-                Some(views[1]),
-                v == View::Projects(Pick::ToInvoice),
-                View::Projects(Pick::ToInvoice),
-                cx,
-            ))
-            .child(item(
-                "bill-v-overdue",
-                "warn",
-                "Overdue",
-                Some(views[2]),
-                v == View::Projects(Pick::Overdue),
-                View::Projects(Pick::Overdue),
-                cx,
-            ))
-            .child(group_head(t, &org))
-            .child(item(
-                "bill-clients",
-                "users",
-                "Clients",
-                Some(b::clients(s).len()),
-                v == View::Clients,
-                View::Clients,
-                cx,
-            ))
-            .child(item(
-                "bill-freelancers",
-                "user",
-                "Freelancers",
-                Some(b::freelancers(s).len()),
-                v == View::Freelancers,
-                View::Freelancers,
-                cx,
-            ))
-            .child(div().flex_1())
-            .child(item(
-                "bill-rates",
-                "tag",
-                "Rates & costs",
-                None,
-                v == View::Rates,
-                View::Rates,
-                cx,
-            ))
-            .when(b::is_admin(s), |d| {
-                d.child(
-                    side_item(
-                        "bill-settings",
-                        t,
-                        Some("gear"),
-                        tr("Billing settings").to_owned(),
+            d.child(group_head(t, "Dossiers"))
+                .child(item(
+                    "bill-projects",
+                    "briefcase",
+                    "Tous les dossiers",
+                    Some(picks[0]),
+                    pk(Pick::All) || matches!(v, View::Project(_)),
+                    View::Projects(Pick::All),
+                    Liste::Tout,
+                    None,
+                    cx,
+                ))
+                .child(item(
+                    "bill-v-presale",
+                    "target",
+                    "Avant-vente et AO",
+                    Some(picks[1]),
+                    pk(Pick::PreSale),
+                    View::Projects(Pick::PreSale),
+                    Liste::Tout,
+                    None,
+                    cx,
+                ))
+                .child(item(
+                    "bill-v-production",
+                    "clock",
+                    "En production",
+                    Some(picks[2]),
+                    pk(Pick::Production),
+                    View::Projects(Pick::Production),
+                    Liste::Tout,
+                    None,
+                    cx,
+                ))
+                .child(item(
+                    "bill-v-toinvoice",
+                    "send",
+                    "À facturer",
+                    Some(picks[3]),
+                    pk(Pick::ToInvoice),
+                    View::Projects(Pick::ToInvoice),
+                    Liste::Tout,
+                    None,
+                    cx,
+                ))
+                .child(item(
+                    "bill-v-overdue",
+                    "warn",
+                    "En retard",
+                    Some(picks[4]),
+                    pk(Pick::Overdue),
+                    View::Projects(Pick::Overdue),
+                    Liste::Tout,
+                    None,
+                    cx,
+                ))
+                .child(item(
+                    "bill-v-done",
+                    "check",
+                    "Terminés",
+                    Some(picks[5]),
+                    pk(Pick::Done),
+                    View::Projects(Pick::Done),
+                    Liste::Tout,
+                    None,
+                    cx,
+                ))
+                .when(droit, |d| {
+                    d.child(lock("Côté client"))
+                        .child(item(
+                            "bill-quotes",
+                            "file",
+                            "Devis",
+                            Some(nq(Liste::Tout)),
+                            lv(View::Quotes, Liste::Tout) || matches!(v, View::Quote(_)),
+                            View::Quotes,
+                            Liste::Tout,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-q-relancer",
+                            "send",
+                            "Devis à relancer",
+                            Some(nq(Liste::ARelancer)),
+                            lv(View::Quotes, Liste::ARelancer),
+                            View::Quotes,
+                            Liste::ARelancer,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-invoices",
+                            "receipt",
+                            "Factures",
+                            Some(ni(Liste::Tout)),
+                            lv(View::Invoices, Liste::Tout),
+                            View::Invoices,
+                            Liste::Tout,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-i-emettre",
+                            "file",
+                            "Factures à émettre",
+                            Some(ni(Liste::AEmettre)),
+                            lv(View::Invoices, Liste::AEmettre),
+                            View::Invoices,
+                            Liste::AEmettre,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-i-encaisser",
+                            "clock",
+                            "À encaisser",
+                            Some(ni(Liste::AEncaisser)),
+                            lv(View::Invoices, Liste::AEncaisser),
+                            View::Invoices,
+                            Liste::AEncaisser,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-i-retard",
+                            "warn",
+                            "En retard de paiement",
+                            Some(ni(Liste::EnRetard)),
+                            lv(View::Invoices, Liste::EnRetard),
+                            View::Invoices,
+                            Liste::EnRetard,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-i-encaissees",
+                            "check",
+                            "Encaissées",
+                            Some(ni(Liste::Encaissees)),
+                            lv(View::Invoices, Liste::Encaissees),
+                            View::Invoices,
+                            Liste::Encaissees,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-clients",
+                            "users",
+                            "Fiches clients",
+                            Some(b::clients(s).len()),
+                            v == View::Clients,
+                            View::Clients,
+                            Liste::Tout,
+                            None,
+                            cx,
+                        ))
+                        .child(lock("Côté fournisseurs"))
+                        .child(item(
+                            "bill-orders",
+                            "cart",
+                            "Commandes en cours",
+                            Some(
+                                s.billing
+                                    .orders
+                                    .iter()
+                                    .filter(|c| c.statut.engagee())
+                                    .count(),
+                            ),
+                            v == View::Orders,
+                            View::Orders,
+                            Liste::Tout,
+                            None,
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-purchases",
+                            "cart",
+                            "Achats à valider",
+                            Some(np(&|p| {
+                                matches!(
+                                    p.status,
+                                    PurchaseStatus::Received | PurchaseStatus::Disputed
+                                )
+                            })),
+                            pv(Liste::Tout, Bought::ToCheck),
+                            View::Purchases,
+                            Liste::Tout,
+                            Some(Bought::ToCheck),
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-p-payer",
+                            "receipt",
+                            "Factures à payer",
+                            Some(np(&|p| p.status == PurchaseStatus::Approved)),
+                            pv(Liste::Tout, Bought::Approved),
+                            View::Purchases,
+                            Liste::Tout,
+                            Some(Bought::Approved),
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-p-refacturer",
+                            "send",
+                            "À refacturer",
+                            Some(np(&|p| p.rebill && p.rebilled_on.is_none())),
+                            pv(Liste::ARefacturer, Bought::All),
+                            View::Purchases,
+                            Liste::ARefacturer,
+                            Some(Bought::All),
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-p-tous",
+                            "cart",
+                            "Tous les achats",
+                            Some(np(&|_| true)),
+                            pv(Liste::Tout, Bought::All),
+                            View::Purchases,
+                            Liste::Tout,
+                            Some(Bought::All),
+                            cx,
+                        ))
+                        .child(item(
+                            "bill-freelancers",
+                            "user",
+                            "Prestataires",
+                            Some(b::freelancers(s).len()),
+                            v == View::Freelancers,
+                            View::Freelancers,
+                            Liste::Tout,
+                            None,
+                            cx,
+                        ))
+                })
+                .child(div().flex_1())
+                .when(droit, |d| {
+                    d.child(item(
+                        "bill-rates",
+                        "tag",
+                        "Rates & costs",
                         None,
-                        false,
+                        v == View::Rates,
+                        View::Rates,
+                        Liste::Tout,
+                        None,
+                        cx,
+                    ))
+                    .child(
+                        side_item(
+                            "bill-settings",
+                            t,
+                            Some("gear"),
+                            tr("Billing settings").to_owned(),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(s) = this.session() {
+                                s.tab = Tab::Settings;
+                                s.settings_page = "Billing";
+                            }
+                            cx.notify();
+                        }))
+                        .test_support(),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(s) = this.session() {
-                            s.tab = Tab::Settings;
-                            s.settings_page = "Billing";
-                        }
-                        cx.notify();
-                    }))
-                    .test_support(),
-                )
-            })
+                })
         })
 }
 
@@ -2001,6 +2284,21 @@ pub fn toolbar(
         .child(left)
         .child(div().flex_1())
         .child(right)
+}
+
+/// Reelin (D-41) : le bouton qui crée, à gauche de la recherche d'une liste (plus dans la barre
+/// du haut).
+pub fn bouton_creer(
+    id: &'static str,
+    label: &str,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Stateful<Div> {
+    button(id, t, BtnKind::Primary, false)
+        .child(icon("plus", 14., t.primary_ink))
+        .child(label.to_owned())
+        .on_click(cx.listener(move |this, _, window, cx| this.bill_primary(id, window, cx)))
+        .test_support()
 }
 
 pub fn title(t: &Tokens, text: &str) -> Div {

@@ -103,10 +103,10 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
         aller(app, Onglet::Dossiers, cx)
     });
     on::<ShowSales>(cx, &view, window, |app, _, cx| {
-        aller(app, Onglet::Ventes, cx)
+        app.voir_liste(reelin_socle::screens::billing::View::Quotes, cx)
     });
     on::<ShowPurchases>(cx, &view, window, |app, _, cx| {
-        aller(app, Onglet::Achats, cx)
+        app.voir_liste(reelin_socle::screens::billing::View::Purchases, cx)
     });
     on::<ShowDashboard>(cx, &view, window, |app, _, cx| {
         aller(app, Onglet::Pilotage, cx)
@@ -159,7 +159,8 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Prospection", ShowProspection),
             MenuItem::action("Contacts", ShowContacts),
             MenuItem::action("Dossiers", ShowDossiers),
-            MenuItem::action("Ventes", ShowSales),
+            MenuItem::separator(),
+            MenuItem::action("Devis", ShowSales),
             MenuItem::action("Achats", ShowPurchases),
             MenuItem::action("Pilotage", ShowDashboard),
         ]),
