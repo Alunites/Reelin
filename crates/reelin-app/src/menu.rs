@@ -68,10 +68,7 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
         });
     }
     on::<Preferences>(cx, &view, window, |app, w, cx| app.dialogue_reglages(w, cx));
-    on::<CheckUpdates>(cx, &view, window, |app, _, cx| {
-        app.toast = Some("Recherche d'une nouvelle version".into());
-        app.verifier_versions(cx);
-    });
+    on::<CheckUpdates>(cx, &view, window, |app, _, cx| app.rechercher_version(cx));
     on::<NewLead>(cx, &view, window, |app, w, cx| {
         app.dialogue_nouvelle_piste(w, cx)
     });

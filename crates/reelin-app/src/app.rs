@@ -413,7 +413,6 @@ impl ReelinApp {
         .detach();
     }
 
-    /// Télécharge, vérifie et installe la version trouvée, puis quitte (elle se relance).
     /// Réglages : efface les données de test de ce poste au redémarrage (D-37).
     pub fn reinitialiser(&mut self, cx: &mut Context<Self>) {
         let demo = self.store.as_ref().is_none_or(|s| {
@@ -437,6 +436,33 @@ impl ReelinApp {
         }
     }
 
+    /// Menu « Rechercher une mise à jour… » : une seule recherche, avec une réponse.
+    pub fn rechercher_version(&mut self, cx: &mut Context<Self>) {
+        self.toast = Some("Recherche d'une nouvelle version".into());
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async { reelin_socle::update::check(false) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.toast = Some(match r {
+                    Ok(Some(rel)) => {
+                        let t = format!(
+                            "Version {} disponible : bouton en haut à droite",
+                            rel.version
+                        );
+                        this.mise_a_jour = Some(rel);
+                        t
+                    }
+                    Ok(None) => format!("Reelin {} est à jour", env!("CARGO_PKG_VERSION")),
+                    Err(e) => format!("Recherche impossible : {e}"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Télécharge, vérifie et installe la version trouvée, puis quitte (elle se relance).
     pub fn installer_version(&mut self, cx: &mut Context<Self>) {
         let Some(rel) = self.mise_a_jour.clone() else {
             return;

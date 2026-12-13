@@ -466,6 +466,23 @@ pub fn render(
                         "Entreprise, SIREN, TVA, IBAN, numérotation des pièces, mentions",
                     )),
                 )
+                .child(kit::label(t, "Version"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(format!("Reelin {}", env!("CARGO_PKG_VERSION"))),
+                        )
+                        .child(clic(
+                            crate::app::bouton("rg-maj", t, BtnKind::Default, "Rechercher une mise à jour"),
+                            cx,
+                            |this, _, cx| this.rechercher_version(cx),
+                        )),
+                )
                 .child(kit::label(t, "Données de test"))
                 .child(if reinit {
                     div()
