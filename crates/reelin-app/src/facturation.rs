@@ -57,6 +57,7 @@ pub fn ouvrir<V: 'static>(
                 reelin_socle::demo::library(s);
                 reelin_socle::demo::billing(s);
             } else {
+                reelin_socle::reelin::rattacher_facturation(s);
                 reelin_socle::billing::reload(s);
             }
             s.tab = Tab::Billing;

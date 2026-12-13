@@ -48,5 +48,16 @@ for theme in ${THEMES:-dark}; do
   shot "reglages-general-$theme" --tab journee --menu reglages-general --theme $theme
   shot "reglages-reinit-$theme" --tab journee --menu reglages-reinit --theme $theme
 done
+# Relance (comme une installation, sans --demo) : la facturation et les pistes doivent rester
+# d'un lancement à l'autre. Dossier de données jetable.
+if [ -z "$ONLY" ] || [[ " $ONLY " == *" relance "* ]]; then
+  xdg=$(mktemp -d)
+  for tab in journee ventes; do
+    xvfb-run -a -s "-screen 0 1440x900x24" bash -c "
+      XDG_DATA_HOME=$xdg/data XDG_CONFIG_HOME=$xdg/config '$root/target/debug/reelin' --tab $tab >/tmp/reelin-relance.log 2>&1 & pid=\$!
+      sleep 25; import -window root '$out/relance-$tab.png'; kill \$pid; sleep 2" || failed+=("relance-$tab")
+  done
+  rm -rf "$xdg"
+fi
 if [ ${#failed[@]} -gt 0 ]; then echo "Échecs : ${failed[*]}"; exit 1; fi
 echo "Captures dans $out"

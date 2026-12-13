@@ -149,6 +149,8 @@ impl CleisApp {
             .ok()?;
         if let Ok(sp) = s.vault.spaces() {
             s.spaces = sp;
+            // Les espaces Facturation restent à part (jamais listés comme les autres).
+            crate::billing::take_spaces(s);
         }
         Some(id)
     }
@@ -193,5 +195,32 @@ impl CleisApp {
         cx: &mut Context<Self>,
     ) {
         self.move_contacts(ids, to, cx);
+    }
+}
+
+/// Réouverture du coffre de test : l'organisation de démonstration est refaite en mémoire à
+/// chaque lancement ; ses espaces Facturation (et Admins) lui sont rattachés de nouveau, sinon
+/// la facturation ne trouve plus son espace et ses exemples disparaissent.
+pub fn rattacher_facturation(s: &mut crate::app::Session) {
+    if s.billing.spaces.is_empty()
+        && let Ok(sp) = s.vault.spaces()
+    {
+        s.billing.spaces = sp.into_iter().filter(|x| x.billing).collect();
+    }
+    let ids: Vec<(cleis_core::SpaceId, String)> = s
+        .billing
+        .spaces
+        .iter()
+        .map(|x| (x.id, x.name.clone()))
+        .collect();
+    if let Some(o) = s.org.as_mut() {
+        for (id, nom) in ids {
+            o.names.entry(id).or_insert(nom);
+            if let Some(st) = o.state.as_mut()
+                && !st.me.spaces.contains(&id)
+            {
+                st.me.spaces.push(id);
+            }
+        }
     }
 }
