@@ -11,6 +11,7 @@ use gpui_kit::{
 gpui_kit::actions!(
     reelin,
     [
+        About,
         Preferences,
         CheckUpdates,
         Hide,
@@ -68,6 +69,7 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
         });
     }
     on::<Preferences>(cx, &view, window, |app, w, cx| app.dialogue_reglages(w, cx));
+    on::<About>(cx, &view, window, |app, w, cx| app.a_propos(w, cx));
     on::<CheckUpdates>(cx, &view, window, |app, _, cx| app.rechercher_version(cx));
     on::<NewLead>(cx, &view, window, |app, w, cx| {
         app.dialogue_nouvelle_piste(w, cx)
@@ -122,6 +124,8 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
 pub fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Reelin").items([
+            MenuItem::action("À propos de Reelin", About),
+            MenuItem::separator(),
             MenuItem::action("Préférences…", Preferences),
             MenuItem::action("Rechercher une mise à jour…", CheckUpdates),
             MenuItem::separator(),

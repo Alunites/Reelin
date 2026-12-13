@@ -24,7 +24,7 @@ fn chemin(demo: bool) -> PathBuf {
 /// Ouvre la facturation de Cleis dans une entité à elle, que Reelin dessine dans ses onglets.
 pub fn ouvrir<V: 'static>(
     demo: bool,
-    mode: reelin_socle::theme::Mode,
+    forced: Option<reelin_socle::theme::Mode>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> anyhow::Result<Entity<CleisApp>> {
@@ -39,7 +39,7 @@ pub fn ouvrir<V: 'static>(
     let vault = cleis_store::LockedVault::open(&path)?.unlock(reelin_socle::demo::PASSWORD)?;
     let p = path.clone();
     let app = cx.new(|cx| {
-        let mut app = CleisApp::new(p, Some(mode), window, cx);
+        let mut app = CleisApp::new(p, forced, window, cx);
         // Comme la démonstration de Cleis : ni raccourcis du système, ni remplissage, ni mise à jour.
         app.demo = true;
         app.no_shortcuts = true;
@@ -62,6 +62,16 @@ pub fn ouvrir<V: 'static>(
             s.tab = Tab::Billing;
         }
         app.load_library();
+        // Le violet de la charte des apps internes tant qu'aucune couleur n'est choisie ; le
+        // thème et l'accent des Réglages s'appliquent à tout Reelin.
+        app.update_prefs(
+            |p| {
+                if p.accent.is_none() {
+                    p.accent = Some("#494a6a".into());
+                }
+            },
+            cx,
+        );
         app
     });
     Ok(app)
@@ -70,11 +80,7 @@ pub fn ouvrir<V: 'static>(
 /// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
 pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
     cleis.update(cx, |app, cx| {
-        // Les réglages de facturation sont une page des Réglages de Cleis : montrés ici.
-        let reglages = app
-            .session()
-            .is_some_and(|s| s.tab == Tab::Settings && s.settings_page == "Billing");
-        if !reglages && let Some(s) = app.session() {
+        if let Some(s) = app.session() {
             s.tab = Tab::Billing;
         }
         app.ensure_billing(window, cx);
@@ -82,44 +88,55 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
         let Some(s) = app.session() else {
             return div().into_any_element();
         };
-        let page = if reglages {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    div().px(gpui_kit::px(24.)).pt(gpui_kit::px(16.)).child(
-                        reelin_socle::ui::button(
-                            "bill-retour",
-                            &t,
-                            reelin_socle::ui::BtnKind::Ghost,
-                            false,
-                        )
-                        .child("‹ Facturation")
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(s) = app.session() {
-                                s.tab = Tab::Billing;
-                            }
-                            cx.notify();
-                        })),
-                    ),
-                )
-                .child(
-                    div()
-                        .id("bill-reglages")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(reelin_socle::screens::bill_rates::settings_page(s, &t, cx)),
-                )
-                .into_any_element()
-        } else {
-            reelin_socle::screens::billing::page(s, &t, window, cx).into_any_element()
-        };
+        let page = reelin_socle::screens::billing::page(s, &t, window, cx).into_any_element();
         let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
         if !s.billing.ui.boxes.want.borrow().is_empty() {
             cx.notify();
         }
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .child(page)
+            .children(dialog)
+            .into_any_element()
+    })
+}
+
+/// Les Réglages de Cleis dans Reelin (D-38) : sa navigation et ses pages, sans ce qui ne sert
+/// pas à Reelin, avec la page Prospection (`corps`) et la carte des versions de Reelin.
+pub fn reglages(
+    cleis: &Entity<CleisApp>,
+    corps: Option<AnyElement>,
+    versions: gpui_kit::Div,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) -> AnyElement {
+    cleis.update(cx, |app, cx| {
+        if let Some(s) = app.session() {
+            s.tab = Tab::Settings;
+        }
+        app.ensure_billing(window, cx);
+        let t = app.tokens(cx).clone();
+        let reelin_socle::app::Phase::Main(s) = &app.phase else {
+            return div().into_any_element();
+        };
+        let extra = reelin_socle::screens::settings::ReelinExtra {
+            group: "Reelin".into(),
+            pages: vec![("target", crate::screens::reglages::PAGE)],
+            body: corps,
+        };
+        let page = reelin_socle::screens::settings::reelin_page(
+            extra,
+            s,
+            &app.autofill,
+            &app.path,
+            &app.cloud_hosts,
+            Some(versions),
+            &t,
+            cx,
+        );
+        let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
         div()
             .size_full()
             .relative()

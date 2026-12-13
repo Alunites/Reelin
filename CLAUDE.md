@@ -50,8 +50,10 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 
 Fait le 12/12 (version 0.2.0) : facturation copiée dans le socle ; dossier ouvert en partant du client ; fiche de piste au centre (à faire, échéance, message, coordonnées, suivi) ; Contacts filtrés, triés, société modifiable ; import et export Excel ou CSV ; Réglages (premier numéro de dossier, clients dormants, marques) ; menu du Mac ; mises à jour dans l'app.
 
-1. Essayer la 0.2.0 sur Mac et Windows, puis la mise à jour vers une 0.2.1 (le remplacement de l'exe sous Windows n'a jamais tourné).
-2. Branchement au serveur de test (coffre local aujourd'hui).
-3. Factures reliées au parcours de Reelin (piste, dossier, devis, facture).
-4. Retrait du socle de ce qui ne sert pas (coffre, bibliothèque, agenda) ; suite complète des tests du socle.
+Chantier en cours (décision privée D-38) : une base complète, tout ce qui est commun repris de Cleis.
+1. Réglages = page Réglages de Cleis (sans remplissage, agenda, bibliothèque) + rubrique Prospection ; menu À propos.
+2. Un seul coffre (celui de la session Cleis) ; fiches Reelin en sortes `r.…`.
+3. Contacts = écran Contacts de Cleis ; dossier de contacts « Prospection » propre à Reelin, dossiers partagés pour clients, fournisseurs, prestataires, intermittents, partenaires ; étiquettes ; une piste reliée à un contact.
+4. Commandes fournisseurs (sorte `r.…`) dans les dossiers, avec les devis, factures et achats.
+Ensuite : branchement au serveur de test, robot.
 5. Retours du propriétaire rangés par onglet dans la mémoire privée.

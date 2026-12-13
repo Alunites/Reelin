@@ -3,6 +3,7 @@ pub mod dialogues;
 pub mod fiche_piste;
 pub mod journee;
 pub mod prospection;
+pub mod reglages;
 
 use crate::app::ReelinApp;
 use gpui_kit::prelude::*;

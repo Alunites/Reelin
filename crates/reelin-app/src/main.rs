@@ -26,6 +26,7 @@ fn main() {
         onglet: value("--tab"),
         selection: value("--open"),
         menu: value("--menu"),
+        theme: value("--theme").map(|_| mode),
     };
     let win = value("--size").and_then(|v| {
         let (w, h) = v.split_once('x')?;

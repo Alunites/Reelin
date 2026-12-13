@@ -54,7 +54,73 @@ pub(crate) type Group = (String, Option<String>, Vec<(&'static str, &'static str
 /// The organization's page about the member (01/12/2026, from Account).
 pub const ORG_PROFILE: &str = "Profile";
 
+/// Reelin : ses propres pages dans les Réglages repris de Cleis (D-38). Posé le temps d'un
+/// dessin par `reelin_page`.
+pub struct ReelinExtra {
+    pub group: String,
+    /// (icône, nom de la page)
+    pub pages: Vec<(&'static str, &'static str)>,
+    /// Le contenu de la page Reelin montrée, dessiné par Reelin.
+    pub body: Option<gpui_kit::AnyElement>,
+}
+
+thread_local! {
+    static REELIN: std::cell::RefCell<Option<ReelinExtra>> = const { std::cell::RefCell::new(None) };
+    /// Général dans Reelin : la carte des versions, à côté de la langue.
+    static REELIN_SIDE: std::cell::RefCell<Option<Div>> = const { std::cell::RefCell::new(None) };
+}
+
+fn reelin_mode() -> bool {
+    REELIN.with(|r| r.borrow().is_some())
+}
+
+/// Les pages de Cleis qui ne servent pas à Reelin.
+fn hidden_in_reelin(name: &str) -> bool {
+    matches!(
+        name,
+        "Autofill" | "Calendar" | "Library files" | "Import & export"
+    ) || name == super::outside::ORG_CALENDAR
+        || name == super::import::ORG_PAGE
+}
+
+/// Les Réglages de Cleis dans Reelin : sans ce qui ne lui sert pas, avec ses pages à lui.
+#[allow(clippy::too_many_arguments)]
+pub fn reelin_page(
+    extra: ReelinExtra,
+    s: &Session,
+    af: &AutofillState,
+    path: &std::path::Path,
+    hosts: &crate::cloud::CloudHosts,
+    updates: Option<Div>,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    REELIN.with(|r| *r.borrow_mut() = Some(extra));
+    crate::ui::subs::begin(&page_key(s));
+    let d = page(s, af, path, hosts, updates, t, cx);
+    REELIN.with(|r| *r.borrow_mut() = None);
+    d
+}
+
 pub(crate) fn groups(s: &Session) -> Vec<Group> {
+    let mut out = cleis_groups(s);
+    if reelin_mode() {
+        for g in out.iter_mut() {
+            g.2.retain(|(_, n)| !hidden_in_reelin(n));
+        }
+        out.retain(|g| !g.2.is_empty());
+        if let Some((group, pages)) = REELIN.with(|r| {
+            r.borrow()
+                .as_ref()
+                .map(|e| (e.group.clone(), e.pages.clone()))
+        }) {
+            out.insert(0, (group, None, pages));
+        }
+    }
+    out
+}
+
+fn cleis_groups(s: &Session) -> Vec<Group> {
     let mut account: Vec<_> = ACCOUNT
         .iter()
         .copied()
@@ -139,7 +205,23 @@ pub fn page(
     let has_org = s.org.is_some();
     let current_page = canonical(s.settings_page, has_org);
     crate::ui::begin_page(Some(crate::i18n::tr_owned(shown_name(current_page))));
+    let reelin_body = REELIN.with(|r| {
+        let mut r = r.borrow_mut();
+        let e = r.as_mut()?;
+        if e.pages.iter().any(|(_, n)| *n == current_page) {
+            e.body.take()
+        } else {
+            None
+        }
+    });
     let body = match current_page {
+        _ if reelin_body.is_some() => div().children(reelin_body),
+        _ if reelin_mode() && current_page == "Preferences" => {
+            REELIN_SIDE.with(|r| *r.borrow_mut() = updates);
+            let d = preferences(s, &s.prefs, s.pref_menu, t, cx);
+            REELIN_SIDE.with(|r| *r.borrow_mut() = None);
+            d
+        }
         "Autofill" => autofill(s, s.ax_state, t, cx),
         "Calendar" => super::agenda::settings_page(s, t, cx),
         "Library files" => super::lib_files::settings_page(s, t, cx),
@@ -747,11 +829,13 @@ fn preferences(
                         ),
                     ),
                 )
-                .child(
-                    row(t, false)
-                        .child(div().flex_1().min_w_0().child(tr("Logo")))
-                        .child(logo_buttons(p, t, cx)),
-                )
+                .when(!reelin_mode(), |d| {
+                    d.child(
+                        row(t, false)
+                            .child(div().flex_1().min_w_0().child(tr("Logo")))
+                            .child(logo_buttons(p, t, cx)),
+                    )
+                })
                 .child(
                     row(t, false)
                         .child(div().flex_1().min_w_0().child(tr("Accent color")))
@@ -833,7 +917,8 @@ fn preferences(
                     )
                 })
                 // Mockup 48l: the folder lines of the lists can be turned off.
-                .child(
+                .when(!reelin_mode(), |d| {
+                    d.child(
                     row(t, false)
                         .child(
                             div()
@@ -911,6 +996,7 @@ fn preferences(
                             cx,
                         )),
                 )
+                })
         )
         // 01/12/2026: the language and the currency in a card of their own; D-249: beside
         // the notifications.
@@ -948,8 +1034,8 @@ fn preferences(
                             cx,
                         )),
                 ),
-            // D-179: what Cleis tells by itself.
-            section(t)
+            // D-179: what Cleis tells by itself. Reelin : ses mises à jour à la place.
+            REELIN_SIDE.with(|r| r.borrow_mut().take()).unwrap_or_else(|| section(t)
                 .child(section_title(t, tr("Notifications")))
                 .child(
                     row(t, true)
@@ -989,9 +1075,9 @@ fn preferences(
                             |p| p.reminder_notice = !p.reminder_notice,
                             cx,
                         )),
-                ),
+                )),
         ))
-        .child(
+        .when(!reelin_mode(), |d| d.child(
             section(t)
                 .child(section_title(t, tr("Startup")))
                 .child(
@@ -1017,7 +1103,7 @@ fn preferences(
                             cx,
                         )),
                 ),
-        )
+        ))
 }
 
 /// Settings › Navigation (01/12/2026, out of Preferences): the tabs, the personal vault's tab,

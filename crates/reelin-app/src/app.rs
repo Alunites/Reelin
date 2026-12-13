@@ -14,6 +14,8 @@ pub struct Ouverture {
     pub onglet: Option<String>,
     pub selection: Option<String>,
     pub menu: Option<String>,
+    /// Thème imposé par la ligne de commande (captures) ; sinon celui des Réglages.
+    pub theme: Option<reelin_socle::theme::Mode>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +228,8 @@ pub struct ReelinApp {
     pub maj_en_cours: bool,
     /// La facturation (socle repris de Cleis).
     pub cleis: Option<Entity<reelin_socle::app::CleisApp>>,
+    /// Réglages ouverts (page Réglages de Cleis, D-38) : l'état de la rubrique Prospection.
+    pub reglages: Option<Dialogue>,
     pub _subs: Vec<Subscription>,
 }
 
@@ -288,8 +292,7 @@ impl ReelinApp {
                 }
             }),
         );
-        let mode = tokens(cx).mode;
-        let cleis = match crate::facturation::ouvrir(o.demo, mode, window, cx) {
+        let cleis = match crate::facturation::ouvrir(o.demo, o.theme, window, cx) {
             Ok(c) => {
                 subs.push(cx.observe(&c, |_, _, cx| cx.notify()));
                 Some(c)
@@ -325,6 +328,7 @@ impl ReelinApp {
             cleis,
             mise_a_jour: None,
             maj_en_cours: false,
+            reglages: None,
             _subs: subs,
         };
         app.vue_facturation(cx);
@@ -357,9 +361,10 @@ impl ReelinApp {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
+            Some("reglages-general") => app.a_propos(window, cx),
             Some("reglages-reinit") => {
                 app.dialogue_reglages(window, cx);
-                if let Some(Dialogue::Reglages { reinit, .. }) = &mut app.dialogue {
+                if let Some(Dialogue::Reglages { reinit, .. }) = &mut app.reglages {
                     *reinit = true;
                 }
             }
@@ -421,18 +426,30 @@ impl ReelinApp {
                 .is_some_and(|n| n.to_string_lossy().starts_with("reelin-demo-"))
         });
         if demo {
-            self.dialogue = None;
             self.toast = Some("Démonstration : rien à effacer".into());
             return;
         }
         match crate::store::demander_reinitialisation() {
             Ok(()) => cx.restart(),
             Err(e) => {
-                if let Some(Dialogue::Reglages { erreur, reinit, .. }) = &mut self.dialogue {
+                if let Some(Dialogue::Reglages { erreur, reinit, .. }) = &mut self.reglages {
                     *erreur = Some(format!("Réinitialisation impossible : {e}"));
                     *reinit = false;
                 }
             }
+        }
+    }
+
+    /// Menu « À propos de Reelin » : Réglages › Général, où sont la version et les mises à jour.
+    pub fn a_propos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialogue_reglages(window, cx);
+        if let Some(c) = self.cleis.clone() {
+            c.update(cx, |a, cx| {
+                if let Some(s) = a.session() {
+                    s.settings_page = "Preferences";
+                }
+                cx.notify();
+            });
         }
     }
 
@@ -972,7 +989,18 @@ impl ReelinApp {
             .map(|(id, nom)| (id, champ(nom, "Marque", window, cx)))
             .collect();
         let nouvelle = champ(String::new(), "Nouvelle marque", window, cx);
-        self.dialogue = Some(Dialogue::Reglages {
+        self.dialogue = None;
+        self.fiche = None;
+        if let Some(c) = self.cleis.clone() {
+            c.update(cx, |app, cx| {
+                if let Some(s) = app.session() {
+                    s.tab = reelin_socle::app::Tab::Settings;
+                    s.settings_page = crate::screens::reglages::PAGE;
+                }
+                cx.notify();
+            });
+        }
+        self.reglages = Some(Dialogue::Reglages {
             premier,
             dormant,
             moi,
@@ -1051,7 +1079,7 @@ impl ReelinApp {
             marques,
             nouvelle,
             ..
-        }) = &self.dialogue
+        }) = &self.reglages
         else {
             return;
         };
@@ -1111,12 +1139,14 @@ impl ReelinApp {
                     crate::store::ecrire_moi(&m);
                 }
                 self.enregistrer();
-                self.dialogue = None;
+                if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.reglages {
+                    *erreur = None;
+                }
                 self.toast = Some("Réglages enregistrés".into());
             }
             Err(e) => {
                 self.enregistrer();
-                if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.dialogue {
+                if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.reglages {
                     *erreur = Some(e.to_string());
                 }
             }
@@ -1154,20 +1184,24 @@ impl ReelinApp {
 impl Render for ReelinApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let page: gpui_kit::AnyElement = match self.onglet {
-            Onglet::Journee => {
-                crate::screens::journee::render(self, &t, window, cx).into_any_element()
-            }
-            Onglet::Prospection => {
-                crate::screens::prospection::render(self, &t, window, cx).into_any_element()
-            }
-            Onglet::Contacts => {
-                crate::screens::contacts::render(self, &t, window, cx).into_any_element()
-            }
-            Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage => {
-                match &self.cleis {
-                    Some(c) => crate::facturation::vue(c, window, cx),
-                    None => crate::screens::a_venir(self, &t).into_any_element(),
+        let page: gpui_kit::AnyElement = if self.reglages.is_some() {
+            crate::screens::reglages::render(self, &t, window, cx)
+        } else {
+            match self.onglet {
+                Onglet::Journee => {
+                    crate::screens::journee::render(self, &t, window, cx).into_any_element()
+                }
+                Onglet::Prospection => {
+                    crate::screens::prospection::render(self, &t, window, cx).into_any_element()
+                }
+                Onglet::Contacts => {
+                    crate::screens::contacts::render(self, &t, window, cx).into_any_element()
+                }
+                Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage => {
+                    match &self.cleis {
+                        Some(c) => crate::facturation::vue(c, window, cx),
+                        None => crate::screens::a_venir(self, &t).into_any_element(),
+                    }
                 }
             }
         };
@@ -1234,7 +1268,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mac = cfg!(target_os = "macos");
     let mut nav = div().flex().items_end().h_full().gap(px(2.));
     for o in Onglet::TOUS {
-        let active = app.onglet == o;
+        let active = app.onglet == o && app.reglages.is_none();
         let base = div()
             .id(SharedString::from(format!("tab-{o:?}")))
             .h(px(32.))
@@ -1257,6 +1291,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.garder_message(cx);
+                    this.reglages = None;
                     this.onglet = o;
                     this.vue_facturation(cx);
                     cx.notify();
@@ -1332,9 +1367,18 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .id("reglages")
                 .no_drag()
                 .tooltip(ui::tip("Réglages"))
-                .child(ui::icon_button("reglages-btn", t, "gear", false))
+                .child(
+                    ui::icon_button("reglages-btn", t, "gear", false)
+                        .when(app.reglages.is_some(), |d| d.bg(t.accent_soft)),
+                )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.dialogue_reglages(window, cx);
+                    if this.reglages.is_some() {
+                        this.reglages = None;
+                        this.vue_facturation(cx);
+                    } else {
+                        this.garder_message(cx);
+                        this.dialogue_reglages(window, cx);
+                    }
                     cx.notify();
                 })),
         )
