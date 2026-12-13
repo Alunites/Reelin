@@ -7,6 +7,53 @@ use cleis_store::{LockedVault, Vault};
 use reelin_core::Base;
 use std::path::{Path, PathBuf};
 
+/// Le dossier de l'app sur ce poste (Mac : `~/Library/Application Support/fr.Alunites.Reelin`).
+pub fn dossier() -> Option<PathBuf> {
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin").map(|d| d.data_dir().to_path_buf())
+}
+
+/// Fichier posé par les Réglages : au démarrage suivant, les données de test sont effacées.
+const DEMANDE_REINIT: &str = "reinitialiser";
+
+/// Demande l'effacement des données de test, fait au prochain démarrage (fichiers fermés).
+pub fn demander_reinitialisation() -> anyhow::Result<()> {
+    let d = dossier().ok_or_else(|| anyhow::anyhow!("dossier de l'app introuvable"))?;
+    std::fs::create_dir_all(&d)?;
+    std::fs::write(d.join(DEMANDE_REINIT), b"")?;
+    Ok(())
+}
+
+/// Au démarrage, avant l'ouverture des coffres : efface les coffres de test (et leurs fichiers
+/// à côté) si une réinitialisation a été demandée. Rend le nombre de fichiers effacés.
+pub fn reinitialiser_si_demande() -> usize {
+    match dossier() {
+        Some(d) => reinitialiser_dans(&d),
+        None => 0,
+    }
+}
+
+fn reinitialiser_dans(d: &Path) -> usize {
+    let demande = d.join(DEMANDE_REINIT);
+    if !demande.exists() {
+        return 0;
+    }
+    let mut n = 0;
+    if let Ok(entrees) = std::fs::read_dir(d) {
+        for e in entrees.flatten() {
+            let nom = e.file_name().to_string_lossy().to_string();
+            if (nom.starts_with("reelin-test.cleis")
+                || nom.starts_with("reelin-facturation-test.cleis"))
+                && e.path().is_file()
+                && std::fs::remove_file(e.path()).is_ok()
+            {
+                n += 1;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(demande);
+    n
+}
+
 /// Coffre de test : mot de passe fixe, données fictives seulement.
 const MOT_DE_PASSE_TEST: &str = "reelin-test-local";
 
@@ -119,5 +166,25 @@ mod tests {
         assert_eq!(b2.dossiers, b.dossiers);
         assert_eq!(b2.personnes, b.personnes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reinitialisation_efface_les_coffres_de_test() {
+        let d = std::env::temp_dir().join(format!("reelin-reinit-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in [
+            "reelin-test.cleis",
+            "reelin-test.cleis-wal",
+            "reelin-facturation-test.cleis",
+            "autre.txt",
+        ] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        assert_eq!(super::reinitialiser_dans(&d), 0, "rien sans demande");
+        std::fs::write(d.join(super::DEMANDE_REINIT), b"").unwrap();
+        assert_eq!(super::reinitialiser_dans(&d), 3);
+        assert!(d.join("autre.txt").exists());
+        assert!(!d.join(super::DEMANDE_REINIT).exists());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

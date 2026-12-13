@@ -43,6 +43,7 @@ for theme in ${THEMES:-dark}; do
   shot "nouvelle-piste-$theme" --tab prospection --menu nouvelle-piste --theme $theme
   shot "coller-$theme" --tab prospection --menu coller --theme $theme
   shot "reglages-$theme" --tab journee --menu reglages --theme $theme
+  shot "reglages-reinit-$theme" --tab journee --menu reglages-reinit --theme $theme
 done
 if [ ${#failed[@]} -gt 0 ]; then echo "Échecs : ${failed[*]}"; exit 1; fi
 echo "Captures dans $out"

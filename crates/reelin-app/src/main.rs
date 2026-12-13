@@ -31,6 +31,9 @@ fn main() {
         let (w, h) = v.split_once('x')?;
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     });
+    if !ouverture.demo {
+        reelin_app::store::reinitialiser_si_demande();
+    }
     gpui_kit::platform::application()
         .with_assets(reelin_socle::assets::Assets)
         .run(move |cx| {

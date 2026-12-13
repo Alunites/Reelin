@@ -366,7 +366,9 @@ pub fn render(
             marques,
             nouvelle,
             erreur,
+            reinit,
         } => {
+            let reinit = *reinit;
             let ligne = |label: &str,
                          aide: &'static str,
                          champ: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
@@ -464,6 +466,54 @@ pub fn render(
                         "Entreprise, SIREN, TVA, IBAN, numérotation des pièces, mentions",
                     )),
                 )
+                .child(kit::label(t, "Données de test"))
+                .child(if reinit {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(TEXT_SM)
+                                .text_color(t.danger_text)
+                                .child("Tout effacer ?"),
+                        )
+                        .child(clic(
+                            crate::app::bouton("rg-reinit-non", t, BtnKind::Ghost, "Annuler"),
+                            cx,
+                            |this, _, _| {
+                                if let Some(Dialogue::Reglages { reinit, .. }) = &mut this.dialogue {
+                                    *reinit = false;
+                                }
+                            },
+                        ))
+                        .child(clic(
+                            crate::app::bouton("rg-reinit-oui", t, BtnKind::Danger, "Effacer et redémarrer"),
+                            cx,
+                            |this, _, cx| this.reinitialiser(cx),
+                        ))
+                } else {
+                    div().flex().child(
+                        clic(
+                            crate::app::bouton(
+                                "rg-reinit",
+                                t,
+                                BtnKind::DangerGhost,
+                                "Réinitialiser les données de test",
+                            ),
+                            cx,
+                            |this, _, _| {
+                                if let Some(Dialogue::Reglages { reinit, .. }) = &mut this.dialogue {
+                                    *reinit = true;
+                                }
+                            },
+                        )
+                        .tooltip(ui::tip(
+                            "Pistes, contacts, dossiers, devis et factures de ce poste : effacés, puis remplacés par les données fictives",
+                        )),
+                    )
+                })
                 .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
                 .child(pied(t, cx, "Enregistrer", |this, _, cx| {
                     this.enregistrer_reglages(cx)

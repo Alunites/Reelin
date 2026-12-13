@@ -193,6 +193,8 @@ pub enum Dialogue {
         marques: Vec<(String, Entity<InputState>)>,
         nouvelle: Entity<InputState>,
         erreur: Option<String>,
+        /// Confirmation de la réinitialisation des données de test affichée.
+        reinit: bool,
     },
 }
 
@@ -355,6 +357,12 @@ impl ReelinApp {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
+            Some("reglages-reinit") => {
+                app.dialogue_reglages(window, cx);
+                if let Some(Dialogue::Reglages { reinit, .. }) = &mut app.dialogue {
+                    *reinit = true;
+                }
+            }
             Some("nouveau-dossier") => {
                 let p = app
                     .base
@@ -406,6 +414,29 @@ impl ReelinApp {
     }
 
     /// Télécharge, vérifie et installe la version trouvée, puis quitte (elle se relance).
+    /// Réglages : efface les données de test de ce poste au redémarrage (D-37).
+    pub fn reinitialiser(&mut self, cx: &mut Context<Self>) {
+        let demo = self.store.as_ref().is_none_or(|s| {
+            s.chemin
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("reelin-demo-"))
+        });
+        if demo {
+            self.dialogue = None;
+            self.toast = Some("Démonstration : rien à effacer".into());
+            return;
+        }
+        match crate::store::demander_reinitialisation() {
+            Ok(()) => cx.restart(),
+            Err(e) => {
+                if let Some(Dialogue::Reglages { erreur, reinit, .. }) = &mut self.dialogue {
+                    *erreur = Some(format!("Réinitialisation impossible : {e}"));
+                    *reinit = false;
+                }
+            }
+        }
+    }
+
     pub fn installer_version(&mut self, cx: &mut Context<Self>) {
         let Some(rel) = self.mise_a_jour.clone() else {
             return;
@@ -922,6 +953,7 @@ impl ReelinApp {
             marques,
             nouvelle,
             erreur: None,
+            reinit: false,
         });
     }
 
