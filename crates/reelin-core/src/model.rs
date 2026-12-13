@@ -194,6 +194,9 @@ fiche!(Fait, "r.fact");
 pub enum Etape {
     #[default]
     AvantVente,
+    /// Appel d'offres : un dossier ouvert avant tout devis, souvent dès les premiers achats
+    /// (D-40).
+    AppelOffres,
     Signe,
     Production,
     Facture,
@@ -212,6 +215,7 @@ impl Etape {
     pub fn libelle(self) -> &'static str {
         match self {
             Etape::AvantVente => "Avant-vente",
+            Etape::AppelOffres => "Appel d'offres",
             Etape::Signe => "Signé",
             Etape::Production => "En production",
             Etape::Facture => "Facturé",

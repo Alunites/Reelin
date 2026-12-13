@@ -152,6 +152,8 @@ pub enum Dialogue {
         client: Option<ChoixClient>,
         titre: Entity<InputState>,
         marque: Option<String>,
+        /// Avant-vente, appel d'offres ou en production (D-40, D-41).
+        etape: reelin_core::Etape,
         piste: Option<String>,
         erreur: Option<String>,
     },
@@ -202,6 +204,10 @@ pub struct ReelinApp {
     pub maj_en_cours: bool,
     /// La facturation (socle repris de Cleis).
     pub cleis: Option<Entity<reelin_socle::app::CleisApp>>,
+    /// Fenêtre déplacée à la souris (D-41) : décalage depuis le centre, et point de départ du
+    /// geste en cours.
+    pub dlg_decalage: (f32, f32),
+    pub dlg_geste: Option<(f32, f32)>,
     /// Réglages ouverts (page Réglages de Cleis, D-38) : l'état de la rubrique Prospection.
     pub reglages: Option<Dialogue>,
     pub _subs: Vec<Subscription>,
@@ -318,6 +324,8 @@ impl ReelinApp {
             mise_a_jour: None,
             maj_en_cours: false,
             reglages: None,
+            dlg_decalage: (0., 0.),
+            dlg_geste: None,
             _subs: subs,
         };
         app.vue_facturation(cx);
@@ -907,9 +915,18 @@ impl ReelinApp {
             client,
             titre,
             marque,
+            etape: reelin_core::Etape::AvantVente,
             piste,
             erreur: None,
         });
+    }
+
+    /// Le numéro que prendra le prochain dossier (compteur unique, jamais redonné).
+    pub fn numero_suivant(&mut self, cx: &mut Context<Self>) -> Option<u32> {
+        let premier = self.base.reglages.premier_dossier;
+        let c = self.cleis.clone()?;
+        let haut = c.update(cx, |a, _| reelin_socle::reelin::plus_haut_numero(a));
+        Some(haut.map(|n| n + 1).unwrap_or(premier).max(premier))
     }
 
     /// Un client par son nom : celui de la facturation s'il existe, sinon une société de la
@@ -967,6 +984,7 @@ impl ReelinApp {
             client,
             titre,
             marque,
+            etape,
             piste,
             ..
         }) = &self.dialogue
@@ -974,7 +992,8 @@ impl ReelinApp {
             return;
         };
         let titre = titre.read(cx).value().trim().to_string();
-        let (client, marque, piste) = (client.clone(), marque.clone(), piste.clone());
+        let (client, marque, piste, etape) =
+            (client.clone(), marque.clone(), piste.clone(), *etape);
         let erreur = |this: &mut Self, e: &str| {
             if let Some(Dialogue::NouveauDossier { erreur, .. }) = &mut this.dialogue {
                 *erreur = Some(e.to_owned());
@@ -1017,6 +1036,7 @@ impl ReelinApp {
             titre,
             societe,
             marque,
+            etape,
             responsable: self.base.moi.clone(),
             probabilite: 50,
             ..Default::default()
@@ -1033,7 +1053,7 @@ impl ReelinApp {
             reelin_socle::screens::billing::View::Project(page),
             cx,
         );
-        self.toast = Some(format!("Dossier {numero} ouvert"));
+        self.toast = Some(format!("Dossier {numero} créé"));
         cx.notify();
     }
 

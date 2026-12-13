@@ -81,18 +81,6 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                 || l.p.no.contains(&q)
         })
         .collect();
-    // Grouped (Group: client, status, lead), else by the most recent first.
-    lines.sort_by_key(|l| {
-        let g = match ui.group {
-            Some("client") => cleis_core::text::fold(&b::contact_name(s, l.p.client)),
-            Some("status") => format!("{:02}", l.st as u8),
-            Some("lead") => b::lead_of(s, &l.p)
-                .map(|m| b::member(s, m).0)
-                .unwrap_or_default(),
-            _ => String::new(),
-        };
-        g
-    });
     // Reelin (D-41) : puis la colonne choisie (numéro décroissant par défaut).
     let tri = ui.tri.unwrap_or(("no", true));
     let txt = |l: &Line| -> String {
@@ -130,6 +118,7 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                 .map(|m| b::member(s, m).0)
                 .unwrap_or_default(),
         };
+        // Groupés (client, étape, responsable), le tri gardé dans chaque groupe.
         lines.sort_by_key(g);
     }
     let hidden = &ui.hidden_cols;
@@ -631,7 +620,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                             .id("bill-crumb-projects")
                             .cursor_pointer()
                             .hover(|d| d.text_color(t.text))
-                            .child(tr("Projects"))
+                            .child("Dossiers")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bill_go(View::Projects(Pick::All), cx)
                             }))
@@ -645,6 +634,23 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    // Reelin (D-41) : le numéro de dossier, la référence, en tête.
+                    .when(!p.no.trim().is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id("bill-project-no")
+                                .h(px(30.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded(RADIUS_MD)
+                                .bg(t.surface_active)
+                                .text_size(TEXT_XL)
+                                .font_weight(W_STRONG)
+                                .child(p.no.clone())
+                                .tooltip(tip("Numéro de dossier, jamais changé")),
+                        )
+                    })
                     .child(
                         div()
                             .id("bill-project-title")
@@ -684,24 +690,6 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                         )
                     })
                     .child(div().flex_1())
-                    // Reelin : pas de Bibliothèque, le dossier est ouvert ici.
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                button("bill-new-invoice", t, BtnKind::Default, false)
-                                    .child(icon("receipt", 14., t.text_muted))
-                                    .child(tr("New invoice"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.bill_menu(Menu::Pick(Field::NewInvoice(page)), cx)
-                                    }))
-                                    .test_support(),
-                            )
-                            .when(new_invoice_open, |d| {
-                                d.child(pick_menu(s, Field::NewInvoice(page), t, cx))
-                            }),
-                    )
                     .child(
                         div()
                             .relative()
@@ -718,6 +706,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                             }),
                     ),
             )
+            .child(pieces_a_creer(s, page, new_invoice_open, t, cx))
             .child(proj_tabs(tab, t, cx));
     let body: AnyElement = match tab {
         ProjTab::Overview => overview(s, &p, &f, sees, t, cx).into_any_element(),
@@ -751,6 +740,118 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
             t,
             cx,
         ))
+}
+
+/// Reelin (D-41) : créer une pièce du dossier, dans l'ordre du métier. Les actions sur le
+/// dossier lui-même (responsable…) restent dans « ⋯ ».
+fn pieces_a_creer(
+    s: &Session,
+    page: PageId,
+    new_invoice_open: bool,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let carte = |id: &'static str, ico: &'static str, nom: &str, aide: &str, actif: bool| {
+        div()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .h(px(52.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .rounded(RADIUS_LG)
+            .border_1()
+            .border_color(t.line_strong)
+            .bg(t.surface_raised)
+            .text_color(if actif { t.text } else { t.text_faint })
+            .font_weight(W_MEDIUM)
+            .when(actif, |d| {
+                d.cursor_pointer()
+                    .hover(|d| d.bg(t.surface_hover).border_color(t.text_faint))
+            })
+            .when(!actif, |d| d.opacity(0.55))
+            .child(icon("plus", 14., t.text_muted))
+            .child(icon(ico, 14., t.text_muted))
+            .child(nom.to_owned())
+            .tooltip(tip(aide.to_owned()))
+    };
+    div()
+        .flex()
+        .gap(px(8.))
+        .child(
+            carte(
+                "bp-new-quote",
+                "file",
+                "Devis",
+                "Nouveau devis du dossier",
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.bill_new_quote(Some(page), cx)))
+            .test_support(),
+        )
+        .child(
+            carte(
+                "bp-new-order",
+                "send",
+                "Commande",
+                "À un fournisseur, un prestataire, un intermittent",
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Err(e) = this.reelin_nouvelle_commande(page) {
+                    this.toast(e, cx);
+                }
+                if let Some(s) = this.session() {
+                    s.billing.ui.proj_tab = ProjTab::Orders;
+                }
+                this.billing_saved(cx);
+            }))
+            .test_support(),
+        )
+        .child(
+            carte(
+                "bp-new-purchase",
+                "cart",
+                "Achat",
+                "Facture d'un fournisseur",
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.bill_new_purchase(Some(page), cx)))
+            .test_support(),
+        )
+        .child(carte(
+            "bp-new-expense",
+            "receipt",
+            "Note de frais",
+            "Fonction prévue : justificatif rangé dans le dossier",
+            false,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .relative()
+                .flex()
+                .child(
+                    carte(
+                        "bp-new-invoice",
+                        "receipt",
+                        "Facture",
+                        "Acompte, situation ou solde",
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.bill_menu(Menu::Pick(Field::NewInvoice(page)), cx)
+                    }))
+                    .test_support(),
+                )
+                .when(new_invoice_open, |d| {
+                    d.child(pick_menu(s, Field::NewInvoice(page), t, cx))
+                }),
+        )
 }
 
 fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
@@ -798,31 +899,21 @@ fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp
         .min_w(px(220.))
         .occlude()
         .child(
-            menu_item("bpm-quote", t, Some("file"), tr("New quote"), false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.bill_new_quote(Some(page), cx)
-                }))
-                .test_support(),
-        )
-        .child(
-            menu_item("bpm-purchase", t, Some("cart"), tr("New purchase"), false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.bill_new_purchase(Some(page), cx)
-                }))
-                .test_support(),
-        )
-        .child(
-            menu_item("bpm-lead", t, Some("user"), tr("Lead…"), false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(s) = this.session() {
-                        s.billing.ui.menu = Some(Menu::Pick(Field::ProjectLead(page)));
-                    }
-                    cx.notify();
-                }))
-                .test_support(),
+            menu_item(
+                "bpm-lead",
+                t,
+                Some("user"),
+                "Changer de responsable…",
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(s) = this.session() {
+                    s.billing.ui.menu = Some(Menu::Pick(Field::ProjectLead(page)));
+                }
+                cx.notify();
+            }))
+            .test_support(),
         );
     popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
 }
@@ -881,7 +972,14 @@ fn overview(
                 "Purchases",
                 b::whole(f.purchases, &cur),
                 t.text,
-                cats.join(", "),
+                {
+                    let e = crate::commandes::engage(s, p.page);
+                    if e > 0 {
+                        format!("Engagé {} · {}", b::whole(e, &cur), cats.join(", "))
+                    } else {
+                        cats.join(", ")
+                    }
+                },
                 None,
             ),
             stat(

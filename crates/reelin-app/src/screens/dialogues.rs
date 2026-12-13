@@ -27,6 +27,15 @@ pub fn render(
         }
         _ => vec![],
     };
+    let numero = match &app.dialogue {
+        Some(Dialogue::NouveauDossier { .. }) => app.numero_suivant(cx),
+        _ => None,
+    };
+    if app.dialogue.is_none() {
+        app.dlg_decalage = (0., 0.);
+        app.dlg_geste = None;
+    }
+    let (dx, dy) = app.dlg_decalage;
     let (titre, corps, largeur): (&str, Div, f32) = match app.dialogue.as_ref()? {
         Dialogue::NouvellePiste {
             champs,
@@ -55,6 +64,7 @@ pub fn render(
             client,
             titre,
             marque,
+            etape,
             piste,
             erreur,
         } => {
@@ -176,16 +186,82 @@ pub fn render(
                     c = c.child(l);
                 }
             }
+            let etape = *etape;
+            let mut choix = div()
+                .flex()
+                .gap(px(2.))
+                .p(px(2.))
+                .bg(t.bg)
+                .border_1()
+                .border_color(t.line_strong)
+                .rounded(RADIUS_MD);
+            for (i, e) in [
+                reelin_core::Etape::AvantVente,
+                reelin_core::Etape::AppelOffres,
+                reelin_core::Etape::Production,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let on = e == etape;
+                choix = choix.child(clic(
+                    div()
+                        .id(SharedString::from(format!("etape-{i}")))
+                        .h(px(22.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(RADIUS_SM)
+                        .text_color(if on { t.text } else { t.text_muted })
+                        .when(on, |d| d.bg(t.surface_active))
+                        .child(e.libelle()),
+                    cx,
+                    move |this, _, _| {
+                        if let Some(Dialogue::NouveauDossier { etape, .. }) = &mut this.dialogue {
+                            *etape = e;
+                        }
+                    },
+                ));
+            }
+            let action = match numero {
+                Some(n) => format!("Créer le dossier {n}"),
+                None => "Créer le dossier".to_owned(),
+            };
             c = c
                 .child(kit::label(t, "Projet"))
                 .child(Input::new(titre))
+                .child(kit::label(t, "Étape"))
+                .child(div().flex().child(choix))
                 .child(kit::label(t, "Marque"))
                 .child(choix_marque(app, t, marque.clone(), cx))
                 .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
-                .child(pied(t, cx, "Ouvrir le dossier", |this, _, cx| {
-                    this.creer_dossier(cx)
-                }));
-            ("Nouveau dossier", c, 480.)
+                .child(pied(t, cx, &action, |this, _, cx| this.creer_dossier(cx)));
+            let mut tete = div().flex().items_center().gap(px(10.));
+            if let Some(n) = numero {
+                tete = tete
+                    .child(
+                        div()
+                            .id("dlg-numero")
+                            .h(px(36.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .rounded(RADIUS_MD)
+                            .bg(t.surface_active)
+                            .text_size(px(22.))
+                            .font_weight(ui::W_STRONG)
+                            .child(n.to_string())
+                            .tooltip(ui::tip(
+                                "Numéro suivant du compteur unique ; il ne changera plus",
+                            )),
+                    )
+                    .child(kit::faint(t, "Numéro de dossier"));
+            }
+            (
+                "Créer un dossier",
+                div().flex().flex_col().gap(px(12.)).child(tete).child(c),
+                480.,
+            )
         }
         Dialogue::Coller {
             texte,
@@ -335,9 +411,18 @@ pub fn render(
             .flex()
             .items_center()
             .justify_center()
-            .child(ui::scrim(t))
+            .child(
+                ui::scrim(t)
+                    .on_mouse_move(cx.listener(glisser))
+                    .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(lacher)),
+            )
             .child(
                 ui::dialog_box(t)
+                    .on_mouse_move(cx.listener(glisser))
+                    .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(lacher))
+                    .relative()
+                    .left(px(dx))
+                    .top(px(dy))
                     .w(px(largeur))
                     .flex()
                     .flex_col()
@@ -345,8 +430,23 @@ pub fn render(
                     .p(px(20.))
                     .child(
                         div()
+                            .id("dlg-barre")
                             .flex()
                             .items_center()
+                            .gap(px(8.))
+                            .cursor_grab()
+                            .tooltip(ui::tip("Glisser pour déplacer la fenêtre"))
+                            .on_mouse_down(
+                                gpui_kit::MouseButton::Left,
+                                cx.listener(|this, ev: &gpui_kit::MouseDownEvent, _, _| {
+                                    let (dx, dy) = this.dlg_decalage;
+                                    this.dlg_geste = Some((
+                                        f32::from(ev.position.x) - dx,
+                                        f32::from(ev.position.y) - dy,
+                                    ));
+                                }),
+                            )
+                            .child(ui::icon("grip", 14., t.text_faint))
                             .child(
                                 div()
                                     .flex_1()
@@ -364,6 +464,29 @@ pub fn render(
             )
             .into_any_element(),
     )
+}
+
+/// Fenêtre déplacée à la souris (D-41) : sur le voile et sur la fenêtre, qui reçoivent les
+/// mouvements (le voile arrête tout ce qui est dessous).
+fn glisser(
+    this: &mut ReelinApp,
+    ev: &gpui_kit::MouseMoveEvent,
+    _: &mut Window,
+    cx: &mut Context<ReelinApp>,
+) {
+    if let Some((x0, y0)) = this.dlg_geste {
+        this.dlg_decalage = (f32::from(ev.position.x) - x0, f32::from(ev.position.y) - y0);
+        cx.notify();
+    }
+}
+
+fn lacher(
+    this: &mut ReelinApp,
+    _: &gpui_kit::MouseUpEvent,
+    _: &mut Window,
+    _: &mut Context<ReelinApp>,
+) {
+    this.dlg_geste = None;
 }
 
 fn erreur_txt(t: &Tokens, e: String) -> Div {
