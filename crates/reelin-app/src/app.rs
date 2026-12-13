@@ -169,6 +169,9 @@ pub enum Dialogue {
         moi: Entity<InputState>,
         marques: Vec<(String, Entity<InputState>)>,
         nouvelle: Entity<InputState>,
+        /// Mois de début d'exercice (1 à 12) et objectifs des trois quadrimestres, en euros.
+        debut: Entity<InputState>,
+        objectifs: [Entity<InputState>; 3],
         erreur: Option<String>,
         /// Confirmation de la réinitialisation des données de test affichée.
         reinit: bool,
@@ -207,6 +210,9 @@ pub struct ReelinApp {
     /// Fenêtre déplacée à la souris (D-41) : décalage depuis le centre, et point de départ du
     /// geste en cours.
     pub dlg_decalage: (f32, f32),
+    /// Pilotage : période (0 l'exercice, 1 à 3 un quadrimestre) et comparaison à N-1.
+    pub pilotage_periode: u8,
+    pub pilotage_n1: bool,
     pub dlg_geste: Option<(f32, f32)>,
     /// Réglages ouverts (page Réglages de Cleis, D-38) : l'état de la rubrique Prospection.
     pub reglages: Option<Dialogue>,
@@ -263,6 +269,7 @@ impl ReelinApp {
                     let vide = crate::store::charger(&s.vault, &s.contacts, &mut base)?;
                     if vide {
                         reelin_core::demo::remplir(&mut base, maintenant());
+                        crate::pilotage::objectifs_fictifs(&mut base, maintenant());
                         crate::store::ecrire(app, &mut base, cx)?;
                     }
                     anyhow::Ok(())
@@ -325,6 +332,8 @@ impl ReelinApp {
             maj_en_cours: false,
             reglages: None,
             dlg_decalage: (0., 0.),
+            pilotage_periode: 0,
+            pilotage_n1: false,
             dlg_geste: None,
             _subs: subs,
         };
@@ -1099,6 +1108,26 @@ impl ReelinApp {
             .map(|(id, nom)| (id, champ(nom, "Marque", window, cx)))
             .collect();
         let nouvelle = champ(String::new(), "Nouvelle marque", window, cx);
+        let debut = champ(
+            self.base.reglages.debut_exercice.to_string(),
+            "11",
+            window,
+            cx,
+        );
+        let ex = crate::pilotage::Exercice::de(
+            reelin_socle::screens::agenda::today(),
+            self.base.reglages.debut_exercice,
+        );
+        let objectifs = [1, 2, 3].map(|q| {
+            let v = self
+                .base
+                .reglages
+                .objectifs
+                .get(&ex.cle(q))
+                .map(|c| (c / 100).to_string())
+                .unwrap_or_default();
+            champ(v, "Objectif HT", window, cx)
+        });
         self.dialogue = None;
         self.fiche = None;
         if let Some(c) = self.cleis.clone() {
@@ -1116,6 +1145,8 @@ impl ReelinApp {
             moi,
             marques,
             nouvelle,
+            debut,
+            objectifs,
             erreur: None,
             reinit: false,
         });
@@ -1129,6 +1160,8 @@ impl ReelinApp {
             moi,
             marques,
             nouvelle,
+            debut,
+            objectifs,
             ..
         }) = &self.reglages
         else {
@@ -1136,6 +1169,11 @@ impl ReelinApp {
         };
         let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
         let (p, d, m, n) = (val(premier), val(dormant), val(moi), val(nouvelle));
+        let mois = val(debut);
+        let objs: Vec<String> = objectifs
+            .iter()
+            .map(|e| val(e).replace([' ', '\u{a0}', '\u{202f}', '€'], ""))
+            .collect();
         let noms: Vec<(String, String)> =
             marques.iter().map(|(id, e)| (id.clone(), val(e))).collect();
         let quand = maintenant();
@@ -1159,6 +1197,32 @@ impl ReelinApp {
             if d != self.base.reglages.dormant_jours {
                 let mut r = self.base.reglages.clone();
                 r.dormant_jours = d.max(1);
+                self.base.enregistrer_reglages(r, quand);
+            }
+            let mois: u32 = mois
+                .parse()
+                .ok()
+                .filter(|m| (1..=12).contains(m))
+                .ok_or_else(|| {
+                    reelin_core::Refus::Champ("Début d'exercice : un mois, de 1 à 12.".into())
+                })?;
+            let ex = crate::pilotage::Exercice::de(reelin_socle::screens::agenda::today(), mois);
+            let mut r = self.base.reglages.clone();
+            r.debut_exercice = mois;
+            for (i, o) in objs.iter().enumerate() {
+                let cle = ex.cle(i + 1);
+                if o.is_empty() {
+                    r.objectifs.remove(&cle);
+                } else {
+                    let e: i64 = o.parse().map_err(|_| {
+                        reelin_core::Refus::Champ(
+                            "Objectif : un montant en euros, sans centimes.".into(),
+                        )
+                    })?;
+                    r.objectifs.insert(cle, e * 100);
+                }
+            }
+            if r != self.base.reglages {
                 self.base.enregistrer_reglages(r, quand);
             }
             for (id, nom) in noms {
@@ -1278,10 +1342,13 @@ impl Render for ReelinApp {
                     Some(c) => crate::facturation::contacts(c, window, cx),
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },
-                Onglet::Dossiers | Onglet::Pilotage => match &self.cleis {
+                Onglet::Dossiers => match &self.cleis {
                     Some(c) => crate::facturation::vue(c, window, cx),
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },
+                Onglet::Pilotage => {
+                    crate::screens::pilotage::render(self, &t, window, cx).into_any_element()
+                }
             }
         };
         let dialogue = crate::screens::dialogues::render(self, &t, window, cx);

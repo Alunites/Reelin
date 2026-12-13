@@ -2293,7 +2293,7 @@ pub fn bouton_creer(
     label: &str,
     t: &Tokens,
     cx: &mut Context<CleisApp>,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     button(id, t, BtnKind::Primary, false)
         .child(icon("plus", 14., t.primary_ink))
         .child(label.to_owned())

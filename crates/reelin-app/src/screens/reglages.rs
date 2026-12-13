@@ -90,6 +90,8 @@ fn corps(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div
         moi,
         marques,
         nouvelle,
+        debut,
+        objectifs,
         erreur,
         reinit,
     } = app.reglages.as_ref()?
@@ -97,6 +99,12 @@ fn corps(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div
         return None;
     };
     let reinit = *reinit;
+    // Exercice et objectifs : administrateurs seulement (D-41).
+    let admin = app.facturation_admin(cx);
+    let ex = crate::pilotage::Exercice::de(
+        reelin_socle::screens::agenda::today(),
+        app.base.reglages.debut_exercice,
+    );
     let ligne = |label: &str,
                  aide: &'static str,
                  champ: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
@@ -172,6 +180,28 @@ fn corps(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div
                 ))
                 .child(kit::label(t, "Marques"))
                 .child(mq)
+                .when(admin, |d| {
+                    let mut d = d
+                        .child(kit::label(t, format!("Pilotage, exercice {}", ex.nom())))
+                        .child(ligne(
+                            "Début d'exercice",
+                            "Mois de début, de 1 à 12 (11 pour le 1er novembre)",
+                            debut,
+                            120.,
+                        ));
+                    for (q, champ) in objectifs.iter().enumerate() {
+                        let (de, a) = crate::pilotage::periode(q as u8 + 1);
+                        let m = |i: usize| crate::pilotage::nom_mois(((ex.mois - 1 + i as u32) % 12) + 1);
+                        d = d.child(ligne(
+                            ["Objectif Q1", "Objectif Q2", "Objectif Q3"][q],
+                            ["Chiffre d'affaires HT visé, en euros", "Chiffre d'affaires HT visé, en euros", "Chiffre d'affaires HT visé, en euros"][q],
+                            champ,
+                            160.,
+                        )
+                        .child(kit::faint(t, format!("{} à {}", m(de), m(a - 1)))));
+                    }
+                    d
+                })
                 .child(kit::label(t, "Données de test"))
                 .child(if reinit {
                     div()

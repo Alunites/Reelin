@@ -56,8 +56,14 @@ Fait le 13/12 (version 0.3.0, décision privée D-38 : tout ce qui est commun vi
 - Onglet Contacts = écran Contacts de Cleis ; un dossier ouvert rend la société cliente et la passe, avec ses personnes, au dossier partagé.
 - Commandes fournisseurs (`reelin-socle/src/commandes.rs`, sorte `r.order`, onglet Commandes du dossier) : numéro BC-AAAA-NNNN, étapes, rapprochement avec la facture d'achat, coûts engagés.
 
+Fait le 13/12 (version 0.4.0, décisions privées D-40 et D-41, maquettes validées) :
+- Onglets : Ma journée, Prospection, Contacts, Dossiers, Pilotage. Ventes et Achats entrent dans Dossiers, en listes de la colonne de gauche (`Liste` dans `screens/billing.rs`) : côté client (droit Facturation) et côté fournisseurs.
+- Liste des dossiers : colonne N°, tri par colonne (`BillingUi.tri`), bouton « Créer un dossier » à gauche de la recherche et ligne sous le tableau ; plus de bouton dans la barre du haut.
+- Page du dossier : numéro en tête, cartes des pièces à créer (devis, commande, achat, note de frais prévue, facture) ; étape Appel d'offres à la création ; fenêtres déplaçables par leur barre de titre.
+- Pilotage (`reelin-app/src/pilotage.rs`, `screens/pilotage.rs`) : exercice (début réglable, 1er novembre par défaut), quadrimestres, facturé, en cours, probable (devis envoyés × probabilité), comparaison N-1, par marque, objectifs par quadrimestre réglés dans la page Prospection des Réglages (droit Facturation).
+
 Suite :
-1. PDF de la commande ; coûts engagés dans les marges du dossier.
+1. PDF de la commande ; coûts engagés dans les marges du dossier ; habillage du devis par marque (maquette d'abord).
 2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.
 3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
 4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.

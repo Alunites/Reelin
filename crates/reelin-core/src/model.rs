@@ -263,6 +263,11 @@ pub struct Reglages {
     pub tva_intra: String,
     pub adresse: String,
     pub iban: String,
+    /// Mois de début d'exercice (1 à 12 ; 11 : le 1er novembre chez Alunites, D-40).
+    pub debut_exercice: u32,
+    /// Objectifs de chiffre d'affaires HT en centimes, par exercice et quadrimestre
+    /// (« 2026-27/1 »…), fixés par un administrateur (D-41).
+    pub objectifs: std::collections::BTreeMap<String, i64>,
     pub modifie: i64,
 }
 fiche!(Reglages, "r.settings");
@@ -278,6 +283,8 @@ impl Default for Reglages {
             tva_intra: String::new(),
             adresse: String::new(),
             iban: String::new(),
+            debut_exercice: 11,
+            objectifs: Default::default(),
             modifie: 0,
         }
     }

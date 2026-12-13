@@ -9,5 +9,6 @@ pub mod facturation;
 pub mod import;
 pub mod kit;
 pub mod menu;
+pub mod pilotage;
 pub mod screens;
 pub mod store;
