@@ -259,6 +259,21 @@ impl Base {
             note(&mut self.a_ecrire, &l);
             self.pistes.insert(l.id.clone(), l);
         }
+        // Un dossier ouvert fait de la société une cliente : elle passe dans un dossier de
+        // contacts partagé, donc visible dans Cleis (D-04, D-38).
+        if let Some(so) = d
+            .societe
+            .as_ref()
+            .and_then(|s| self.societes.get(s))
+            .cloned()
+            && !so.client
+        {
+            let mut so = so;
+            so.client = true;
+            so.modifie = quand;
+            note(&mut self.a_ecrire, &so);
+            self.societes.insert(so.id.clone(), so);
+        }
         note(&mut self.a_ecrire, &d);
         let id = d.id.clone();
         let texte = format!("Dossier {} ouvert", d.numero);

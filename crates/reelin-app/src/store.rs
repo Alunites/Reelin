@@ -1,9 +1,10 @@
-//! Le coffre local de Reelin : les fiches scellées comme dans Cleis (cleis-store), une sorte
-//! `r.…` par type. Version de test : un coffre sur ce poste, sans organisation ; le branchement au
-//! serveur de Cleis viendra ensuite (D-08, D-31).
+//! Où Reelin range ses données : dans le coffre de la session de Cleis qu'il embarque (D-38).
+//! Ses fiches propres sont des sortes `r.…` ; personnes et sociétés sont des contacts de Cleis
+//! (`contacts.rs`). Version de test : un coffre sur ce poste ; au branchement, la même session
+//! ouvrira l'organisation du serveur (D-08).
 
 use cleis_core::SpaceId;
-use cleis_store::{LockedVault, Vault};
+use cleis_store::Vault;
 use reelin_core::Base;
 use std::path::{Path, PathBuf};
 
@@ -54,70 +55,72 @@ fn reinitialiser_dans(d: &Path) -> usize {
     n
 }
 
-/// Coffre de test : mot de passe fixe, données fictives seulement.
-const MOT_DE_PASSE_TEST: &str = "reelin-test-local";
-
-pub struct Store {
-    vault: Vault,
-    space: SpaceId,
-    pub chemin: PathBuf,
+/// Lit les fiches de Reelin (sortes `r.…`) du coffre de la session, puis les contacts (D-38).
+/// Rend `true` si le coffre n'a encore aucune piste (premier lancement).
+pub fn charger(
+    vault: &Vault,
+    contacts: &[cleis_core::Contact],
+    base: &mut Base,
+) -> anyhow::Result<bool> {
+    let mut vide = true;
+    for sorte in Base::SORTES {
+        for v in vault.reelin::<serde_json::Value>(sorte)? {
+            if sorte == "r.lead" {
+                vide = false;
+            }
+            base.charger(sorte, v);
+        }
+    }
+    crate::contacts::relire(base, contacts);
+    Ok(vide)
 }
 
-impl Store {
-    /// Le coffre de test de ce poste, ou un coffre de démonstration neuf.
-    pub fn ouvrir(demo: bool) -> anyhow::Result<(Self, bool)> {
-        let chemin = if demo {
-            std::env::temp_dir().join(format!("reelin-demo-{}.cleis", std::process::id()))
-        } else {
-            let dirs = directories::ProjectDirs::from("fr", "Alunites", "Reelin")
-                .ok_or_else(|| anyhow::anyhow!("dossier de l'app introuvable"))?;
-            std::fs::create_dir_all(dirs.data_dir())?;
-            dirs.data_dir().join("reelin-test.cleis")
-        };
-        Self::ouvrir_a(&chemin, demo)
+/// Écrit les fiches de Reelin notées à écrire dans `space`, et rend les notes (les personnes et
+/// sociétés y sont, pour leurs contacts).
+pub fn ecrire_fiches(
+    vault: &Vault,
+    space: SpaceId,
+    base: &mut Base,
+) -> anyhow::Result<Vec<(&'static str, String, serde_json::Value)>> {
+    let items = base.prendre_a_ecrire();
+    for (sorte, id, v) in &items {
+        let quand = v.get("modifie").and_then(|m| m.as_i64()).unwrap_or(0);
+        vault.put_reelin(sorte, id, space, quand, v)?;
     }
+    Ok(items)
+}
 
-    pub fn ouvrir_a(chemin: &Path, rapide: bool) -> anyhow::Result<(Self, bool)> {
-        let neuf = !chemin.exists();
-        let vault = if neuf {
-            let kdf = if rapide {
-                cleis_crypto::KdfParams::insecure_for_tests()
-            } else {
-                cleis_crypto::KdfParams::default()
-            };
-            Vault::create(chemin, MOT_DE_PASSE_TEST, kdf)?
-        } else {
-            LockedVault::open(chemin)?.unlock(MOT_DE_PASSE_TEST)?
-        };
-        let space = vault.home_space();
-        Ok((
-            Store {
-                vault,
-                space,
-                chemin: chemin.to_owned(),
-            },
-            neuf,
-        ))
+/// Enregistre ce qui a changé dans la session de Cleis : fiches de Reelin, contacts, et le
+/// passage des nouveaux clients au dossier partagé.
+pub fn ecrire(
+    app: &mut reelin_socle::app::CleisApp,
+    base: &mut Base,
+    cx: &mut gpui_kit::Context<reelin_socle::app::CleisApp>,
+) -> anyhow::Result<usize> {
+    if base.a_ecrire.is_empty() {
+        return Ok(0);
     }
-
-    pub fn charger(&self, base: &mut Base) -> anyhow::Result<()> {
-        for sorte in Base::SORTES {
-            for v in self.vault.reelin::<serde_json::Value>(sorte)? {
-                base.charger(sorte, v);
-            }
+    let prospection = app
+        .reelin_prospection()
+        .ok_or_else(|| anyhow::anyhow!("dossier Prospection introuvable"))?;
+    let s = app
+        .session()
+        .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+    let space = s.vault.home_space();
+    let notes = ecrire_fiches(&s.vault, space, base)?;
+    let w = crate::contacts::preparer(base, &notes, &s.contacts, prospection);
+    let n = notes.len();
+    for c in w.contacts {
+        if !app.reelin_put_contact(c) {
+            anyhow::bail!("contact non enregistré");
         }
-        Ok(())
     }
-
-    pub fn ecrire(&self, base: &mut Base) -> anyhow::Result<usize> {
-        let items = base.prendre_a_ecrire();
-        let n = items.len();
-        for (sorte, id, v) in items {
-            let quand = v.get("modifie").and_then(|m| m.as_i64()).unwrap_or(0);
-            self.vault.put_reelin(sorte, &id, self.space, quand, &v)?;
-        }
-        Ok(n)
+    if !w.a_partager.is_empty()
+        && let Some(to) = app.reelin_dossier_partage()
+    {
+        app.reelin_deplacer(w.a_partager, to, cx);
     }
+    Ok(n)
 }
 
 fn fichier_moi() -> Option<PathBuf> {
@@ -151,20 +154,23 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let chemin = dir.join("t.cleis");
         let _ = std::fs::remove_file(&chemin);
-        let (s, neuf) = Store::ouvrir_a(&chemin, true).unwrap();
-        assert!(neuf);
+        let v = Vault::create(&chemin, "x", cleis_crypto::KdfParams::insecure_for_tests()).unwrap();
+        let space = v.home_space();
         let mut b = Base::default();
         reelin_core::demo::remplir(&mut b, 1_797_000_000_000);
-        let n = s.ecrire(&mut b).unwrap();
-        assert!(n > 50);
-        drop(s);
-        let (s, neuf) = Store::ouvrir_a(&chemin, true).unwrap();
-        assert!(!neuf);
+        let notes = ecrire_fiches(&v, space, &mut b).unwrap();
+        assert!(notes.len() > 50);
+        let w = crate::contacts::preparer(&b, &notes, &[], space);
+        for c in &w.contacts {
+            v.put_contact(c).unwrap();
+        }
+        let contacts = v.contacts().unwrap();
         let mut b2 = Base::default();
-        s.charger(&mut b2).unwrap();
+        assert!(!charger(&v, &contacts, &mut b2).unwrap());
         assert_eq!(b2.pistes.len(), b.pistes.len());
         assert_eq!(b2.dossiers, b.dossiers);
-        assert_eq!(b2.personnes, b.personnes);
+        assert_eq!(b2.personnes.len(), b.personnes.len());
+        assert_eq!(b2.societes.len(), b.societes.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

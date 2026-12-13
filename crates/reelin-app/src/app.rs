@@ -1,6 +1,5 @@
 //! L'état de l'app, le cadre (barre du haut, onglets, scène) et les actions communes.
 
-use crate::store::Store;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
@@ -71,22 +70,6 @@ pub enum FiltreJour {
     Pistes,
     Dossiers,
     Retard,
-}
-
-/// Contacts : quoi montrer, et dans quel ordre.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FiltreContacts {
-    Toutes,
-    Clients,
-    Prospects,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TriContacts {
-    Nom,
-    Ville,
-    Secteur,
-    Recents,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,11 +166,6 @@ pub enum Dialogue {
         propositions: Vec<crate::import::Proposition>,
         rapport: Option<String>,
     },
-    Societe {
-        id: String,
-        champs: Vec<(&'static str, Entity<InputState>)>,
-        erreur: Option<String>,
-    },
     Reglages {
         premier: Entity<InputState>,
         dormant: Entity<InputState>,
@@ -202,7 +180,10 @@ pub enum Dialogue {
 
 pub struct ReelinApp {
     pub base: Base,
-    pub store: Option<Store>,
+    /// Démonstration : coffre neuf et jetable.
+    pub demo: bool,
+    /// Pour ne relire les contacts de Cleis que lorsqu'ils changent.
+    pub empreinte_contacts: (usize, i64),
     pub onglet: Onglet,
     pub aujourdhui: String,
     pub annee: i64,
@@ -216,8 +197,6 @@ pub struct ReelinApp {
     pub message: Option<(String, Entity<TextareaState>)>,
     /// Les champs modifiables de la fiche ouverte au centre.
     pub fiche: Option<Fiche>,
-    pub filtre_contacts: FiltreContacts,
-    pub tri_contacts: TriContacts,
     pub note: Entity<InputState>,
     // Dossiers
     pub dialogue: Option<Dialogue>,
@@ -245,26 +224,6 @@ impl ReelinApp {
             ..Default::default()
         };
         let mut erreur_store = None;
-        let store = match Store::ouvrir(o.demo) {
-            Ok((s, neuf)) => {
-                if let Err(e) = s.charger(&mut base) {
-                    erreur_store = Some(format!("Lecture du coffre : {e}"));
-                }
-                if neuf {
-                    reelin_core::demo::remplir(&mut base, maintenant());
-                    if let Err(e) = s.ecrire(&mut base) {
-                        erreur_store = Some(format!("Écriture du coffre : {e}"));
-                    }
-                }
-                Some(s)
-            }
-            Err(e) => {
-                erreur_store = Some(format!("Coffre : {e}"));
-                reelin_core::demo::remplir(&mut base, maintenant());
-                base.prendre_a_ecrire();
-                None
-            }
-        };
         let local = chrono::Local::now();
         let aujourdhui = local.format("%Y-%m-%d").to_string();
         let annee = aujourdhui[..4].parse().unwrap_or(2026);
@@ -292,19 +251,56 @@ impl ReelinApp {
                 }
             }),
         );
+        // Un seul coffre : celui de la session de Cleis (D-38). Fiches de Reelin et contacts y
+        // sont lus ; au premier lancement, le jeu fictif y est écrit.
         let cleis = match crate::facturation::ouvrir(o.demo, o.theme, window, cx) {
             Ok(c) => {
-                subs.push(cx.observe(&c, |_, _, cx| cx.notify()));
+                let lu = c.update(cx, |app, cx| {
+                    let s = app
+                        .session()
+                        .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+                    let vide = crate::store::charger(&s.vault, &s.contacts, &mut base)?;
+                    if vide {
+                        reelin_core::demo::remplir(&mut base, maintenant());
+                        crate::store::ecrire(app, &mut base, cx)?;
+                    }
+                    anyhow::Ok(())
+                });
+                if let Err(e) = lu {
+                    erreur_store = Some(format!("Coffre : {e}"));
+                }
+                // Un contact changé dans l'onglet Contacts (écran de Cleis) revient dans les
+                // pistes.
+                subs.push(cx.observe(&c, |this, c, cx| {
+                    if let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase {
+                        let e = crate::contacts::empreinte(&s.contacts);
+                        if e != this.empreinte_contacts {
+                            this.empreinte_contacts = e;
+                            crate::contacts::relire(&mut this.base, &s.contacts);
+                        }
+                    }
+                    cx.notify();
+                }));
                 Some(c)
             }
             Err(e) => {
-                erreur_store = Some(format!("Facturation : {e}"));
+                erreur_store = Some(format!("Coffre : {e}"));
+                reelin_core::demo::remplir(&mut base, maintenant());
+                base.prendre_a_ecrire();
                 None
             }
         };
+        let empreinte_contacts = cleis
+            .as_ref()
+            .and_then(|c| match &c.read(cx).phase {
+                reelin_socle::app::Phase::Main(s) => Some(crate::contacts::empreinte(&s.contacts)),
+                _ => None,
+            })
+            .unwrap_or_default();
         let mut app = ReelinApp {
             base,
-            store,
+            demo: o.demo,
+            empreinte_contacts,
             onglet: o
                 .onglet
                 .as_deref()
@@ -319,8 +315,6 @@ impl ReelinApp {
             recherche,
             message: None,
             fiche: None,
-            filtre_contacts: FiltreContacts::Toutes,
-            tri_contacts: TriContacts::Nom,
             note,
             dialogue: None,
             toast: None,
@@ -392,6 +386,33 @@ impl ReelinApp {
                 }
                 app.creer_dossier(cx);
             }
+            // Essai de bout en bout de la circulation : dossier ouvert, puis la société
+            // cliente dans le dossier de contacts partagé.
+            Some("dossier-cree-contacts") => {
+                let p = app
+                    .base
+                    .pistes
+                    .values()
+                    .find(|l| l.statut == reelin_core::Statut::EnDiscussion)
+                    .map(|l| l.id.clone());
+                app.dialogue_nouveau_dossier(p, window, cx);
+                if let Some(Dialogue::NouveauDossier { titre, .. }) = &app.dialogue {
+                    titre.update(cx, |s, cx| s.set_value("Campagne de printemps", window, cx));
+                }
+                app.creer_dossier(cx);
+                app.ecrire(cx);
+                app.onglet = Onglet::Contacts;
+                if let Some(c) = app.cleis.clone() {
+                    c.update(cx, |a, _| {
+                        let partage = a.reelin_dossier_partage();
+                        if let (Some(s), Some(sp)) = (a.session(), partage) {
+                            s.contacts_ui.filter =
+                                reelin_socle::screens::contacts::ContactFilter::Folder(sp);
+                            s.refilter();
+                        }
+                    });
+                }
+            }
             _ => {}
         }
         app
@@ -420,11 +441,7 @@ impl ReelinApp {
 
     /// Réglages : efface les données de test de ce poste au redémarrage (D-37).
     pub fn reinitialiser(&mut self, cx: &mut Context<Self>) {
-        let demo = self.store.as_ref().is_none_or(|s| {
-            s.chemin
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("reelin-demo-"))
-        });
+        let demo = self.demo;
         if demo {
             self.toast = Some("Démonstration : rien à effacer".into());
             return;
@@ -530,13 +547,25 @@ impl ReelinApp {
         cx.notify();
     }
 
-    pub fn enregistrer(&mut self) {
-        if let Some(s) = &self.store {
-            if let Err(e) = s.ecrire(&mut self.base) {
-                self.toast = Some(format!("Enregistrement impossible : {e}"));
-            }
-        } else {
+    /// Les fiches changées sont écrites dans la session de Cleis au prochain dessin (`ecrire`).
+    pub fn enregistrer(&mut self) {}
+
+    /// Écrit ce qui a changé (fiches de Reelin, contacts) dans le coffre de la session.
+    pub fn ecrire(&mut self, cx: &mut Context<Self>) {
+        if self.base.a_ecrire.is_empty() {
+            return;
+        }
+        let Some(c) = self.cleis.clone() else {
             self.base.prendre_a_ecrire();
+            return;
+        };
+        let base = &mut self.base;
+        let r = c.update(cx, |app, cx| crate::store::ecrire(app, base, cx));
+        if let Err(e) = r {
+            self.toast = Some(format!("Enregistrement impossible : {e}"));
+        }
+        if let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase {
+            self.empreinte_contacts = crate::contacts::empreinte(&s.contacts);
         }
     }
 
@@ -1011,65 +1040,6 @@ impl ReelinApp {
         });
     }
 
-    pub fn dialogue_societe(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(so) = self.base.societes.get(id).cloned() else {
-            return;
-        };
-        let champs = [
-            ("Nom", "nom", so.nom.clone()),
-            ("Ville", "ville", so.ville.clone()),
-            ("Secteur", "secteur", so.secteur.clone()),
-            ("SIREN", "siren", so.siren.clone()),
-            ("Site", "site", so.site.clone()),
-            ("Note", "note", so.note.clone()),
-        ]
-        .into_iter()
-        .map(|(ph, k, v)| {
-            (
-                k,
-                cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v)),
-            )
-        })
-        .collect();
-        self.dialogue = Some(Dialogue::Societe {
-            id: id.to_owned(),
-            champs,
-            erreur: None,
-        });
-    }
-
-    pub fn enregistrer_societe(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialogue::Societe { id, champs, .. }) = &self.dialogue else {
-            return;
-        };
-        let Some(mut so) = self.base.societes.get(id).cloned() else {
-            return;
-        };
-        for (k, e) in champs {
-            let v = e.read(cx).value().trim().to_string();
-            match *k {
-                "nom" => so.nom = v,
-                "ville" => so.ville = v,
-                "secteur" => so.secteur = v,
-                "siren" => so.siren = v.replace(' ', ""),
-                "site" => so.site = v,
-                _ => so.note = v,
-            }
-        }
-        match self.base.enregistrer_societe(so, maintenant()) {
-            Ok(_) => {
-                self.enregistrer();
-                self.dialogue = None;
-            }
-            Err(e) => {
-                if let Some(Dialogue::Societe { erreur, .. }) = &mut self.dialogue {
-                    *erreur = Some(e.to_string());
-                }
-            }
-        }
-        cx.notify();
-    }
-
     /// Relit les réglages et les enregistre.
     pub fn enregistrer_reglages(&mut self, cx: &mut Context<Self>) {
         let Some(Dialogue::Reglages {
@@ -1183,6 +1153,7 @@ impl ReelinApp {
 
 impl Render for ReelinApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ecrire(cx);
         let t = tokens(cx).clone();
         let page: gpui_kit::AnyElement = if self.reglages.is_some() {
             crate::screens::reglages::render(self, &t, window, cx)
@@ -1194,9 +1165,10 @@ impl Render for ReelinApp {
                 Onglet::Prospection => {
                     crate::screens::prospection::render(self, &t, window, cx).into_any_element()
                 }
-                Onglet::Contacts => {
-                    crate::screens::contacts::render(self, &t, window, cx).into_any_element()
-                }
+                Onglet::Contacts => match &self.cleis {
+                    Some(c) => crate::facturation::contacts(c, window, cx),
+                    None => crate::screens::a_venir(self, &t).into_any_element(),
+                },
                 Onglet::Dossiers | Onglet::Ventes | Onglet::Achats | Onglet::Pilotage => {
                     match &self.cleis {
                         Some(c) => crate::facturation::vue(c, window, cx),
@@ -1309,7 +1281,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             .child(ui::icon("anchor", 16., t.text))
             .child(div().font_weight(ui::W_STRONG).child("Reelin"))
             .child(div().text_size(TEXT_SM).text_color(t.text_faint).child(
-                if app.store.is_some() {
+                if app.cleis.is_some() {
                     "Alunites · test"
                 } else {
                     "Alunites · sans coffre"

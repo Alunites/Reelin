@@ -326,39 +326,6 @@ pub fn render(
             }
             ("Propositions à valider", c, 620.)
         }
-        Dialogue::Societe { champs, erreur, .. } => {
-            let mut c = div().flex().flex_col().gap(px(8.));
-            for (k, e) in champs {
-                let lib = match *k {
-                    "nom" => "Nom",
-                    "ville" => "Ville",
-                    "secteur" => "Secteur",
-                    "siren" => "SIREN",
-                    "site" => "Site",
-                    _ => "Note",
-                };
-                c = c.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .w(px(90.))
-                                .text_size(TEXT_SM)
-                                .text_color(t.text_muted)
-                                .child(lib),
-                        )
-                        .child(div().flex_1().child(Input::new(e))),
-                );
-            }
-            c = c
-                .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
-                .child(pied(t, cx, "Enregistrer", |this, _, cx| {
-                    this.enregistrer_societe(cx)
-                }));
-            ("Société", c, 460.)
-        }
         Dialogue::Reglages { .. } => return None,
     };
     Some(

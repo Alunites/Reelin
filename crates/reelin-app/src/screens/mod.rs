@@ -1,4 +1,3 @@
-pub mod contacts;
 pub mod dialogues;
 pub mod fiche_piste;
 pub mod journee;

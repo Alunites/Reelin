@@ -172,7 +172,7 @@ const PEOPLE: &[Person] = &[
         "camille@example-print.com",
         "+33 1 99 00 12 34",
         "Lyon",
-        &["Supplier"],
+        &["Fournisseur"],
         true,
     ),
     (
@@ -183,7 +183,7 @@ const PEOPLE: &[Person] = &[
         "j.moreau@example-legal.com",
         "+33 1 99 00 45 10",
         "Paris",
-        &["Advisor"],
+        &["Partenaire"],
         false,
     ),
     (
@@ -194,7 +194,7 @@ const PEOPLE: &[Person] = &[
         "support@example-hosting.com",
         "+33 1 99 00 77 02",
         "Lille",
-        &["Supplier", "Tech"],
+        &["Fournisseur"],
         false,
     ),
     (
@@ -227,7 +227,7 @@ const PEOPLE: &[Person] = &[
         "marc.girard@example-bank.com",
         "+33 1 99 00 63 40",
         "Paris",
-        &["Bank"],
+        &["Fournisseur"],
         false,
     ),
     (
@@ -238,7 +238,7 @@ const PEOPLE: &[Person] = &[
         "lea.fontaine@example.com",
         "+33 6 99 00 54 17",
         "Bordeaux",
-        &["Freelancer"],
+        &["Prestataire"],
         false,
     ),
     (

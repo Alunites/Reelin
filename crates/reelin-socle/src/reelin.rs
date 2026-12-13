@@ -123,3 +123,75 @@ pub fn plus_haut_numero(app: &mut CleisApp) -> Option<u32> {
         })
         .max()
 }
+
+/// Le dossier de contacts propre à Reelin, jamais montré dans Cleis (D-04, D-38).
+pub const DOSSIER_PROSPECTION: &str = "Prospection";
+
+impl CleisApp {
+    /// Le dossier de contacts « Prospection », créé s'il manque.
+    pub fn reelin_prospection(&mut self) -> Option<cleis_core::SpaceId> {
+        let s = self.session()?;
+        if let Some(sp) = s
+            .spaces
+            .iter()
+            .find(|sp| sp.for_contacts && sp.name == DOSSIER_PROSPECTION)
+        {
+            return Some(sp.id);
+        }
+        let id = s
+            .vault
+            .create_space(
+                DOSSIER_PROSPECTION,
+                cleis_store::SpaceKind::Personal,
+                cleis_store::EncryptionMode::Standard,
+                true,
+            )
+            .ok()?;
+        if let Ok(sp) = s.vault.spaces() {
+            s.spaces = sp;
+        }
+        Some(id)
+    }
+
+    /// Le dossier partagé où va un client (circulation vers Cleis) : « Clients » s'il existe,
+    /// sinon le premier dossier de contacts qui n'est pas celui de la prospection.
+    pub fn reelin_dossier_partage(&mut self) -> Option<cleis_core::SpaceId> {
+        let s = self.session()?;
+        let autres: Vec<_> = s
+            .spaces
+            .iter()
+            .filter(|sp| sp.for_contacts && sp.name != DOSSIER_PROSPECTION)
+            .collect();
+        autres
+            .iter()
+            .find(|sp| sp.name == "Clients")
+            .or(autres.first())
+            .map(|sp| sp.id)
+    }
+
+    /// Enregistre un contact (nouveau ou modifié) et le range dans la liste de la session.
+    pub fn reelin_put_contact(&mut self, c: Contact) -> bool {
+        let Some(s) = self.session() else {
+            return false;
+        };
+        if s.vault.put_contact(&c).is_err() {
+            return false;
+        }
+        match s.contacts.iter_mut().find(|x| x.id == c.id) {
+            Some(x) => *x = c,
+            None => s.contacts.push(c),
+        }
+        s.refilter();
+        true
+    }
+
+    /// Déplace des contacts vers un autre dossier (règles et annulation de Cleis).
+    pub fn reelin_deplacer(
+        &mut self,
+        ids: Vec<ContactId>,
+        to: cleis_core::SpaceId,
+        cx: &mut Context<Self>,
+    ) {
+        self.move_contacts(ids, to, cx);
+    }
+}

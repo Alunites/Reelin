@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod contacts;
 pub mod export;
 pub mod facturation;
 pub mod import;

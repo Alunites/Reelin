@@ -103,6 +103,34 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
     })
 }
 
+/// L'écran Contacts de Cleis dans Reelin (D-38) : dossiers de contacts (Prospection compris),
+/// étiquettes, types, colonnes, import, doublons.
+pub fn contacts(
+    cleis: &Entity<CleisApp>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) -> AnyElement {
+    cleis.update(cx, |app, cx| {
+        if let Some(s) = app.session() {
+            s.tab = Tab::Contacts;
+        }
+        app.ensure_contact_editor(window, cx);
+        app.ensure_org_inputs(window, cx);
+        app.ensure_addresses(cx);
+        let t = app.tokens(cx).clone();
+        let Some(s) = app.session() else {
+            return div().into_any_element();
+        };
+        let page = reelin_socle::screens::contacts::page(s, &t, window, cx).into_any_element();
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .child(page)
+            .into_any_element()
+    })
+}
+
 /// Les Réglages de Cleis dans Reelin (D-38) : sa navigation et ses pages, sans ce qui ne sert
 /// pas à Reelin, avec la page Prospection (`corps`) et la carte des versions de Reelin.
 pub fn reglages(

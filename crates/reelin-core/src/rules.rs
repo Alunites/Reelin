@@ -380,6 +380,7 @@ mod tests {
         assert_eq!(b.dossiers[&d].societe.as_deref(), Some(s.as_str()));
         assert_eq!(b.pistes[&l].statut, Statut::Devis);
         assert_eq!(b.pistes[&l].dossier.as_deref(), Some("page-1"));
+        assert!(b.societes[&s].client, "la société devient cliente");
     }
 
     #[test]
