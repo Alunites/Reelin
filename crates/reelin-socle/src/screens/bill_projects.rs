@@ -703,7 +703,13 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                             )
                             .when(s.billing.ui.menu == Some(Menu::ProjectMore(page)), |d| {
                                 d.child(project_more(s, page, t, cx))
-                            }),
+                            })
+                            // « Changer de responsable… » : la liste des membres, sous le bouton
+                            // (elle n'était dessinée nulle part, 14/12/2026).
+                            .when(
+                                s.billing.ui.menu == Some(Menu::Pick(Field::ProjectLead(page))),
+                                |d| d.child(pick_menu(s, Field::ProjectLead(page), t, cx)),
+                            ),
                     ),
             )
             .child(pieces_a_creer(s, page, new_invoice_open, t, cx))
