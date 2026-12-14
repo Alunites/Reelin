@@ -66,6 +66,8 @@ Fait le 14/12 (version 0.4.1) : sortie des Réglages par les onglets corrigée ;
 
 Fait le 14/12 (version 0.5.0, décisions privées D-43 et D-44) : Tarifs et coûts devient le catalogue, sous-page de Dossiers avec sa propre colonne (`screens/bill_catalogue.rs`) : « ‹ Dossiers », dossiers et sous-dossiers d'activités, Archivées, puis Coût des personnes (`View::Costs`) et Entreprise et mentions. Liste avec recherche, tri, prix et coûts modifiables sur place, sélection et actions en lot (déplacer, prix en %, archiver) ; fiche de l'activité (unité, prix, coût et marge, section, texte du devis, marques, historique des prix). Données : sorte `r.catalog` (`catalogue.rs`), une fiche par espace de facturation, annulable par Ctrl+Z ; les activités restent celles de `brates`. Jeu d'essai du catalogue en français.
 
+Fait le 14/12 au soir : barre du haut, onglet actif peint après la scène (plus de trait dessous) ; logo et entreprise recalés (la barre de titre laisse déjà la place des boutons de fenêtre).
+
 Suite :
 1. Maquettes en attente : menu d'entreprise et Entreprises et connexions (D-45) ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges.
 2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.

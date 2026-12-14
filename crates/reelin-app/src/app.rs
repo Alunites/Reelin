@@ -1411,12 +1411,13 @@ impl Render for ReelinApp {
         div()
             .size_full()
             .flex()
-            .flex_col()
+            // La scène d'abord, la barre du haut ensuite, en ordre inversé : la barre se peint
+            // après la scène, et l'onglet actif couvre son trait (comme dans Cleis).
+            .flex_col_reverse()
             .bg(t.chrome)
             .text_color(t.text)
             .text_size(TEXT_MD)
             .font_family(FONT)
-            .child(ui::title_bar(&t, window, topbar(self, &t, cx)))
             .child(
                 div()
                     .flex_1()
@@ -1461,6 +1462,7 @@ impl Render for ReelinApp {
                         )
                     }),
             )
+            .child(ui::title_bar(&t, window, topbar(self, &t, cx)))
             .when_some(dialogue, |d, dlg| d.relative().child(dlg))
     }
 }
@@ -1487,21 +1489,21 @@ fn marque(t: &Tokens) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .flex_none()
+        .gap(px(7.))
         .child(
             gpui_kit::img(if sombre { sym_inv.clone() } else { sym.clone() })
-                .h(px(17.))
-                .w(px(17. * 66. / 54.)),
+                .h(px(18.))
+                .w(px(18. * 66. / 54.)),
         )
         .child(
             gpui_kit::img(if sombre { mot_inv.clone() } else { mot.clone() })
-                .h(px(13.))
-                .w(px(13. * 132. / 43.)),
+                .h(px(14.))
+                .w(px(14. * 132. / 43.)),
         )
 }
 
 fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
-    let mac = cfg!(target_os = "macos");
     let mut nav = div().flex().items_end().h_full().gap(px(2.));
     for o in Onglet::TOUS {
         let active = app.onglet == o && app.reglages.is_none();
@@ -1536,20 +1538,37 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
         };
         nav = nav.child(el);
     }
-    let left =
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(if mac { 80. } else { 12. }))
-            .child(marque(t))
-            .child(div().text_size(TEXT_SM).text_color(t.text_faint).child(
-                if app.cleis.is_some() {
+    // La barre de titre laisse déjà la place des boutons de fenêtre (78 px sur Mac, 12 ailleurs) :
+    // pas de marge en plus (14/12/2026). Symbole, nom et entreprise sur le même axe.
+    let left = div()
+        .h(TOPBAR_H)
+        .min_w_0()
+        .flex()
+        .items_center()
+        .child(marque(t))
+        .child(
+            div()
+                .flex_none()
+                .w(px(1.))
+                .h(px(16.))
+                .mx(px(10.))
+                .bg(t.line),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(TEXT_SM)
+                .font_weight(W_MEDIUM)
+                .text_color(t.text_muted)
+                .child(if app.cleis.is_some() {
                     "Alunites · test"
                 } else {
                     "Alunites · sans coffre"
-                },
-            ));
+                }),
+        );
     let version = app.mise_a_jour.as_ref().map(|r| {
         let label = if app.maj_en_cours {
             "Installation…".to_owned()
@@ -1603,7 +1622,15 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
         .size_full()
         .flex()
         .items_end()
-        .child(div().flex_1().h_full().flex().items_center().child(left))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_end()
+                .child(left),
+        )
         .child(nav)
         .child(
             div()
