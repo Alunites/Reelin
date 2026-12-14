@@ -4,7 +4,7 @@
 # ONLY="journee-dark" pour une seule ; THEMES="dark light" pour les deux thèmes.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
-cargo build -q -p reelin-app --manifest-path "$root/Cargo.toml"
+CARGO_INCREMENTAL=0 cargo build -q -p reelin-app --manifest-path "$root/Cargo.toml"
 out="$root/target/captures"; mkdir -p "$out"
 failed=()
 shot() { # nom, arguments…
@@ -34,6 +34,9 @@ for theme in ${THEMES:-dark}; do
   shot "prospection-$theme" --tab prospection --theme $theme
   shot "dossier-$theme" --tab dossiers --theme $theme
   shot "commandes-$theme" --tab dossiers --menu commandes --theme $theme
+  shot "catalogue-$theme" --tab dossiers --menu catalogue --theme $theme
+  shot "catalogue-fiche-$theme" --tab dossiers --menu catalogue-fiche --theme $theme
+  shot "couts-$theme" --tab dossiers --menu couts --theme $theme
   shot "achats-$theme" --tab dossiers --menu liste-achats --theme $theme
   shot "pilotage-$theme" --tab pilotage --theme $theme
   shot "nouveau-dossier-$theme" --tab dossiers --menu nouveau-dossier --theme $theme

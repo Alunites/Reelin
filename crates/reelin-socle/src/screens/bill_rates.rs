@@ -449,16 +449,9 @@ pub fn rates(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex_col()
         .child(toolbar(
             t,
-            title(t, "Rates & costs"),
-            div().when(admin, |d| {
-                d.child(
-                    button("bill-add-activity", t, BtnKind::Default, false)
-                        .child(icon("plus", 14., t.text_muted))
-                        .child(tr("Activity"))
-                        .on_click(cx.listener(|this, _, _, cx| this.bill_add_activity(cx)))
-                        .test_support(),
-                )
-            }),
+            // Reelin (D-44) : les activités sont dans le catalogue ; ici, le coût des personnes.
+            title(t, "Coût des personnes"),
+            div(),
             cx,
         ))
         .child(crate::scroll::area(
@@ -478,7 +471,7 @@ pub fn rates(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                         .flex()
                         .flex_col()
                         .gap(px(20.))
-                        .child(acts)
+                        .when(false, |d| d.child(acts))
                         .child(costs_block),
                 )
                 .child(

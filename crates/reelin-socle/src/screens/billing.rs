@@ -34,6 +34,8 @@ pub enum View {
     Clients,
     Freelancers,
     Rates,
+    /// Reelin : le coût des personnes, sous-page du catalogue (navigation B, D-44).
+    Costs,
     /// Reelin : les commandes fournisseurs passées, pas encore facturées, tous dossiers.
     Orders,
 }
@@ -189,6 +191,10 @@ pub enum Menu {
     More(DocId),
     ProjectMore(PageId),
     Columns,
+    /// Reelin : déplacer vers un dossier du catalogue (la sélection, ou l'activité ouverte).
+    CatMove(bool),
+    /// Reelin : hausse ou baisse des prix de la sélection.
+    CatPrice,
 }
 
 /// What is typed in a dialog.
@@ -259,6 +265,14 @@ pub struct BillingUi {
     pub reelin_demande: Option<&'static str>,
     /// Reelin : tri de la liste des dossiers (colonne, décroissant) ; aucun : numéro décroissant.
     pub tri: Option<(&'static str, bool)>,
+    /// Reelin, catalogue (D-43) : dossier choisi (aucun : toutes ; `catalogue::ARCHIVES`),
+    /// activités cochées, activité ouverte, tri.
+    pub cat_choix: Option<String>,
+    pub cat_sel: Vec<String>,
+    pub cat_fiche: Option<String>,
+    pub cat_tri: Option<(&'static str, bool)>,
+    /// Reelin : les marques (nom, couleur), données par Reelin à chaque dessin.
+    pub marques: Vec<(String, Hsla)>,
     pub period: Period,
     pub proj_tab: ProjTab,
     pub bought: Bought,
@@ -513,6 +527,9 @@ impl CleisApp {
             ["p", id, f] => commit_purchase(s, id, f, &v),
             ["c", id, f] => commit_contact(s, id, f, &v),
             ["bc", id, f] => crate::commandes::commit(s, id, f, &v),
+            // Liste et fiche de l'activité : des cases distinctes pour le même champ.
+            ["cat" | "catf", id, f] => crate::catalogue::commit(s, id, f, &v),
+            ["catd", id, "nom"] => crate::catalogue::commit_dossier(s, id, &v),
             _ => Ok(()),
         };
         if let Err(e) = r {
@@ -1706,7 +1723,8 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
             View::Purchases => super::bill_docs::purchases(s, t, cx).into_any_element(),
             View::Clients => people(s, true, t, cx).into_any_element(),
             View::Freelancers => people(s, false, t, cx).into_any_element(),
-            View::Rates => super::bill_rates::rates(s, t, cx).into_any_element(),
+            View::Rates => super::bill_catalogue::page(s, t, cx).into_any_element(),
+            View::Costs => super::bill_rates::rates(s, t, cx).into_any_element(),
             View::Orders => super::bill_projects::commandes_en_cours(s, t, cx).into_any_element(),
         }
     };
@@ -1810,6 +1828,7 @@ fn view_icon(v: View) -> &'static str {
         View::Clients => "users",
         View::Freelancers => "user",
         View::Rates => "tag",
+        View::Costs => "users",
         View::Orders => "cart",
     }
 }
@@ -1852,6 +1871,7 @@ fn crumb(s: &Session) -> String {
         View::Clients => format!("{} › {}", tr("Billing"), tr("Clients")),
         View::Freelancers => format!("{} › {}", tr("Billing"), tr("Freelancers")),
         View::Rates => format!("{} › {}", tr("Billing"), tr("Rates & costs")),
+        View::Costs => format!("{} › Coût des personnes", tr("Billing")),
     }
 }
 
@@ -1860,6 +1880,10 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
     // le côté fournisseurs (droit Facturation : administrateurs pour l'instant).
     use super::contacts::side_item;
     let v = s.billing.ui.view;
+    // Navigation B (D-44) : le catalogue et ses réglages ont leur propre colonne.
+    if matches!(v, View::Rates | View::Costs) {
+        return super::bill_catalogue::sidebar(s, t, cx);
+    }
     let liste = s.billing.ui.liste;
     let bought = s.billing.ui.bought;
     let open = b::space(s).is_some();

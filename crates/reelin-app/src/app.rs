@@ -374,6 +374,30 @@ impl ReelinApp {
             Some("liste-commandes") => {
                 app.voir_liste(reelin_socle::screens::billing::View::Orders, cx)
             }
+            Some(m @ ("catalogue" | "catalogue-tournage" | "catalogue-fiche" | "couts")) => {
+                use reelin_socle::screens::billing::View;
+                app.voir_liste(
+                    if m == "couts" {
+                        View::Costs
+                    } else {
+                        View::Rates
+                    },
+                    cx,
+                );
+                if let Some(c) = &app.cleis {
+                    c.update(cx, |a, _| {
+                        if let Some(s) = a.session() {
+                            if m != "catalogue" {
+                                s.billing.ui.cat_choix = Some("trn".into());
+                            }
+                            if m == "catalogue-fiche" {
+                                s.billing.ui.cat_fiche = Some("real".into());
+                                s.billing.ui.cat_sel = vec!["real".into(), "chefop".into()];
+                            }
+                        }
+                    });
+                }
+            }
             Some("reglages-general") => app.a_propos(window, cx),
             Some("reglages-reinit") => {
                 app.dialogue_reglages(window, cx);
@@ -1360,7 +1384,21 @@ impl Render for ReelinApp {
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },
                 Onglet::Dossiers => match &self.cleis {
-                    Some(c) => crate::facturation::vue(c, window, cx),
+                    Some(c) => {
+                        // Le catalogue montre les marques de Reelin (D-43).
+                        let m: Vec<_> = self
+                            .base
+                            .marques
+                            .values()
+                            .map(|m| (m.nom.clone(), crate::kit::brand_color(&t, &m.couleur)))
+                            .collect();
+                        c.update(cx, |a, _| {
+                            if let Some(s) = a.session() {
+                                s.billing.ui.marques = m;
+                            }
+                        });
+                        crate::facturation::vue(c, window, cx)
+                    }
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },
                 Onglet::Pilotage => {

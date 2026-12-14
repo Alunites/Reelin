@@ -1456,7 +1456,15 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> A
             }))
             .test_support()
     };
-    let matches = |a: &Activity| q.is_empty() || cleis_core::text::fold(&a.name).contains(&q);
+    // Reelin (D-43) : les activités archivées ne se proposent plus ; le code se cherche aussi.
+    let cat = crate::catalogue::catalogue(s);
+    let matches = |a: &Activity| {
+        let f = cat.fiche(&a.id);
+        !f.is_some_and(|f| f.archivee)
+            && (q.is_empty()
+                || cleis_core::text::fold(&a.name).contains(&q)
+                || f.is_some_and(|f| cleis_core::text::fold(&f.code).contains(&q)))
+    };
     let mut m = menu_box(t)
         .id("bill-add-menu")
         .w(px(330.))

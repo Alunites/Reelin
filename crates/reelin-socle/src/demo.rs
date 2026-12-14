@@ -3224,7 +3224,7 @@ pub fn library_shot(
                 // D-164: the new fields on a row's page, the relation's picker.
                 "fields" | "relation-pick" => ("Brand film", None),
                 "workflow" => ("Workflows", None),
-                "grading" => ("Colour grading", None),
+                "grading" => ("Étalonnage", None),
                 "social" | "social-add" | "social-columns" | "social-label" | "social-cell"
                 | "social-void" | "social-filter" | "social-wrap" | "social-month" => {
                     ("Social media planning", None)
@@ -4128,16 +4128,16 @@ pub fn billing(s: &mut crate::app::Session) {
         activities: vec![
             act(
                 "cam",
-                "Camera operator",
+                "Cadreur",
                 "camera",
                 Unit::Day,
                 Some(65_000),
                 None,
-                "Shooting",
+                "Tournage",
             ),
             act(
                 "edit",
-                "Editing",
+                "Montage",
                 "film",
                 Unit::Day,
                 Some(55_000),
@@ -4146,7 +4146,7 @@ pub fn billing(s: &mut crate::app::Session) {
             ),
             act(
                 "grade",
-                "Colour grading",
+                "Étalonnage",
                 "palette",
                 Unit::Day,
                 Some(60_000),
@@ -4155,7 +4155,7 @@ pub fn billing(s: &mut crate::app::Session) {
             ),
             act(
                 "sound",
-                "Sound mix",
+                "Mixage son",
                 "headphones",
                 Unit::Hour,
                 None,
@@ -4173,21 +4173,21 @@ pub fn billing(s: &mut crate::app::Session) {
             ),
             act(
                 "pm",
-                "Project management",
+                "Gestion de projet",
                 "briefcase",
                 Unit::Day,
                 Some(60_000),
                 None,
-                "Management",
+                "Gestion",
             ),
             act(
                 "cuts",
-                "Social cut-downs (×3)",
+                "Déclinaisons réseaux sociaux (×3)",
                 "tag",
                 Unit::Flat,
                 Some(45_000),
                 None,
-                "Delivery",
+                "Livraison",
             ),
         ],
         visibility: Visibility::default(),
@@ -4261,7 +4261,10 @@ pub fn billing(s: &mut crate::app::Session) {
         updated: 0,
     };
     let _ = crate::billing::write(s, settings.clone());
+    // Reelin (D-43) : un catalogue fictif en français, rangé en dossiers.
+    let (rates, catalogue) = crate::catalogue::demo(rates);
     let _ = crate::billing::write(s, rates);
+    let _ = crate::billing::write(s, catalogue);
     let _ = crate::billing::write(s, costs);
     // The projects of the demo Library, given their clients.
     let tr = |x: &str| crate::i18n::tr_dynamic(x);
@@ -4358,11 +4361,11 @@ pub fn billing(s: &mut crate::app::Session) {
         20,
         vec![
             section("Shooting"),
-            line("cam", "Camera operator", Unit::Day, 3., 65_000),
+            line("cam", "Cadreur", Unit::Day, 3., 65_000),
             section("Post-production"),
-            line("edit", "Editing", Unit::Day, 3., 55_000),
+            line("edit", "Montage", Unit::Day, 3., 55_000),
             section("Management"),
-            line("pm", "Project management", Unit::Day, 2., 60_000),
+            line("pm", "Gestion de projet", Unit::Day, 2., 60_000),
         ],
     );
     let q_social = quote(
@@ -4374,9 +4377,9 @@ pub fn billing(s: &mut crate::app::Session) {
         45,
         vec![
             section("Shooting"),
-            line("cam", "Camera operator", Unit::Day, 6., 65_000),
+            line("cam", "Cadreur", Unit::Day, 6., 65_000),
             section("Post-production"),
-            line("edit", "Editing", Unit::Day, 8., 55_000),
+            line("edit", "Montage", Unit::Day, 8., 55_000),
             line("motion", "Motion design", Unit::Day, 4., 62_000),
             section("Delivery"),
             Line {
@@ -4400,8 +4403,8 @@ pub fn billing(s: &mut crate::app::Session) {
         60,
         vec![
             line("motion", "Motion design", Unit::Day, 2., 62_000),
-            line("edit", "Editing", Unit::Day, 2., 55_000),
-            line("pm", "Project management", Unit::Day, 1., 60_000),
+            line("edit", "Montage", Unit::Day, 2., 55_000),
+            line("pm", "Gestion de projet", Unit::Day, 1., 60_000),
             Line {
                 kind: LineKind::Text,
                 description: "Hosting set-up".into(),
@@ -4422,9 +4425,9 @@ pub fn billing(s: &mut crate::app::Session) {
         QuoteStatus::Signed,
         80,
         vec![
-            line("edit", "Editing", Unit::Day, 2., 55_000),
-            line("grade", "Colour grading", Unit::Day, 1., 60_000),
-            line("pm", "Project management", Unit::Day, 0.5, 60_000),
+            line("edit", "Montage", Unit::Day, 2., 55_000),
+            line("grade", "Étalonnage", Unit::Day, 1., 60_000),
+            line("pm", "Gestion de projet", Unit::Day, 0.5, 60_000),
             Line {
                 kind: LineKind::Activity("sound".into()),
                 description: "Sound mix".into(),
@@ -4446,11 +4449,11 @@ pub fn billing(s: &mut crate::app::Session) {
         6,
         vec![
             section("Shooting"),
-            line("cam", "Camera operator", Unit::Day, 6., 65_000),
+            line("cam", "Cadreur", Unit::Day, 6., 65_000),
             section("Post-production"),
-            line("edit", "Editing", Unit::Day, 6., 55_000),
+            line("edit", "Montage", Unit::Day, 6., 55_000),
             section("Management"),
-            line("pm", "Project management", Unit::Day, 2.5, 60_000),
+            line("pm", "Gestion de projet", Unit::Day, 2.5, 60_000),
         ],
     );
     let q_employer = quote(
@@ -4461,9 +4464,9 @@ pub fn billing(s: &mut crate::app::Session) {
         QuoteStatus::Signed,
         70,
         vec![
-            line("cam", "Camera operator", Unit::Day, 1., 65_000),
-            line("edit", "Editing", Unit::Day, 1., 55_000),
-            line("pm", "Project management", Unit::Day, 1., 60_000),
+            line("cam", "Cadreur", Unit::Day, 1., 65_000),
+            line("edit", "Montage", Unit::Day, 1., 55_000),
+            line("pm", "Gestion de projet", Unit::Day, 1., 60_000),
             Line {
                 kind: LineKind::Text,
                 description: "Drone".into(),

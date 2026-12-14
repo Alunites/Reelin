@@ -26,6 +26,8 @@ pub struct Billing {
     pub shared: Vec<Shared>,
     /// Reelin : les commandes fournisseurs (D-38).
     pub orders: Vec<crate::commandes::Commande>,
+    /// Reelin : le catalogue des activités (dossiers, codes, coûts, historique ; D-43).
+    pub catalogue: Vec<crate::catalogue::Catalogue>,
     /// Ctrl+Z in the Billing tab: the records as they were before each change.
     pub undo: Vec<Step>,
     pub redo: Vec<Step>,
@@ -91,6 +93,9 @@ rec!(Quote, "bquote", quotes, |r| r.id.to_string());
 rec!(Invoice, "binvoice", invoices, |r| r.id.to_string());
 rec!(Purchase, "bpurchase", purchases, |r| r.id.to_string());
 rec!(ProjectBill, "bproj", projects, |r| r.page.to_string());
+rec!(crate::catalogue::Catalogue, "r.catalog", catalogue, |_r| {
+    "main".into()
+});
 
 fn load<R: Rec>(s: &mut Session) {
     let v: Vec<R> = s.vault.bills(R::KIND).unwrap_or_default();
@@ -117,6 +122,7 @@ pub fn reload(s: &mut Session) {
     load::<Invoice>(s);
     load::<Purchase>(s);
     load::<ProjectBill>(s);
+    load::<crate::catalogue::Catalogue>(s);
     crate::commandes::charger(s);
 }
 
@@ -519,9 +525,20 @@ pub fn was<R: Rec>(s: &Session, key: &str, space: SpaceId) -> Was {
 pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
     r.touch(cleis_core::now());
     let (key, space) = (r.key(), r.space());
-    s.vault
-        .put_bill(R::KIND, &key, space, cleis_core::now(), &r)
-        .map_err(|e| e.to_string())?;
+    if R::KIND.starts_with("r.") {
+        // Reelin : ses sortes passent par le coffre comme celles de la facturation.
+        s.vault.put_reelin(
+            R::KIND,
+            &format!("{key}-{space}"),
+            space,
+            cleis_core::now(),
+            &r,
+        )
+    } else {
+        s.vault
+            .put_bill(R::KIND, &key, space, cleis_core::now(), &r)
+    }
+    .map_err(|e| e.to_string())?;
     let list = R::list_mut(&mut s.billing);
     match list
         .iter()
@@ -534,9 +551,12 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
 }
 
 fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), String> {
-    s.vault
-        .purge_bill(R::KIND, key, space)
-        .map_err(|e| e.to_string())?;
+    if R::KIND.starts_with("r.") {
+        s.vault.purge_reelin(R::KIND, &format!("{key}-{space}"))
+    } else {
+        s.vault.purge_bill(R::KIND, key, space)
+    }
+    .map_err(|e| e.to_string())?;
     R::list_mut(&mut s.billing).retain(|x| !(x.key() == key && x.space() == space));
     Ok(())
 }
@@ -642,6 +662,7 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "binvoice" => put_back::<Invoice>(s, w),
         "bpurchase" => put_back::<Purchase>(s, w),
         "bproj" => put_back::<ProjectBill>(s, w),
+        "r.catalog" => put_back::<crate::catalogue::Catalogue>(s, w),
         "contact" => put_back_contact(s, w),
         k => Err(format!("unknown kind {k}")),
     }

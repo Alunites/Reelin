@@ -40,8 +40,8 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 82 essais) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
-- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages`, `--theme light`.
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 83 essais) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
 - Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
 - Première construction complète dans la session : une quarantaine de minutes (2 cœurs). Le disque se remplit vite (binaires de débogage) : `cargo clean -p reelin-app -p reelin-socle -p reelin-core` quand il manque de place.
@@ -62,8 +62,12 @@ Fait le 13/12 (version 0.4.0, décisions privées D-40 et D-41, maquettes valid�
 - Page du dossier : numéro en tête, cartes des pièces à créer (devis, commande, achat, note de frais prévue, facture) ; étape Appel d'offres à la création ; fenêtres déplaçables par leur barre de titre.
 - Pilotage (`reelin-app/src/pilotage.rs`, `screens/pilotage.rs`) : exercice (début réglable, 1er novembre par défaut), quadrimestres, facturé, en cours, probable (devis envoyés × probabilité), comparaison N-1, par marque, objectifs par quadrimestre réglés dans la page Prospection des Réglages (droit Facturation).
 
+Fait le 14/12 (version 0.4.1) : sortie des Réglages par les onglets corrigée ; familles repliables dans la colonne de Dossiers ; logo et icône de l'app (`crates/reelin-app/assets`, `packaging/`, `build.rs` pour Windows).
+
+Fait le 14/12 (version 0.5.0, décisions privées D-43 et D-44) : Tarifs et coûts devient le catalogue, sous-page de Dossiers avec sa propre colonne (`screens/bill_catalogue.rs`) : « ‹ Dossiers », dossiers et sous-dossiers d'activités, Archivées, puis Coût des personnes (`View::Costs`) et Entreprise et mentions. Liste avec recherche, tri, prix et coûts modifiables sur place, sélection et actions en lot (déplacer, prix en %, archiver) ; fiche de l'activité (unité, prix, coût et marge, section, texte du devis, marques, historique des prix). Données : sorte `r.catalog` (`catalogue.rs`), une fiche par espace de facturation, annulable par Ctrl+Z ; les activités restent celles de `brates`. Jeu d'essai du catalogue en français.
+
 Suite :
-1. PDF de la commande ; coûts engagés dans les marges du dossier ; habillage du devis par marque (maquette d'abord).
+1. Maquettes en attente : menu d'entreprise et Entreprises et connexions (D-45) ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges.
 2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.
 3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
 4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.

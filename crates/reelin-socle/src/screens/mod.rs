@@ -3,6 +3,7 @@ pub mod accounts;
 pub mod addresses;
 pub mod agenda;
 pub mod agenda_org;
+pub mod bill_catalogue;
 pub mod bill_docs;
 pub mod bill_projects;
 pub mod bill_rates;
