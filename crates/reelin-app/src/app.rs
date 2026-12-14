@@ -607,12 +607,29 @@ impl ReelinApp {
     pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
         use reelin_socle::screens::billing::{Pick, View};
         let v = match self.onglet {
-            Onglet::Dossiers => View::Projects(Pick::All),
-            Onglet::Pilotage => View::Overview,
-            _ => return,
+            Onglet::Dossiers => Some(View::Projects(Pick::All)),
+            Onglet::Pilotage => Some(View::Overview),
+            _ => None,
         };
-        if let Some(c) = &self.cleis {
-            crate::facturation::aller(c, v, cx);
+        let Some(c) = &self.cleis else { return };
+        match v {
+            Some(v) => crate::facturation::aller(c, v, cx),
+            // Les autres onglets ne montrent pas la facturation : la session quitte seulement la
+            // page Réglages, sinon le prochain dessin la rouvrirait (`veut_reglages`).
+            None => {
+                let retour = if self.onglet == Onglet::Contacts {
+                    reelin_socle::app::Tab::Contacts
+                } else {
+                    reelin_socle::app::Tab::Billing
+                };
+                c.update(cx, |a, _| {
+                    if let Some(s) = a.session()
+                        && s.tab == reelin_socle::app::Tab::Settings
+                    {
+                        s.tab = retour;
+                    }
+                });
+            }
         }
     }
 
@@ -1410,6 +1427,41 @@ impl Render for ReelinApp {
     }
 }
 
+/// Le symbole et le nom de Reelin (kit de marque du 14/12/2026), clairs sur fond sombre.
+fn marque(t: &Tokens) -> Div {
+    use std::sync::{Arc, OnceLock};
+    static IMAGES: OnceLock<[Arc<gpui_kit::Image>; 4]> = OnceLock::new();
+    let [sym, sym_inv, mot, mot_inv] = IMAGES.get_or_init(|| {
+        let png = |b: &'static [u8]| {
+            Arc::new(gpui_kit::Image::from_bytes(
+                gpui_kit::ImageFormat::Png,
+                b.to_vec(),
+            ))
+        };
+        [
+            png(include_bytes!("../assets/symbole-couleur.png")),
+            png(include_bytes!("../assets/symbole-inverse.png")),
+            png(include_bytes!("../assets/wordmark.png")),
+            png(include_bytes!("../assets/wordmark-inverse.png")),
+        ]
+    });
+    let sombre = t.mode == reelin_socle::theme::Mode::Dark;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            gpui_kit::img(if sombre { sym_inv.clone() } else { sym.clone() })
+                .h(px(17.))
+                .w(px(17. * 66. / 54.)),
+        )
+        .child(
+            gpui_kit::img(if sombre { mot_inv.clone() } else { mot.clone() })
+                .h(px(13.))
+                .w(px(13. * 132. / 43.)),
+        )
+}
+
 fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mac = cfg!(target_os = "macos");
     let mut nav = div().flex().items_end().h_full().gap(px(2.));
@@ -1452,8 +1504,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             .items_center()
             .gap(px(8.))
             .pl(px(if mac { 80. } else { 12. }))
-            .child(ui::icon("anchor", 16., t.text))
-            .child(div().font_weight(ui::W_STRONG).child("Reelin"))
+            .child(marque(t))
             .child(div().text_size(TEXT_SM).text_color(t.text_faint).child(
                 if app.cleis.is_some() {
                     "Alunites · test"

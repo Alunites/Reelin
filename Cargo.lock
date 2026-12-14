@@ -9262,7 +9262,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "calamine",
@@ -9271,6 +9271,7 @@ dependencies = [
  "cleis-crypto",
  "cleis-store",
  "directories",
+ "embed-resource",
  "gpui-kit",
  "reelin-core",
  "reelin-socle",
@@ -9282,7 +9283,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9292,7 +9293,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-socle"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-channel",
