@@ -2017,7 +2017,7 @@ pub fn library(s: &mut crate::app::Session) {
     let mut site = None;
     for (i, (no, client, _kind, title, status, billing, people, due, _)) in rows.iter().enumerate()
     {
-        let r = templates::new_row(&projects, PageId::new(), title);
+        let r = templates::new_row(&projects, PageId::new(), &tr(title));
         let tag_ids: Vec<String> = match i % 4 {
             0 => vec![tags[2].id.clone(), tags[3].id.clone()],
             1 => vec![tags[0].id.clone()],
@@ -4330,7 +4330,7 @@ pub fn billing(s: &mut crate::app::Session) {
                      lines: Vec<Line>| {
         let mut party = crate::billing::party_of(s, Some(client));
         if client == bank {
-            party.person = "Sofia Rossi · Brand manager".into();
+            party.person = "Sofia Rossi · Responsable de marque".into();
             party.person_email = "sofia@example-bank.com".into();
         }
         let q = Quote {
@@ -4348,7 +4348,7 @@ pub fn billing(s: &mut crate::app::Session) {
             sent: (status != QuoteStatus::Draft).then_some(cleis_core::now() - age * 86_400),
             deposit: 30,
             operation: Operation::Services,
-            payment: "30 days, transfer".into(),
+            payment: "30 jours, virement".into(),
             created: cleis_core::now() - age * 86_400,
             ..Default::default()
         };
@@ -4363,11 +4363,11 @@ pub fn billing(s: &mut crate::app::Session) {
         QuoteStatus::Signed,
         20,
         vec![
-            section("Shooting"),
+            section("Tournage"),
             line("cam", "Cadreur", Unit::Day, 3., 65_000),
             section("Post-production"),
             line("edit", "Montage", Unit::Day, 3., 55_000),
-            section("Management"),
+            section("Gestion"),
             line("pm", "Gestion de projet", Unit::Day, 2., 60_000),
         ],
     );
@@ -4379,15 +4379,15 @@ pub fn billing(s: &mut crate::app::Session) {
         QuoteStatus::Signed,
         45,
         vec![
-            section("Shooting"),
+            section("Tournage"),
             line("cam", "Cadreur", Unit::Day, 6., 65_000),
             section("Post-production"),
             line("edit", "Montage", Unit::Day, 8., 55_000),
             line("motion", "Motion design", Unit::Day, 4., 62_000),
-            section("Delivery"),
+            section("Livraison"),
             Line {
                 kind: LineKind::Activity("cuts".into()),
-                description: "Social cut-downs (×3)".into(),
+                description: "Déclinaisons réseaux sociaux (×3)".into(),
                 unit: Unit::Flat,
                 qty: 1000,
                 price: 45_000,
@@ -4410,7 +4410,7 @@ pub fn billing(s: &mut crate::app::Session) {
             line("pm", "Gestion de projet", Unit::Day, 1., 60_000),
             Line {
                 kind: LineKind::Text,
-                description: "Hosting set-up".into(),
+                description: "Mise en place de l'hébergement".into(),
                 unit: Unit::Flat,
                 qty: 1000,
                 price: 1_000,
@@ -4433,7 +4433,7 @@ pub fn billing(s: &mut crate::app::Session) {
             line("pm", "Gestion de projet", Unit::Day, 0.5, 60_000),
             Line {
                 kind: LineKind::Activity("sound".into()),
-                description: "Sound mix".into(),
+                description: "Mixage son".into(),
                 unit: Unit::Hour,
                 qty: 2000,
                 price: 9_000,
@@ -4451,11 +4451,11 @@ pub fn billing(s: &mut crate::app::Session) {
         QuoteStatus::Sent,
         6,
         vec![
-            section("Shooting"),
+            section("Tournage"),
             line("cam", "Cadreur", Unit::Day, 6., 65_000),
             section("Post-production"),
             line("edit", "Montage", Unit::Day, 6., 55_000),
-            section("Management"),
+            section("Gestion"),
             line("pm", "Gestion de projet", Unit::Day, 2.5, 60_000),
         ],
     );
@@ -4491,7 +4491,7 @@ pub fn billing(s: &mut crate::app::Session) {
         1,
         vec![
             section("Post-production"),
-            line("edit", "Editing (overrun)", Unit::Day, 1.5, 55_000),
+            line("edit", "Montage (dépassement)", Unit::Day, 1.5, 55_000),
         ],
     );
     for q in &quotes {
@@ -4545,12 +4545,12 @@ pub fn billing(s: &mut crate::app::Session) {
             i.payments.push(Payment {
                 day: (today - age + 7).min(today),
                 cents: incl,
-                note: "Transfer".into(),
+                note: "Virement".into(),
             });
             i.steps.push(Step {
                 state: InvoiceState::Cashed,
                 at: at((age - 7).max(0), 9),
-                note: "payment recorded".into(),
+                note: "paiement enregistré".into(),
             });
         }
         let _ = crate::billing::write(s, i.clone());
@@ -4573,7 +4573,7 @@ pub fn billing(s: &mut crate::app::Session) {
         s,
         &q_social,
         InvoiceKind::Deposit(30),
-        deposit_lines(&q_social, 30, "Deposit 30 % — quote D-038"),
+        deposit_lines(&q_social, 30, "Acompte 30 %, devis D-038"),
         40,
         vec![
             (InvoiceState::Sent, 40, ""),
@@ -4597,7 +4597,7 @@ pub fn billing(s: &mut crate::app::Session) {
         s,
         &q_social,
         InvoiceKind::Step(50),
-        deposit_lines(&q_social, 50, "Step 50 % — quote D-038"),
+        deposit_lines(&q_social, 50, "Étape 50 %, devis D-038"),
         12,
         vec![(InvoiceState::Sent, 12, "accounts@example-retail.com")],
         false,
@@ -4609,14 +4609,14 @@ pub fn billing(s: &mut crate::app::Session) {
         s,
         &q_r,
         InvoiceKind::Deposit(30),
-        deposit_lines(&q_r, 30, "Deposit 30 % — quote D-042"),
+        deposit_lines(&q_r, 30, "Acompte 30 %, devis D-042"),
         5,
         vec![
             (InvoiceState::Sent, 5, "accounts@example-films.com"),
             (
                 InvoiceState::Rejected,
                 4,
-                "The client's SIREN is missing: add it to Example Films in Contacts, then send again",
+                "Le SIREN du client manque : ajoutez-le à Example Films dans Contacts, puis renvoyez",
             ),
         ],
         false,
@@ -4625,7 +4625,7 @@ pub fn billing(s: &mut crate::app::Session) {
         s,
         &q_film,
         InvoiceKind::Deposit(30),
-        deposit_lines(&q_film, 30, "Deposit 30 % — quote D-041"),
+        deposit_lines(&q_film, 30, "Acompte 30 %, devis D-041"),
         2,
         vec![
             (InvoiceState::Sent, 2, "sofia@example-bank.com"),
@@ -4674,12 +4674,12 @@ pub fn billing(s: &mut crate::app::Session) {
             1,
             120_000,
             0,
-            "3 days camera operator × 400 €",
+            "3 jours de cadreur × 400 €",
             film,
             Some("cam"),
             "Freelance",
             PurchaseStatus::Received,
-            "VAT not applicable, art. 293 B of the CGI",
+            "TVA non applicable, art. 293 B du CGI",
         ),
         buy(
             Some(rental),
@@ -4688,10 +4688,10 @@ pub fn billing(s: &mut crate::app::Session) {
             1,
             45_000,
             9_000,
-            "Camera kit, 3 days",
+            "Kit caméra, 3 jours",
             film,
             None,
-            "Equipment",
+            "Matériel",
             PurchaseStatus::Approved,
             "",
         ),

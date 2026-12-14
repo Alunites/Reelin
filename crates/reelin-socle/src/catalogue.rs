@@ -200,6 +200,22 @@ pub fn montrees<'a>(
 }
 
 /// Nombre d'activités non archivées d'un dossier et de ses sous-dossiers.
+/// L'activité est-elle employée par une pièce (devis, facture, achat) ou une personne ?
+pub fn utilisee(s: &Session, id: &str) -> bool {
+    use cleis_core::billing::LineKind;
+    let dans = |l: &cleis_core::billing::Line| matches!(&l.kind, LineKind::Activity(a) if a == id);
+    b::quotes(s).iter().any(|q| q.lines.iter().any(dans))
+        || b::invoices(s).iter().any(|i| i.lines.iter().any(dans))
+        || b::purchases(s)
+            .iter()
+            .any(|p| p.activity.as_deref() == Some(id))
+        || b::costs(s).is_some_and(|c| {
+            c.people
+                .iter()
+                .any(|p| p.activities.iter().any(|a| a == id))
+        })
+}
+
 /// Les devis encore ouverts (brouillon ou envoyés) qui contiennent l'activité : ils gardent
 /// le prix du jour où la ligne a été ajoutée.
 pub fn devis_en_cours(s: &Session, id: &str) -> usize {

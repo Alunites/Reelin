@@ -38,6 +38,7 @@ for theme in ${THEMES:-dark}; do
   shot "catalogue-fiche-$theme" --tab dossiers --menu catalogue-fiche --theme $theme
   shot "couts-$theme" --tab dossiers --menu couts --theme $theme
   shot "entreprises-$theme" --menu entreprises --theme $theme
+  shot "exercice-$theme" --menu exercice --theme $theme
   shot "achats-$theme" --tab dossiers --menu liste-achats --theme $theme
   shot "pilotage-$theme" --tab pilotage --theme $theme
   shot "nouveau-dossier-$theme" --tab dossiers --menu nouveau-dossier --theme $theme

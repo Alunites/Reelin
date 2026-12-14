@@ -11,6 +11,10 @@ use reelin_socle::ui::{self, BtnKind};
 
 /// La page de Reelin dans la navigation des Réglages.
 pub const PAGE: &str = "Prospection";
+pub const PROFIL: &str = "Mon profil";
+pub const MARQUES: &str = "Marques";
+/// Exercice comptable, objectifs, numérotation des dossiers : la vie comptable de l'entreprise.
+pub const EXERCICE: &str = "Exercice et numérotation";
 /// La page des entreprises (D-45, D-47, D-48, maquette « Réglages · entreprises et connexions »).
 pub const ENTREPRISES: &str = "Entreprises et connexions";
 
@@ -30,12 +34,16 @@ pub fn render(
     let corps = if page == ENTREPRISES {
         Some(entreprises(app, t, cx).into_any_element())
     } else {
-        corps(app, t, cx).map(|d| {
+        let page = [PROFIL, PAGE, MARQUES, EXERCICE]
+            .into_iter()
+            .find(|p| *p == page)
+            .unwrap_or(PAGE);
+        corps(app, page, t, cx).map(|d| {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .child(ui::page_heading(PAGE))
+                .child(ui::page_heading(page))
                 .child(ui::section(t).child(d))
                 .into_any_element()
         })
@@ -341,7 +349,7 @@ fn carte_versions(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> D
         )
 }
 
-fn corps(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
+fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
     let Dialogue::Reglages {
         premier,
         dormant,
@@ -411,60 +419,108 @@ fn corps(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div
             .child(div().size(px(10.)))
             .child(div().flex_1().child(Input::new(nouvelle))),
     );
-    let c = div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(kit::label(t, "Moi"))
-        .child(ligne(
-            "Prénom",
-            "Le nom affiché pour vos actions, sur ce poste",
-            moi,
-            200.,
-        ))
-        .child(kit::label(t, "Dossiers"))
-        .child(ligne(
-            "Premier numéro",
-            "Réglé à la mise en service ; jamais sous un numéro déjà donné",
-            premier,
-            120.,
-        ))
-        .child(ligne(
-            "Client dormant après",
-            "Jours sans affaire avant de repasser en prospection",
-            dormant,
-            120.,
-        ))
-        .child(kit::label(t, "Marques"))
-        .child(mq)
-        .when(admin, |d| {
-            let mut d = d
-                .child(kit::label(t, format!("Pilotage, exercice {}", ex.nom())))
-                .child(ligne(
-                    "Début d'exercice",
-                    "Mois de début, de 1 à 12 (11 pour le 1er novembre)",
-                    debut,
-                    120.,
+    let suffixe = |l: Div, x: &'static str| l.child(kit::faint(t, x));
+    let mut c = div().flex().flex_col().gap(px(10.));
+    match page {
+        PROFIL => {
+            c = c.child(ligne(
+                "Prénom",
+                "Le nom affiché pour vos actions et sur « Ma journée », sur ce poste",
+                moi,
+                200.,
+            ));
+        }
+        MARQUES => {
+            c = c.child(mq);
+        }
+        EXERCICE => {
+            let choisi = debut.read(cx).value().trim().parse::<u32>().unwrap_or(11);
+            let mut mois = div().flex().flex_wrap().gap(px(4.));
+            for m in 1..=12u32 {
+                let on = m == choisi;
+                mois = mois.child(clic(
+                    div()
+                        .id(SharedString::from(format!("rg-mois-{m}")))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .rounded(RADIUS_SM)
+                        .border_1()
+                        .border_color(if on { t.accent_text } else { t.line })
+                        .when(on, |d| d.bg(t.accent_soft))
+                        .text_size(TEXT_SM)
+                        .text_color(if on { t.text } else { t.text_muted })
+                        .flex()
+                        .items_center()
+                        .child(crate::pilotage::nom_mois(m)),
+                    cx,
+                    move |this, window, cx| {
+                        if let Some(Dialogue::Reglages { debut, .. }) = &this.reglages {
+                            let d = debut.clone();
+                            d.update(cx, |i, cx| i.set_value(m.to_string(), window, cx));
+                        }
+                    },
                 ));
-            for (q, champ) in objectifs.iter().enumerate() {
-                let (de, a) = crate::pilotage::periode(q as u8 + 1);
-                let m = |i: usize| crate::pilotage::nom_mois(((ex.mois - 1 + i as u32) % 12) + 1);
-                d = d.child(
-                    ligne(
-                        ["Objectif Q1", "Objectif Q2", "Objectif Q3"][q],
-                        [
-                            "Chiffre d'affaires HT visé, en euros",
-                            "Chiffre d'affaires HT visé, en euros",
-                            "Chiffre d'affaires HT visé, en euros",
-                        ][q],
-                        champ,
-                        160.,
-                    )
-                    .child(kit::faint(t, format!("{} à {}", m(de), m(a - 1)))),
-                );
             }
-            d
-        })
+            c = c
+                .child(kit::label(t, "Exercice"))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .id("rg-debut")
+                                .w(px(170.))
+                                .pt(px(4.))
+                                .text_size(TEXT_SM)
+                                .text_color(t.text_muted)
+                                .tooltip(ui::tip("Mois où commence l'exercice comptable : périodes du Pilotage et des Dossiers"))
+                                .child("Début d'exercice"),
+                        )
+                        .child(div().flex_1().child(mois)),
+                )
+                .child(kit::label(t, "Numérotation des dossiers"))
+                .child(suffixe(
+                    ligne(
+                        "Premier numéro",
+                        "À la mise en service : la suite des numéros de l'ancien logiciel ; jamais sous un numéro déjà donné",
+                        premier,
+                        120.,
+                    ),
+                    "puis un de plus à chaque dossier",
+                ));
+            if admin {
+                c = c.child(kit::label(t, format!("Objectifs, exercice {}", ex.nom())));
+                for (q, champ) in objectifs.iter().enumerate() {
+                    let (de, a) = crate::pilotage::periode(q as u8 + 1);
+                    let m =
+                        |i: usize| crate::pilotage::nom_mois(((ex.mois - 1 + i as u32) % 12) + 1);
+                    c = c.child(
+                        ligne(
+                            ["Quadrimestre 1", "Quadrimestre 2", "Quadrimestre 3"][q],
+                            "Chiffre d'affaires HT visé, en euros",
+                            champ,
+                            160.,
+                        )
+                        .child(kit::faint(t, format!("€ HT · {} à {}", m(de), m(a - 1)))),
+                    );
+                }
+            }
+        }
+        _ => {
+            c = c.child(suffixe(
+                ligne(
+                    "Client dormant après",
+                    "Sans devis signé, facture ni échange depuis ce temps : le client repasse en prospection",
+                    dormant,
+                    80.,
+                ),
+                "mois",
+            ));
+        }
+    }
+    let c = c
         .when_some(erreur.clone(), |d, e| {
             d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e))
         })

@@ -1878,6 +1878,8 @@ fn panneau(
         .when(admin, |d| {
             let id1 = id.clone();
             let id2 = id.clone();
+            let id3 = id.clone();
+            let utilisee = k::utilisee(s, &id);
             d.child(
                 div()
                     .flex()
@@ -1899,7 +1901,30 @@ fn panneau(
                                 this.cat_archiver(vec![id2.clone()], !archivee, cx)
                             }))
                             .test_support(),
-                    ),
+                    )
+                    // Supprimer : seulement une activité qu'aucun devis, facture ni achat n'emploie ;
+                    // sinon on l'archive, pour que les pièces gardent leur lien (14/12/2026).
+                    .child(div().flex_1())
+                    .child(if utilisee {
+                        div()
+                            .id("cat-supprimer-non")
+                            .child(
+                                button("cat-supprimer-off", t, BtnKind::Ghost, true)
+                                    .opacity(0.45)
+                                    .child(icon("trash", 14., t.text_faint))
+                                    .child("Supprimer"),
+                            )
+                            .tooltip(tip("Employée dans un devis, une facture ou un achat : archivez-la"))
+                            .into_any_element()
+                    } else {
+                        button("cat-supprimer", t, BtnKind::DangerGhost, true)
+                            .child(icon("trash", 14., t.danger_text))
+                            .child("Supprimer")
+                            .tooltip(tip("Jamais employée : retirée du catalogue (Ctrl+Z pour revenir)"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.cat_supprimer(id3.clone(), cx)))
+                            .test_support()
+                            .into_any_element()
+                    }),
             )
         })
 }
@@ -2158,6 +2183,38 @@ impl CleisApp {
                 .map(|d| d.nom.clone())
                 .unwrap_or_default();
             k::enregistrer(s, c, &nom)
+        });
+    }
+}
+
+impl CleisApp {
+    /// Retire une activité jamais employée (et sa fiche), en une seule action annulable.
+    pub fn cat_supprimer(&mut self, id: String, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            if k::utilisee(s, &id) {
+                return Err("Employée dans une pièce : archivez-la plutôt".into());
+            }
+            let mut r = b::rates(s);
+            let Some(a) = r.activities.iter().position(|a| a.id == id) else {
+                return Ok(());
+            };
+            let nom = r.activities.remove(a).name;
+            let mut c = k::catalogue(s);
+            c.fiches.retain(|f| f.id != id);
+            if s.billing.ui.cat_fiche.as_deref() == Some(id.as_str()) {
+                s.billing.ui.cat_fiche = None;
+            }
+            s.billing.ui.cat_sel.retain(|x| *x != id);
+            b::save_all(
+                s,
+                |s, ws| {
+                    ws.push(b::was::<cleis_core::billing::Rates>(s, "main", r.space));
+                    b::write(s, r)?;
+                    ws.push(b::was::<Catalogue>(s, "main", c.space));
+                    b::write(s, c)
+                },
+                &nom,
+            )
         });
     }
 }

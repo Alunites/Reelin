@@ -40,8 +40,8 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 85 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
-- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 87 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|exercice|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
 - Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
 - Première construction complète dans la session : une quarantaine de minutes (2 cœurs). Le disque se remplit vite (binaires de débogage) : `cargo clean -p reelin-app -p reelin-socle -p reelin-core` quand il manque de place.
@@ -80,6 +80,13 @@ Fait le 14/12 au soir (version 0.6.1, décisions privées D-47, D-48) :
 - Jeu d'essai recalé à chaque ouverture (`reelin_core::demo::rafraichir`, `Reglages.jour_essai`) : échéances décalées à la date du jour, pistes du premier membre fictif passées à qui utilise l'app.
 - Réglages › Entreprises et connexions (`screens/reglages.rs`, `ENTREPRISES`) : bac à sable (données, numérotation, connexions et leur mode, réinitialisation), ajout d'une entreprise (prévu), circuit des versions Stable ou Bêta (`store::lire_canal_beta`, pré-versions de GitHub).
 - « Cleis » remplacé par « Reelin » dans les textes de l'app (`i18n/fr.json`), sauf le serveur ; Sécurité, Comptes et Synchro du coffre personnel masqués ; vrai nom de l'ordinateur, appareils fictifs retirés.
+
+Fait le 15/12 (version 0.6.2) :
+- Réglages de Reelin en pages : Mon profil, Prospection (client dormant en mois), Marques, Exercice et numérotation (début d'exercice par mois, objectifs par quadrimestre en € HT, premier numéro de dossier), Entreprises et connexions.
+- Liste des dossiers : colonne Marque (`BillingUi.marque_dossier`, donnée par Reelin), périodes comptées depuis le début d'exercice en quadrimestres (`Period::range_depuis`, `reelin::debut_exercice`), colonnes déplaçables en glissant leurs titres (`reelin::ordre_colonnes`, fichier `colonnes-dossiers.txt` du poste).
+- Dossier : « Changer de responsable » affiche la liste des membres.
+- Catalogue : supprimer une activité jamais employée (`catalogue::utilisee`) ; sinon l'archiver.
+- Jeu d'essai de la facturation en français (titres des projets, lignes, paiements, achats) ; projets d'exemple rattachés à une marque dans le bac à sable ; démonstration (`--demo`) toujours sur un coffre neuf.
 
 Suite :
 1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).

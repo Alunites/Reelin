@@ -112,28 +112,34 @@ impl Period {
     pub fn label(self) -> &'static str {
         match self {
             Period::Month => "Month",
-            Period::Quarter => "Quarter",
+            Period::Quarter => "Quadrimestre",
             Period::HalfYear => "Half-year",
-            Period::Year => "Year",
+            Period::Year => "Exercice",
         }
     }
-    /// Its first and last day around `today`.
+    /// Its first and last day around `today`. Reelin (14/12/2026) : comptés depuis le début de
+    /// l'exercice (`crate::reelin::debut_exercice`), en quadrimestres plutôt qu'en trimestres.
     pub fn range(self, today: i64) -> (i64, i64) {
+        self.range_depuis(today, crate::reelin::debut_exercice())
+    }
+
+    /// La période autour de `today`, l'exercice commençant au mois `debut` (1 à 12).
+    pub fn range_depuis(self, today: i64, debut: u32) -> (i64, i64) {
         let (y, m, _) = cleis_core::work::ymd(today);
-        let months = match self {
+        let months: i64 = match self {
             Period::Month => 1,
-            Period::Quarter => 3,
+            Period::Quarter => 4,
             Period::HalfYear => 6,
             Period::Year => 12,
         };
-        let first = (m - 1) / months * months + 1;
-        let start = cleis_core::work::days(y, first, 1);
-        let (ny, nm) = if first + months > 12 {
-            (y + 1, first + months - 12)
-        } else {
-            (y, first + months)
-        };
-        (start, cleis_core::work::days(ny, nm, 1) - 1)
+        let debut = i64::from(debut.clamp(1, 12));
+        let abs = y * 12 + i64::from(m) - 1;
+        let depuis = (i64::from(m) - debut).rem_euclid(12);
+        let start = abs - depuis + depuis / months * months;
+        let end = start + months;
+        let jour =
+            |a: i64| cleis_core::work::days(a.div_euclid(12), (a.rem_euclid(12) + 1) as u32, 1);
+        (jour(start), jour(end) - 1)
     }
 }
 
@@ -285,6 +291,8 @@ pub struct BillingUi {
     pub cat_cout_qui: Option<String>,
     /// Reelin : les marques (nom, couleur), données par Reelin à chaque dessin.
     pub marques: Vec<(String, Hsla)>,
+    /// Reelin : la marque de chaque dossier (identifiant de page), donnée par Reelin.
+    pub marque_dossier: std::collections::HashMap<String, (String, Hsla)>,
     pub period: Period,
     pub proj_tab: ProjTab,
     pub bought: Bought,
@@ -1070,6 +1078,34 @@ pub fn head_row(t: &Tokens, cols: &[Col], names: &[&str]) -> Div {
     r
 }
 
+/// Reelin : le titre d'une colonne tiré vers un autre.
+#[derive(Clone)]
+pub struct ColonneGlissee(pub &'static str, pub String);
+
+pub struct FantomeColonne(ColonneGlissee, gpui_kit::Point<gpui_kit::Pixels>);
+
+impl gpui_kit::Render for FantomeColonne {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = crate::theme::tokens(cx);
+        div().pl(self.1.x).pt(self.1.y).child(
+            div()
+                .h(px(26.))
+                .px(px(10.))
+                .rounded(RADIUS_MD)
+                .bg(t.surface_raised)
+                .border_1()
+                .border_color(t.focus)
+                .shadow_lg()
+                .text_size(TEXT_SM)
+                .font_weight(W_MEDIUM)
+                .text_color(t.text)
+                .flex()
+                .items_center()
+                .child(self.0.1.clone()),
+        )
+    }
+}
+
 /// Reelin (D-41) : en-tête de la liste des dossiers, triée au clic (flèche sur la colonne
 /// triée, second clic : sens inverse).
 pub fn head_row_tri(
@@ -1094,14 +1130,28 @@ pub fn head_row_tri(
         } else {
             ""
         };
+        let lit = t.accent_soft;
+        let nom = crate::i18n::tr_owned(n);
         r = r.child(cell(
             *c,
             div()
                 .id(SharedString::from(format!("tri-{k}")))
                 .cursor_pointer()
+                .rounded(RADIUS_SM)
+                .px(px(2.))
                 .when(on, |d| d.text_color(t.text))
                 .hover(|d| d.text_color(t.text))
-                .child(format!("{}{fleche}", crate::i18n::tr_owned(n)))
+                .child(format!("{}{fleche}", nom))
+                // Glisser un titre sur un autre : la colonne se place avant lui (14/12/2026).
+                .on_drag(ColonneGlissee(k, nom.clone()), |g, decalage, _, cx| {
+                    let g = g.clone();
+                    cx.new(|_| FantomeColonne(g, decalage))
+                })
+                .drag_over::<ColonneGlissee>(move |d, _, _, _| d.bg(lit))
+                .on_drop(cx.listener(move |_this, g: &ColonneGlissee, _, cx| {
+                    crate::reelin::placer_colonne(g.0, k);
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(s) = this.session() {
                         let cur = s.billing.ui.tri.unwrap_or(("no", true));

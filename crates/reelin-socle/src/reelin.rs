@@ -224,3 +224,111 @@ pub fn rattacher_facturation(s: &mut crate::app::Session) {
         }
     }
 }
+
+// ------------------------------------------------------------------ réglages d'affichage
+
+static DEBUT_EXERCICE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// Le mois de début d'exercice (1 à 12), donné par Reelin : les périodes de la facturation
+/// (mois, quadrimestre, exercice) en partent. 1 : l'année civile.
+pub fn debut_exercice() -> u32 {
+    DEBUT_EXERCICE
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .clamp(1, 12)
+}
+
+pub fn regler_debut_exercice(m: u32) {
+    DEBUT_EXERCICE.store(m.clamp(1, 12), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn fichier_colonnes() -> Option<std::path::PathBuf> {
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin")
+        .map(|d| d.config_dir().join("colonnes-dossiers.txt"))
+}
+
+/// Toutes les colonnes de la liste des dossiers, dans l'ordre choisi sur ce poste.
+pub fn ordre_colonnes() -> Vec<&'static str> {
+    let defaut: Vec<&'static str> = ["no", "name"]
+        .into_iter()
+        .chain(
+            crate::screens::bill_projects::COLUMNS
+                .iter()
+                .map(|(k, _)| *k),
+        )
+        .collect();
+    let lu = fichier_colonnes()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    ranger(&defaut, &lu)
+}
+
+/// L'ordre lu (clés séparées par des virgules), complété des colonnes qu'il n'a pas.
+fn ranger(defaut: &[&'static str], lu: &str) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = lu
+        .split(',')
+        .filter_map(|k| defaut.iter().find(|d| **d == k.trim()).copied())
+        .collect();
+    v.dedup();
+    for d in defaut {
+        if !v.contains(d) {
+            v.push(d);
+        }
+    }
+    v
+}
+
+/// Place la colonne `de` juste avant `avant`, et garde l'ordre.
+pub fn placer_colonne(de: &'static str, avant: &'static str) {
+    if de == avant {
+        return;
+    }
+    let mut v = ordre_colonnes();
+    v.retain(|k| *k != de);
+    let i = v.iter().position(|k| *k == avant).unwrap_or(v.len());
+    v.insert(i, de);
+    if let Some(f) = fichier_colonnes() {
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, v.join(","));
+    }
+}
+
+#[cfg(test)]
+mod tests_affichage {
+    #[test]
+    fn ordre_complete_et_sans_inconnu() {
+        let d = ["no", "name", "client", "brand"];
+        assert_eq!(super::ranger(&d, ""), d.to_vec());
+        assert_eq!(
+            super::ranger(&d, "client,zzz,no"),
+            vec!["client", "no", "name", "brand"]
+        );
+    }
+
+    #[test]
+    fn periodes_sur_l_exercice() {
+        use crate::screens::billing::Period;
+        use cleis_core::work::days;
+        super::regler_debut_exercice(11);
+        // Le 14/12/2026 : exercice du 1/11/2026 au 31/10/2027, quadrimestre nov. à févr.
+        let j = days(2026, 12, 14);
+        assert_eq!(
+            Period::Year.range(j),
+            (days(2026, 11, 1), days(2027, 11, 1) - 1)
+        );
+        assert_eq!(
+            Period::Quarter.range(j),
+            (days(2026, 11, 1), days(2027, 3, 1) - 1)
+        );
+        assert_eq!(
+            Period::Month.range(j),
+            (days(2026, 12, 1), days(2027, 1, 1) - 1)
+        );
+        super::regler_debut_exercice(1);
+        assert_eq!(
+            Period::Year.range(j),
+            (days(2026, 1, 1), days(2027, 1, 1) - 1)
+        );
+    }
+}

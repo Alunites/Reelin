@@ -14,8 +14,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, div, px};
 
 /// The columns of the projects' table that can be hidden.
-pub const COLUMNS: [(&str, &str); 9] = [
+pub const COLUMNS: [(&str, &str); 10] = [
     ("client", "Client"),
+    ("brand", "Marque"),
     ("lead", "Resp."),
     ("status", "Status"),
     ("quoted", "Devisé HT"),
@@ -87,6 +88,11 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         match tri.0 {
             "name" => cleis_core::text::fold(&l.p.name),
             "client" => cleis_core::text::fold(&b::contact_name(s, l.p.client)),
+            "brand" => ui
+                .marque_dossier
+                .get(&l.p.page.to_string())
+                .map(|m| cleis_core::text::fold(&m.0))
+                .unwrap_or_default(),
             "lead" => b::lead_of(s, &l.p)
                 .map(|m| b::member(s, m).0)
                 .unwrap_or_default(),
@@ -224,13 +230,24 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         ],
     );
     // The table.
-    let mut cols: Vec<(&'static str, Col, &str)> =
-        vec![("no", col(64.), "N°"), ("name", FILL, "Dossier")];
-    for (k, name) in COLUMNS {
-        if !show(k) {
+    // Reelin : l'ordre des colonnes, choisi en glissant leurs titres (gardé sur ce poste).
+    let mut cols: Vec<(&'static str, Col, &str)> = vec![];
+    for k in crate::reelin::ordre_colonnes() {
+        let name = match k {
+            "no" => "N°",
+            "name" => "Dossier",
+            k => match COLUMNS.iter().find(|(c, _)| *c == k) {
+                Some((_, n)) => n,
+                None => continue,
+            },
+        };
+        if !matches!(k, "no" | "name") && !show(k) {
             continue;
         }
         let c = match k {
+            "no" => col(64.),
+            "name" => FILL,
+            "brand" => col(120.),
             "client" => col(120.),
             "lead" => col(44.),
             "status" => col(100.),
@@ -311,6 +328,23 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                     .text_ellipsis()
                     .child(b::contact_name(s, l.p.client))
                     .into_any_element(),
+                "brand" => match ui.marque_dossier.get(&page.to_string()) {
+                    Some((nom, coul)) => div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .min_w_0()
+                        .child(div().flex_none().size(px(8.)).rounded_full().bg(*coul))
+                        .child(
+                            div()
+                                .text_color(t.text_muted)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(nom.clone()),
+                        )
+                        .into_any_element(),
+                    None => div().text_color(t.text_faint).child("—").into_any_element(),
+                },
                 "lead" => match b::lead_of(s, &l.p) {
                     Some(m) => avatar(t, &b::member(s, m).1, 20.).into_any_element(),
                     None => div().into_any_element(),

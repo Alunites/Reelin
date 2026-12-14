@@ -32,6 +32,15 @@ pub fn ouvrir<V: 'static>(
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
+    // Démonstration : toujours un coffre neuf. Le fichier porte le numéro du processus, et un
+    // numéro déjà servi rouvrirait le coffre d'une ancienne démonstration (14/12/2026).
+    if demo {
+        for ext in ["", "-wal", "-shm", ".device"] {
+            let mut f = path.clone().into_os_string();
+            f.push(ext);
+            let _ = std::fs::remove_file(f);
+        }
+    }
     let neuf = !path.exists();
     if neuf {
         reelin_socle::demo::create(&path)?;
@@ -194,7 +203,10 @@ pub fn reglages(
         let extra = reelin_socle::screens::settings::ReelinExtra {
             group: "Reelin".into(),
             pages: vec![
+                ("user", crate::screens::reglages::PROFIL),
                 ("target", crate::screens::reglages::PAGE),
+                ("palette", crate::screens::reglages::MARQUES),
+                ("calendar", crate::screens::reglages::EXERCICE),
                 ("building", crate::screens::reglages::ENTREPRISES),
             ],
             body: corps,

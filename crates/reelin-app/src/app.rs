@@ -267,13 +267,46 @@ impl ReelinApp {
                         .session()
                         .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
                     let vide = crate::store::charger(&s.vault, &s.contacts, &mut base)?;
+                    let projets = reelin_socle::billing::projects(s);
                     if vide {
                         reelin_core::demo::remplir(&mut base, maintenant());
                         crate::pilotage::objectifs_fictifs(&mut base, maintenant());
                         crate::store::ecrire(app, &mut base, cx)?;
                     }
                     // Bac à sable : le jeu d'essai à votre nom et à la date du jour.
-                    if reelin_core::demo::rafraichir(&mut base, maintenant()) {
+                    let mut change = reelin_core::demo::rafraichir(&mut base, maintenant());
+                    // Les projets d'exemple de la facturation reçoivent une marque (colonne
+                    // Marque, Pilotage par marque).
+                    let marques: Vec<String> = base.marques.keys().cloned().collect();
+                    if !marques.is_empty() {
+                        for (i, p) in projets.iter().enumerate() {
+                            let id = p.page.to_string();
+                            if base.dossiers.contains_key(&id) {
+                                continue;
+                            }
+                            let d = reelin_core::Dossier {
+                                id: id.clone(),
+                                numero: p.no.trim().parse().unwrap_or(0),
+                                titre: p.name.clone(),
+                                marque: Some(marques[i % marques.len()].clone()),
+                                responsable: base.moi.clone(),
+                                probabilite: 50,
+                                ..Default::default()
+                            };
+                            if base.ouvrir_dossier(d, None, maintenant()).is_ok()
+                                && let Some(mut d) = base.dossiers.get(&id).cloned()
+                            {
+                                d.etape = if p.done {
+                                    reelin_core::Etape::Paye
+                                } else {
+                                    reelin_core::Etape::Production
+                                };
+                                let _ = base.modifier_dossier(d, maintenant());
+                                change = true;
+                            }
+                        }
+                    }
+                    if change {
                         crate::store::ecrire(app, &mut base, cx)?;
                     }
                     anyhow::Ok(())
@@ -372,6 +405,9 @@ impl ReelinApp {
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
             Some("entreprises") => app.ouvrir_entreprises(window, cx),
+            Some("exercice") => {
+                app.ouvrir_page_reglages(crate::screens::reglages::EXERCICE, window, cx)
+            }
             Some("liste-devis") => app.voir_liste(reelin_socle::screens::billing::View::Quotes, cx),
             Some("liste-achats") => {
                 app.voir_liste(reelin_socle::screens::billing::View::Purchases, cx)
@@ -549,6 +585,24 @@ impl ReelinApp {
                     *reinit = false;
                 }
             }
+        }
+    }
+
+    /// Une page des Réglages de Reelin.
+    pub fn ouvrir_page_reglages(
+        &mut self,
+        page: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialogue_reglages(window, cx);
+        if let Some(c) = self.cleis.clone() {
+            c.update(cx, |a, cx| {
+                if let Some(s) = a.session() {
+                    s.settings_page = page;
+                }
+                cx.notify();
+            });
         }
     }
 
@@ -1155,9 +1209,12 @@ impl ReelinApp {
             window,
             cx,
         );
+        // En mois (12 = 365 jours) : plus parlant que des jours (14/12/2026).
         let dormant = champ(
-            self.base.reglages.dormant_jours.to_string(),
-            "365",
+            ((self.base.reglages.dormant_jours * 12 + 182) / 365)
+                .max(1)
+                .to_string(),
+            "12",
             window,
             cx,
         );
@@ -1255,9 +1312,18 @@ impl ReelinApp {
                 }
                 self.base.regler_premier_numero(p, quand)?;
             }
-            let d: u32 = d.parse().map_err(|_| {
-                reelin_core::Refus::Champ("Client dormant : un nombre de jours.".into())
-            })?;
+            let d: u32 = d
+                .parse::<u32>()
+                .map(|m| (m.max(1) * 365 + 6) / 12)
+                .map_err(|_| {
+                    reelin_core::Refus::Champ("Client dormant : un nombre de mois.".into())
+                })?;
+            // Les mêmes mois relus donnent les mêmes jours : pas de changement fantôme.
+            let d = if (self.base.reglages.dormant_jours * 12 + 182) / 365 == (d * 12 + 182) / 365 {
+                self.base.reglages.dormant_jours
+            } else {
+                d
+            };
             if d != self.base.reglages.dormant_jours {
                 let mut r = self.base.reglages.clone();
                 r.dormant_jours = d.max(1);
@@ -1420,9 +1486,26 @@ impl Render for ReelinApp {
                             .values()
                             .map(|m| (m.nom.clone(), crate::kit::brand_color(&t, &m.couleur)))
                             .collect();
+                        // La marque de chaque dossier, et l'exercice pour les périodes.
+                        let md: std::collections::HashMap<String, (String, gpui_kit::Hsla)> = self
+                            .base
+                            .dossiers
+                            .values()
+                            .filter_map(|d| {
+                                let m = self.base.marques.get(d.marque.as_deref()?)?;
+                                Some((
+                                    d.id.clone(),
+                                    (m.nom.clone(), crate::kit::brand_color(&t, &m.couleur)),
+                                ))
+                            })
+                            .collect();
+                        reelin_socle::reelin::regler_debut_exercice(
+                            self.base.reglages.debut_exercice,
+                        );
                         c.update(cx, |a, _| {
                             if let Some(s) = a.session() {
                                 s.billing.ui.marques = m;
+                                s.billing.ui.marque_dossier = md;
                             }
                         });
                         crate::facturation::vue(c, window, cx)
