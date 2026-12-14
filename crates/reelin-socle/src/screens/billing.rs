@@ -175,6 +175,8 @@ pub enum Field {
     ActUnit(usize),
     CostKind(usize),
     CostPerson(usize),
+    /// Reelin : le statut d'une personne (coût des personnes, D-50).
+    CoutStatut(usize),
     ProjectLead(PageId),
     NewInvoice(PageId),
     InvoiceClient(DocId),
@@ -271,6 +273,16 @@ pub struct BillingUi {
     pub cat_sel: Vec<String>,
     pub cat_fiche: Option<String>,
     pub cat_tri: Option<(&'static str, bool)>,
+    /// Reelin : le dossier du catalogue renommé dans la colonne de gauche.
+    pub cat_renomme: Option<String>,
+    /// Reelin : la case à focaliser dès qu'elle existe (renommer, nouvelle activité).
+    pub focus_box: Option<String>,
+    /// Reelin : la personne ouverte dans Coût des personnes.
+    pub cout_sel: Option<String>,
+    /// Reelin : la fiche de l'activité montrée en anglais.
+    pub cat_en: bool,
+    /// Reelin : la personne choisie pour simuler la marge d'une activité.
+    pub cat_cout_qui: Option<String>,
     /// Reelin : les marques (nom, couleur), données par Reelin à chaque dessin.
     pub marques: Vec<(String, Hsla)>,
     pub period: Period,
@@ -388,6 +400,7 @@ impl CleisApp {
         }
         let want = std::mem::take(&mut *s.billing.ui.boxes.want.borrow_mut());
         if want.is_empty() {
+            self.bill_focus_box(window, cx);
             return;
         }
         let mut made = false;
@@ -413,13 +426,19 @@ impl CleisApp {
                 window,
                 move |this, st, ev: &InputEvent, window, cx| {
                     match ev {
+                        // Reelin : le catalogue demande une validation (Entrée ou ✓) ;
+                        // quitter la case garde la modification en attente, sans l'enregistrer.
+                        InputEvent::Blur if a_valider(&k) => cx.notify(),
+                        InputEvent::PressEnter { .. } if a_valider(&k) => {
+                            this.bill_valider(&k, window, cx);
+                        }
                         InputEvent::PressEnter { .. } | InputEvent::Blur => {
                             let v = st.read(cx).value().to_string();
                             this.bill_commit(&k, v, window, cx);
                         }
                         InputEvent::Change
                             // Searches and the line picker follow the typing.
-                            if (k.starts_with("s.") || k.starts_with("add.")) => {
+                            if (k.starts_with("s.") || k.starts_with("add.") || a_valider(&k)) => {
                                 cx.notify();
                             }
                         _ => {}
@@ -440,6 +459,68 @@ impl CleisApp {
         if made {
             cx.notify();
         }
+        self.bill_focus_box(window, cx);
+    }
+
+    /// Reelin : focalise la case demandée (`focus_box`) dès qu'elle existe, texte sélectionné.
+    fn bill_focus_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let Some(k) = s.billing.ui.focus_box.clone() else {
+            return;
+        };
+        let Some(input) = s.billing.ui.boxes.map.get(&k).map(|b| b.input.clone()) else {
+            return;
+        };
+        s.billing.ui.focus_box = None;
+        input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+    }
+
+    /// Reelin : enregistre la case validée (Entrée ou ✓).
+    pub fn bill_valider(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let Some(v) = s
+            .billing
+            .ui
+            .boxes
+            .map
+            .get(key)
+            .map(|b| b.input.read(cx).value().to_string())
+        else {
+            return;
+        };
+        if s.billing
+            .ui
+            .cat_renomme
+            .as_deref()
+            .is_some_and(|d| key == format!("catd.{d}.side.nom"))
+        {
+            s.billing.ui.cat_renomme = None;
+        }
+        self.bill_commit(key, v, window, cx);
+        self.bill_focus(window, cx);
+        cx.notify();
+    }
+
+    /// Reelin : annule la modification en attente (Échap ou ✕).
+    pub fn bill_annuler(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        if s.billing
+            .ui
+            .cat_renomme
+            .as_deref()
+            .is_some_and(|d| key == format!("catd.{d}.side.nom"))
+        {
+            s.billing.ui.cat_renomme = None;
+        }
+        if let Some(b) = s.billing.ui.boxes.map.get(key) {
+            let v = b.value.clone();
+            b.input.update(cx, |i, cx| i.set_value(v, window, cx));
+        }
+        self.bill_focus(window, cx);
+        cx.notify();
     }
 
     /// Shows a Billing view (the menus closed).
@@ -530,6 +611,9 @@ impl CleisApp {
             // Liste et fiche de l'activité : des cases distinctes pour le même champ.
             ["cat" | "catf", id, f] => crate::catalogue::commit(s, id, f, &v),
             ["catd", id, "nom"] => crate::catalogue::commit_dossier(s, id, &v),
+            ["catd", id, "side", "nom"] => crate::catalogue::commit_dossier(s, id, &v),
+            ["pc", id, f] => crate::couts::commit_personne(s, id, f, &v),
+            ["coef", i] => crate::couts::commit_coef(s, i.parse().unwrap_or(usize::MAX), &v),
             _ => Ok(()),
         };
         if let Err(e) = r {
@@ -538,6 +622,23 @@ impl CleisApp {
         let _ = window;
         self.billing_saved(cx);
     }
+}
+
+/// Reelin : la case attend une validation (sa valeur diffère de celle enregistrée).
+pub fn en_attente(s: &Session, key: &str, cx: &gpui_kit::App) -> bool {
+    s.billing
+        .ui
+        .boxes
+        .map
+        .get(key)
+        .is_some_and(|b| *b.input.read(cx).value() != *b.value)
+}
+
+/// Reelin : les cases du catalogue s'enregistrent sur validation, pas en quittant la case.
+pub fn a_valider(k: &str) -> bool {
+    ["cat.", "catf.", "catd.", "pc.", "coef."]
+        .iter()
+        .any(|p| k.starts_with(p))
 }
 
 fn doc(id: &str) -> Option<DocId> {
@@ -1308,6 +1409,27 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
                 })
                 .collect()
         }
+        Field::CoutStatut(i) => {
+            let c = crate::couts::couts(s);
+            let cur = b::costs(s).and_then(|x| {
+                x.people.get(i).map(|p| {
+                    c.base(&p.id)
+                        .map(|b| b.statut)
+                        .unwrap_or_else(|| crate::couts::statut_de(p.kind))
+                })
+            });
+            crate::couts::Statut::TOUS
+                .iter()
+                .map(|st| {
+                    (
+                        st.rang().to_string(),
+                        st.libelle().to_owned(),
+                        None,
+                        Some(*st) == cur,
+                    )
+                })
+                .collect()
+        }
         Field::CostKind(i) => {
             let cur = b::costs(s).and_then(|c| c.people.get(i).map(|p| p.kind));
             [
@@ -1606,6 +1728,21 @@ impl CleisApp {
                 }
                 _ => Ok(()),
             },
+            Field::CoutStatut(i) => {
+                match b::costs(s).and_then(|c| c.people.get(i).map(|p| p.id.clone())) {
+                    None => Ok(()),
+                    Some(p) => {
+                        let st = k
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|r| crate::couts::Statut::TOUS.get(r).copied())
+                            .unwrap_or_default();
+                        let mut c = crate::couts::couts(s);
+                        c.base_mut(&p).statut = st;
+                        crate::couts::enregistrer(s, c, st.libelle())
+                    }
+                }
+            }
             Field::CostPerson(i) => match b::costs(s) {
                 Some(mut c) if b::admin_space(s).is_some() => {
                     if let Some(p) = c.people.get_mut(i) {
@@ -1724,7 +1861,7 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
             View::Clients => people(s, true, t, cx).into_any_element(),
             View::Freelancers => people(s, false, t, cx).into_any_element(),
             View::Rates => super::bill_catalogue::page(s, t, cx).into_any_element(),
-            View::Costs => super::bill_rates::rates(s, t, cx).into_any_element(),
+            View::Costs => super::bill_couts::page(s, t, cx).into_any_element(),
             View::Orders => super::bill_projects::commandes_en_cours(s, t, cx).into_any_element(),
         }
     };
@@ -3491,6 +3628,8 @@ pub enum BillTarget {
     Activity(usize),
     Cost(usize),
     Line(DocId, usize),
+    /// Reelin : un dossier du catalogue (rang dans `Catalogue.dossiers`).
+    CatDossier(usize),
 }
 
 pub fn ctx_menu(
@@ -3683,6 +3822,9 @@ pub fn ctx_menu(
                 cx,
                 move |this, _, cx| this.bill_line_delete(id, i, cx),
             ));
+        }
+        BillTarget::CatDossier(i) => {
+            super::bill_catalogue::menu_dossier(s, i, &mut r, t, cx)?;
         }
     }
     Some(r.menu)

@@ -16,6 +16,491 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Stateful, Window, div, px};
 
+/// Une case du catalogue à valider : Échap annule ; tant que la valeur diffère de celle
+/// enregistrée, un cadre et deux boutons ✓ (Entrée) et ✕ (Échap) s'affichent (14/12/2026).
+pub fn a_valider_case(
+    s: &Session,
+    key: String,
+    el: gpui_kit::AnyElement,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let attente = en_attente(s, &key, cx);
+    let k1 = key.clone();
+    let k2 = key.clone();
+    let k3 = key.clone();
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .capture_key_down(
+            cx.listener(move |this, ev: &gpui_kit::KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && en_attente_app(this, &k1, cx) {
+                    cx.stop_propagation();
+                    this.bill_annuler(&k1, window, cx);
+                }
+            }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .rounded(RADIUS_SM)
+                .when(attente, |d| d.border_1().border_color(t.focus))
+                .child(el),
+        )
+        .when(attente, |d| {
+            d.child(
+                bouton_validation(format!("ok-{key}"), "check", t.primary, t.primary_ink, t)
+                    .tooltip(tip("Valider (Entrée)"))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.bill_valider(&k2, window, cx)),
+                    ),
+            )
+            .child(
+                bouton_validation(format!("no-{key}"), "x", t.surface_raised, t.text_muted, t)
+                    .tooltip(tip("Annuler (Échap)"))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.bill_annuler(&k3, window, cx)),
+                    ),
+            )
+        })
+}
+
+fn bouton_validation(
+    id: String,
+    nom: &str,
+    fond: gpui_kit::Hsla,
+    encre: gpui_kit::Hsla,
+    t: &Tokens,
+) -> Stateful<Div> {
+    let survol = t.surface_hover;
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .size(px(22.))
+        .rounded(RADIUS_SM)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .bg(fond)
+        .hover(move |d| d.bg(survol))
+        .child(icon(nom, 12., encre))
+}
+
+/// Sous le prix modifié : ancien et nouveau prix, marge, devis en cours qui gardent l'ancien.
+fn apercu_prix(
+    s: &Session,
+    a: &Activity,
+    key: &str,
+    cout: Option<i64>,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let cur = b::settings(s).currency;
+    let tape = s
+        .billing
+        .ui
+        .boxes
+        .map
+        .get(key)
+        .map(|b| b.input.read(cx).value().to_string())
+        .unwrap_or_default();
+    let neuf = b::parse_cents(tape.trim());
+    let avant = k::prix(a);
+    let en_cours = k::devis_en_cours(s, &a.id);
+    let mg = k::marge(neuf, cout);
+    div()
+        .w(px(280.))
+        .p(px(10.))
+        .rounded(RADIUS_MD)
+        .bg(t.surface_raised)
+        .border_1()
+        .border_color(t.line_strong)
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(div().text_color(t.text_muted).child(
+                    format!("{} →", avant.map(|v| b::whole(v, &cur)).unwrap_or_else(|| "—".into())),
+                ))
+                .child(
+                    div().font_weight(W_STRONG).child(
+                        neuf.map(|v| b::whole(v, &cur))
+                            .unwrap_or_else(|| "illisible".into()),
+                    ),
+                )
+                .when_some(mg, |d, m| {
+                    d.child(
+                        div()
+                            .ml(px(6.))
+                            .text_color(if m < 0 { t.danger_text } else { t.success_text })
+                            .child(format!("marge {m} %")),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .text_size(TEXT_XS)
+                .text_color(t.text_faint)
+                .child(match en_cours {
+                    0 => "Dès la validation. Les devis déjà faits gardent leur prix.".to_owned(),
+                    1 => "Dès la validation. 1 devis en cours garde l'ancien prix.".to_owned(),
+                    n => format!("Dès la validation. {n} devis en cours gardent l'ancien prix."),
+                }),
+        )
+}
+
+/// « Coût selon » : le coût de référence de l'activité (le métier) ou celui d'une personne qui
+/// la fait (statut, base, coefficient), pour simuler la marge (14/12/2026). Rien n'est enregistré.
+fn cout_selon(
+    s: &Session,
+    a: &Activity,
+    f: &crate::catalogue::Fiche,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Option<Div> {
+    let costs = b::costs(s).filter(|_| b::sees_costs(s))?;
+    let gens: Vec<_> = costs
+        .people
+        .iter()
+        .filter(|p| p.activities.contains(&a.id))
+        .collect();
+    if gens.is_empty() {
+        return None;
+    }
+    let cur = b::settings(s).currency;
+    let heures = i64::from(b::settings(s).hours_a_day.max(1));
+    let couts = crate::couts::couts(s);
+    let prix = k::prix(a);
+    // Le coût d'une personne ramené à l'unité vendue.
+    let par_unite = |jour: Option<i64>| match a.unit {
+        Unit::Hour => jour.map(|j| j / heures),
+        _ => jour,
+    };
+    let choisie = s.billing.ui.cat_cout_qui.clone();
+    let ligne = |id: String,
+                 nom: String,
+                 detail: String,
+                 cout: Option<i64>,
+                 on: bool,
+                 cx: &mut Context<CleisApp>| {
+        let mg = k::marge(prix, cout);
+        let qui = (!id.is_empty()).then_some(id.clone());
+        div()
+            .id(SharedString::from(format!("cat-qui-{id}")))
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(RADIUS_SM)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .when(on, |d| d.bg(t.accent_soft))
+            .when(!on, |d| d.hover(|d| d.bg(t.surface_hover)))
+            .child(
+                div()
+                    .w(px(14.))
+                    .when(on, |d| d.child(icon("check", 13., t.accent_text))),
+            )
+            .child(
+                div().flex_1().min_w_0().flex().flex_col().child(nom).child(
+                    div()
+                        .text_size(TEXT_XS)
+                        .text_color(t.text_faint)
+                        .child(detail),
+                ),
+            )
+            .child(
+                div().text_color(t.text_muted).child(
+                    cout.map(|v| b::whole(v, &cur))
+                        .unwrap_or_else(|| "—".into()),
+                ),
+            )
+            .child(
+                div()
+                    .w(px(44.))
+                    .flex()
+                    .justify_end()
+                    .text_color(match mg {
+                        Some(m) if m < 25 => t.warning_text,
+                        Some(_) => t.success_text,
+                        None => t.text_faint,
+                    })
+                    .child(mg.map(|m| format!("{m} %")).unwrap_or_default()),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(s) = this.session() {
+                    s.billing.ui.cat_cout_qui = qui.clone();
+                }
+                cx.notify();
+            }))
+            .test_support()
+    };
+    let mut liste = div()
+        .flex()
+        .flex_col()
+        .gap(px(1.))
+        .p(px(4.))
+        .rounded(RADIUS_MD)
+        .border_1()
+        .border_color(t.line)
+        .child(ligne(
+            String::new(),
+            format!("Métier : {}", a.name),
+            "coût de référence".into(),
+            f.cout,
+            choisie.is_none(),
+            cx,
+        ));
+    for p in gens {
+        let base = couts.base(&p.id);
+        let st = base
+            .map(|b| b.statut)
+            .unwrap_or_else(|| crate::couts::statut_de(p.kind));
+        let detail = match base.and_then(|b| b.montant) {
+            Some(m) if st == crate::couts::Statut::Independant => {
+                format!("{} · {} HT", st.libelle(), b::whole(m, &cur))
+            }
+            Some(m) => format!(
+                "{} · {} {} {}",
+                st.libelle(),
+                b::whole(m, &cur),
+                st.base(),
+                crate::couts::ecrire_coef(couts.coef(st))
+            ),
+            None => st.libelle().to_owned(),
+        };
+        let on = choisie.as_deref() == Some(p.id.as_str());
+        liste = liste.child(ligne(
+            p.id.clone(),
+            p.name.clone(),
+            detail,
+            par_unite(p.per_day),
+            on,
+            cx,
+        ));
+    }
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .id("cat-cout-selon")
+                    .text_size(TEXT_XS)
+                    .font_weight(W_MEDIUM)
+                    .text_color(t.text_faint)
+                    .child("Coût selon")
+                    .tooltip(tip("Simulation : la marge avec le coût du métier ou d'une personne qui le fait")),
+            )
+            .child(liste),
+    )
+}
+
+fn en_attente_app(app: &mut CleisApp, key: &str, cx: &gpui_kit::App) -> bool {
+    app.session().is_some_and(|s| en_attente(s, key, cx))
+}
+
+/// Le clic droit sur un dossier du catalogue.
+pub(crate) fn menu_dossier(
+    s: &Session,
+    i: usize,
+    r: &mut super::ctx::Rows<'_>,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Option<()> {
+    use super::ctx::{act, item};
+    if !b::is_admin(s) {
+        return None;
+    }
+    let c = k::catalogue(s);
+    let d = c.dossiers.get(i)?.clone();
+    let id = d.id.clone();
+    let racine = d.parent.is_none();
+    let freres: Vec<&DossierCat> = c.dossiers.iter().filter(|x| x.parent == d.parent).collect();
+    let rang = freres.iter().position(|x| x.id == id).unwrap_or(0);
+    let (i1, i2, i3, i4, i5, i6, i7) = (
+        id.clone(),
+        id.clone(),
+        id.clone(),
+        id.clone(),
+        id.clone(),
+        id.clone(),
+        id.clone(),
+    );
+    r.row(act(
+        item("cx-cd-renommer", t, "pen", "Renommer", None, false),
+        cx,
+        move |this, _, cx| this.cat_renommer(i1.clone(), cx),
+    ));
+    if racine {
+        r.row(act(
+            item(
+                "cx-cd-sous",
+                t,
+                "folderPlus",
+                "Nouveau sous-dossier",
+                None,
+                false,
+            ),
+            cx,
+            move |this, _, cx| this.cat_nouveau_dossier(Some(i2.clone()), cx),
+        ));
+    }
+    r.row(act(
+        item(
+            "cx-cd-activite",
+            t,
+            "plus",
+            "Nouvelle activité ici",
+            None,
+            false,
+        ),
+        cx,
+        move |this, _, cx| {
+            if let Some(s) = this.session() {
+                s.billing.ui.cat_choix = Some(i3.clone());
+            }
+            this.cat_nouvelle_activite(cx)
+        },
+    ));
+    r.sep();
+    if rang > 0 {
+        r.row(act(
+            item("cx-cd-monter", t, "arrowU", "Monter", None, false),
+            cx,
+            move |this, _, cx| this.cat_ranger_dossier(i4.clone(), -1, cx),
+        ));
+    }
+    if rang + 1 < freres.len() {
+        r.row(act(
+            item("cx-cd-descendre", t, "arrowD", "Descendre", None, false),
+            cx,
+            move |this, _, cx| this.cat_ranger_dossier(i5.clone(), 1, cx),
+        ));
+    }
+    r.sep();
+    r.row(act(
+        item(
+            "cx-cd-archiver",
+            t,
+            "archive",
+            "Archiver ses activités",
+            None,
+            false,
+        ),
+        cx,
+        move |this, _, cx| {
+            let ids = this
+                .session()
+                .map(|s| {
+                    let c = k::catalogue(s);
+                    let tous = c.sous_arbre(&i6);
+                    c.fiches
+                        .iter()
+                        .filter(|f| f.dossier.as_ref().is_some_and(|d| tous.contains(d)))
+                        .map(|f| f.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            this.cat_archiver(ids, true, cx)
+        },
+    ));
+    r.row(act(
+        item(
+            "cx-cd-supprimer",
+            t,
+            "trash",
+            "Supprimer le dossier",
+            None,
+            true,
+        ),
+        cx,
+        move |this, _, cx| this.cat_supprimer_dossier(i7.clone(), cx),
+    ));
+    Some(())
+}
+
+/// Des activités tirées vers un dossier de la colonne (14/12/2026).
+#[derive(Clone)]
+pub struct ActivitesGlissees {
+    pub ids: Vec<String>,
+    pub noms: Vec<String>,
+}
+
+/// Ce qui suit la souris pendant le glisser : le nombre et les premiers noms.
+pub struct FantomeActivites(ActivitesGlissees, gpui_kit::Point<gpui_kit::Pixels>);
+
+impl gpui_kit::Render for FantomeActivites {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = crate::theme::tokens(cx);
+        let n = self.0.ids.len();
+        let titre = if n == 1 {
+            self.0.noms.first().cloned().unwrap_or_default()
+        } else {
+            format!("{n} activités")
+        };
+        let detail = if n > 1 {
+            let mut v = self
+                .0
+                .noms
+                .iter()
+                .take(2)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if n > 2 {
+                v.push('…');
+            }
+            v
+        } else {
+            String::new()
+        };
+        // GPUI place la vue au point saisi : on la décale pour qu'elle suive la pointe.
+        let decalage = self.1;
+        div()
+            .pl(decalage.x + px(14.))
+            .pt(decalage.y + px(10.))
+            .child(
+                div()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(RADIUS_MD)
+                    .bg(t.surface_raised)
+                    .border_1()
+                    .border_color(t.focus)
+                    .shadow_lg()
+                    .opacity(0.95)
+                    .text_size(TEXT_MD)
+                    .font_weight(W_MEDIUM)
+                    .text_color(t.text)
+                    .child(icon("grip", 12., t.text_muted))
+                    .child(titre)
+                    .when(!detail.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(TEXT_XS)
+                                .font_weight(W_REGULAR)
+                                .text_color(t.text_faint)
+                                .child(detail),
+                        )
+                    }),
+            )
+    }
+}
+
 /// La colonne de la sous-page : retour, catalogue, réglages de facturation.
 pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div> {
     let v = s.billing.ui.view;
@@ -70,8 +555,10 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
             .on_click(cx.listener(choisir(None)))
             .test_support(),
         );
+    let renomme = s.billing.ui.cat_renomme.clone();
     for (d, sous) in c.arbre() {
         let n = k::compte(&r, &c, &d.id);
+        let rang = c.dossiers.iter().position(|x| x.id == d.id).unwrap_or(0);
         let on = sur_catalogue && choix.as_deref() == Some(d.id.as_str());
         // Les sous-dossiers ne se montrent que sous le dossier choisi (des centaines d'activités).
         if sous {
@@ -83,20 +570,55 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
                 continue;
             }
         }
-        liste = liste.child(
-            div().when(sous, |e| e.pl(px(18.))).child(
-                side_item(
-                    SharedString::from(format!("cat-d-{}", d.id)),
-                    t,
-                    Some("folder"),
-                    d.nom.clone(),
-                    Some(n),
-                    on,
-                )
-                .on_click(cx.listener(choisir(Some(d.id.clone()))))
-                .test_support(),
-            ),
-        );
+        if admin && renomme.as_deref() == Some(d.id.as_str()) {
+            let key = format!("catd.{}.side.nom", d.id);
+            liste = liste.child(
+                div()
+                    .when(sous, |e| e.pl(px(18.)))
+                    .h(CONTROL_MD)
+                    .px(px(4.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(RADIUS_MD)
+                    .bg(t.surface_active)
+                    .child(icon("folder", 14., t.text_muted))
+                    .child(a_valider_case(
+                        s,
+                        key.clone(),
+                        field_box(s, key, &d.nom, "Nom du dossier", t, false),
+                        t,
+                        cx,
+                    )),
+            );
+            continue;
+        }
+        let item = side_item(
+            SharedString::from(format!("cat-d-{}", d.id)),
+            t,
+            Some("folder"),
+            d.nom.clone(),
+            Some(n),
+            on,
+        )
+        .on_click(cx.listener(choisir(Some(d.id.clone()))))
+        .when(admin, |e| {
+            let lit = t.accent_soft;
+            let bord = t.focus;
+            let cible = d.id.clone();
+            e.on_mouse_down(
+                gpui_kit::MouseButton::Right,
+                on_right(BillTarget::CatDossier(rang), cx),
+            )
+            .drag_over::<ActivitesGlissees>(move |d, _, _, _| {
+                d.bg(lit).border_1().border_color(bord)
+            })
+            .on_drop(cx.listener(move |this, g: &ActivitesGlissees, _, cx| {
+                this.cat_deplacer(g.ids.clone(), Some(cible.clone()), cx)
+            }))
+        })
+        .test_support();
+        liste = liste.child(div().when(sous, |e| e.pl(px(18.))).child(item));
     }
     if admin {
         liste = liste.child(
@@ -312,12 +834,12 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                 .w(px(260.))
                 .text_size(TEXT_LG)
                 .font_weight(W_STRONG)
-                .child(bare_box(
+                .child(a_valider_case(
                     s,
                     format!("catd.{}.nom", d.id),
-                    &d.nom,
-                    "Nom du dossier",
+                    bare_box(s, format!("catd.{}.nom", d.id), &d.nom, "Nom du dossier", t),
                     t,
+                    cx,
                 ))
                 .into_any_element(),
             _ => div()
@@ -546,10 +1068,31 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .when(!ouverte, |d| d.hover(|d| d.bg(t.surface_hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(s) = this.session() {
+                    if s.billing.ui.cat_fiche.as_deref() != Some(id.as_str()) {
+                        s.billing.ui.cat_cout_qui = None;
+                    }
                     s.billing.ui.cat_fiche = Some(id.clone());
                 }
                 cx.notify();
             }))
+            // Glisser vers un dossier de la colonne : la sélection si la ligne en fait partie.
+            .when(admin, |d| {
+                let (ids, noms) = if coche {
+                    (
+                        sel.clone(),
+                        acts.iter()
+                            .filter(|x| sel.contains(&x.id))
+                            .map(|x| x.name.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    (vec![a.id.clone()], vec![a.name.clone()])
+                };
+                d.on_drag(ActivitesGlissees { ids, noms }, |g, decalage, _, cx| {
+                    let g = g.clone();
+                    cx.new(|_| FantomeActivites(g, decalage))
+                })
+            })
             .child(cell(
                 COLS[0].1,
                 div()
@@ -573,13 +1116,20 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .child(cell(
                 COLS[1].1,
                 div().w_full().text_color(t.text_muted).child(if admin {
-                    bare_box(
+                    a_valider_case(
                         s,
                         format!("cat.{}.code", a.id),
-                        f.map(|f| f.code.as_str()).unwrap_or(""),
-                        "—",
+                        bare_box(
+                            s,
+                            format!("cat.{}.code", a.id),
+                            f.map(|f| f.code.as_str()).unwrap_or(""),
+                            "—",
+                            t,
+                        ),
                         t,
+                        cx,
                     )
+                    .into_any_element()
                 } else {
                     div()
                         .child(f.map(|f| f.code.clone()).unwrap_or_default())
@@ -599,7 +1149,20 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                             .min_w_0()
                             .font_weight(W_MEDIUM)
                             .child(if admin {
-                                bare_box(s, format!("cat.{}.nom", a.id), &a.name, "Activité", t)
+                                a_valider_case(
+                                    s,
+                                    format!("cat.{}.nom", a.id),
+                                    bare_box(
+                                        s,
+                                        format!("cat.{}.nom", a.id),
+                                        &a.name,
+                                        "Activité",
+                                        t,
+                                    ),
+                                    t,
+                                    cx,
+                                )
+                                .into_any_element()
                             } else {
                                 div().child(a.name.clone()).into_any_element()
                             }),
@@ -641,15 +1204,39 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                                 ))),
                         )
                     })
-                    .child(div().w(px(90.)).child(if admin {
-                        field_box(
-                            s,
-                            format!("cat.{}.prix", a.id),
-                            &p.map(|v| b::whole(v, &cur)).unwrap_or_default(),
-                            "—",
-                            t,
-                            true,
-                        )
+                    .child(div().relative().child(if admin {
+                        let key = format!("cat.{}.prix", a.id);
+                        let attente = en_attente(s, &key, cx);
+                        div()
+                            .flex()
+                            .justify_end()
+                            .child(
+                                div()
+                                    .when(!attente, |d| d.w(px(90.)))
+                                    .when(attente, |d| d.w(px(172.)))
+                                    .child(a_valider_case(
+                                        s,
+                                        key.clone(),
+                                        field_box(
+                                            s,
+                                            key.clone(),
+                                            &p.map(|v| b::whole(v, &cur)).unwrap_or_default(),
+                                            "—",
+                                            t,
+                                            true,
+                                        ),
+                                        t,
+                                        cx,
+                                    )),
+                            )
+                            .relative()
+                            .when(attente, |d| {
+                                d.child(popup_below_left(
+                                    apercu_prix(s, a, &key, cout, t, cx),
+                                    CONTROL_SM,
+                                ))
+                            })
+                            .into_any_element()
                     } else {
                         div()
                             .child(p.map(|v| b::whole(v, &cur)).unwrap_or_default())
@@ -659,13 +1246,22 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         if admin {
             l = l.child(cell(
                 COLS[5].1,
-                div().w_full().text_color(t.text_muted).child(bare_box(
-                    s,
-                    format!("cat.{}.cout", a.id),
-                    &cout.map(|v| b::whole(v, &cur)).unwrap_or_default(),
-                    "—",
-                    t,
-                )),
+                div()
+                    .w_full()
+                    .text_color(t.text_muted)
+                    .child(a_valider_case(
+                        s,
+                        format!("cat.{}.cout", a.id),
+                        bare_box(
+                            s,
+                            format!("cat.{}.cout", a.id),
+                            &cout.map(|v| b::whole(v, &cur)).unwrap_or_default(),
+                            "—",
+                            t,
+                        ),
+                        t,
+                        cx,
+                    )),
             ));
         }
         let mg = k::marge(p, cout);
@@ -904,7 +1500,12 @@ fn panneau(
             .text_color(t.text_faint)
             .child(l)
     };
-    let champ = |l: &'static str, cle: &str, v: String, ph: &'static str, droite: bool| {
+    let champ = |l: &'static str,
+                 cle: &str,
+                 v: String,
+                 ph: &'static str,
+                 droite: bool,
+                 cx: &mut Context<CleisApp>| {
         div()
             .w_full()
             .flex()
@@ -912,7 +1513,9 @@ fn panneau(
             .gap(px(4.))
             .child(label(l))
             .child(if admin {
-                field_box(s, format!("catf.{}.{cle}", a.id), &v, ph, t, droite)
+                let key = format!("catf.{}.{cle}", a.id);
+                a_valider_case(s, key.clone(), field_box(s, key, &v, ph, t, droite), t, cx)
+                    .into_any_element()
             } else {
                 div()
                     .h(CONTROL_SM)
@@ -924,6 +1527,79 @@ fn panneau(
     };
     let money = |v: Option<i64>| v.map(|x| b::whole(x, &cur)).unwrap_or_default();
     // Vendue au jour, à l'heure, au forfait.
+    // FR ou EN : le nom et le texte du devis ; le reste ne dépend pas de la langue.
+    let en = s.billing.ui.cat_en;
+    let ch_nom = if en {
+        champ(
+            "Nom (anglais)",
+            "nom_en",
+            f.nom_en.clone(),
+            "Vide : le nom français est repris",
+            false,
+            cx,
+        )
+    } else {
+        champ("Nom", "nom", a.name.clone(), "Activité", false, cx)
+    };
+    let ch_code = champ("Code", "code", f.code.clone(), "—", false, cx);
+    let ch_day = champ("Prix jour HT", "day", money(a.day), "—", true, cx);
+    let ch_hour = champ("Prix heure HT", "hour", money(a.hour), "—", true, cx);
+    let ch_flat = champ("Forfait HT", "flat", money(a.flat), "—", true, cx);
+    let ch_cout = champ("Coût par unité", "cout", money(f.cout), "—", true, cx);
+    let ch_section = champ(
+        "Section du devis",
+        "section",
+        a.section.clone(),
+        "Titre de section",
+        false,
+        cx,
+    );
+    let ch_texte = if en {
+        champ(
+            "Texte sur le devis (anglais)",
+            "texte_en",
+            f.texte_en.clone(),
+            "Vide : le texte français est repris",
+            false,
+            cx,
+        )
+    } else {
+        champ(
+            "Texte sur le devis",
+            "texte",
+            f.texte.clone(),
+            "Repris sous la ligne",
+            false,
+            cx,
+        )
+    };
+    let langue = crate::ui::slide_seg(
+        "cat-langue",
+        t,
+        usize::from(en),
+        ["FR", "EN"]
+            .iter()
+            .enumerate()
+            .map(|(n, l)| {
+                crate::ui::seg_option(
+                    SharedString::from(format!("cat-lg-{n}")),
+                    t,
+                    usize::from(en) == n,
+                )
+                .px(px(8.))
+                .child(*l)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(s) = this.session() {
+                        s.billing.ui.cat_en = n == 1;
+                    }
+                    cx.notify();
+                }))
+                .test_support()
+                .into_any_element()
+            })
+            .collect(),
+    );
+    let simulation = cout_selon(s, a, &f, t, cx);
     let unites = [
         (Unit::Day, "Au jour"),
         (Unit::Hour, "À l'heure"),
@@ -1058,6 +1734,12 @@ fn panneau(
                         )),
                 )
                 .child(
+                    div()
+                        .id("cat-langue-tip")
+                        .child(langue)
+                        .tooltip(tip("Langue du nom et du texte ; un devis en anglais prend l'anglais, sinon le français")),
+                )
+                .child(
                     icon_button("cat-fermer", t, "x", true)
                         .tooltip(tip("Fermer"))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1073,20 +1755,8 @@ fn panneau(
             div()
                 .flex()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(champ(
-                    "Nom",
-                    "nom",
-                    a.name.clone(),
-                    "Activité",
-                    false,
-                )))
-                .child(div().w(px(110.)).flex_none().child(champ(
-                    "Code",
-                    "code",
-                    f.code.clone(),
-                    "—",
-                    false,
-                ))),
+                .child(div().flex_1().min_w_0().child(ch_nom))
+                .child(div().w(px(110.)).flex_none().child(ch_code)),
         )
         .child(
             div()
@@ -1127,28 +1797,10 @@ fn panneau(
             div()
                 .flex()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(champ(
-                    "Prix jour HT",
-                    "day",
-                    money(a.day),
-                    "—",
-                    true,
-                )))
-                .child(div().flex_1().min_w_0().child(champ(
-                    "Prix heure HT",
-                    "hour",
-                    money(a.hour),
-                    "—",
-                    true,
-                )))
+                .child(div().flex_1().min_w_0().child(ch_day))
+                .child(div().flex_1().min_w_0().child(ch_hour))
                 .when(a.unit == Unit::Flat, |d| {
-                    d.child(div().flex_1().min_w_0().child(champ(
-                        "Forfait HT",
-                        "flat",
-                        money(a.flat),
-                        "—",
-                        true,
-                    )))
+                    d.child(div().flex_1().min_w_0().child(ch_flat))
                 }),
         )
         .when(admin, |d| {
@@ -1157,13 +1809,7 @@ fn panneau(
                     .flex()
                     .gap(px(8.))
                     .items_end()
-                    .child(div().flex_1().min_w_0().child(champ(
-                        "Coût par unité",
-                        "cout",
-                        money(f.cout),
-                        "—",
-                        true,
-                    )))
+                    .child(div().flex_1().min_w_0().child(ch_cout))
                     .child(
                         div()
                             .id("cat-marge")
@@ -1194,20 +1840,9 @@ fn panneau(
                     ),
             )
         })
-        .child(champ(
-            "Section du devis",
-            "section",
-            a.section.clone(),
-            "Titre de section",
-            false,
-        ))
-        .child(champ(
-            "Texte sur le devis",
-            "texte",
-            f.texte.clone(),
-            "Repris sous la ligne",
-            false,
-        ))
+        .children(simulation)
+        .child(ch_section)
+        .child(ch_texte)
         .child(
             div()
                 .id("cat-marques")
@@ -1369,6 +2004,7 @@ impl CleisApp {
                 c.fiche_mut(i).dossier = dossier.clone();
             }
             s.billing.ui.menu = None;
+            s.billing.ui.cat_sel.clear();
             k::enregistrer(s, c, "Déplacement")
         });
     }
@@ -1483,5 +2119,45 @@ impl CleisApp {
             s.billing.ui.cat_fiche = Some(neuf2);
         }
         cx.notify();
+    }
+}
+
+impl CleisApp {
+    /// Renommer un dossier dans la colonne de gauche (clic droit).
+    pub fn cat_renommer(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(s) = self.session() {
+            s.billing.ui.focus_box = Some(format!("catd.{id}.side.nom"));
+            s.billing.ui.cat_renomme = Some(id);
+        }
+        cx.notify();
+    }
+
+    /// Monter ou descendre un dossier parmi ceux du même niveau.
+    pub fn cat_ranger_dossier(&mut self, id: String, sens: isize, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            let mut c = k::catalogue(s);
+            let Some(i) = c.dossiers.iter().position(|d| d.id == id) else {
+                return Ok(());
+            };
+            let parent = c.dossiers[i].parent.clone();
+            let freres: Vec<usize> = (0..c.dossiers.len())
+                .filter(|&j| c.dossiers[j].parent == parent)
+                .collect();
+            let Some(r) = freres.iter().position(|&j| j == i) else {
+                return Ok(());
+            };
+            let cible = r as isize + sens;
+            if cible < 0 || cible as usize >= freres.len() {
+                return Ok(());
+            }
+            c.dossiers.swap(i, freres[cible as usize]);
+            let nom = c
+                .dossiers
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.nom.clone())
+                .unwrap_or_default();
+            k::enregistrer(s, c, &nom)
+        });
     }
 }

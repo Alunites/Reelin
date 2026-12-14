@@ -40,7 +40,7 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 83 essais) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 85 essais) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
 - `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
 - Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
@@ -68,8 +68,15 @@ Fait le 14/12 (version 0.5.0, décisions privées D-43 et D-44) : Tarifs et coû
 
 Fait le 14/12 au soir : barre du haut, onglet actif peint après la scène (plus de trait dessous) ; logo et entreprise recalés (la barre de titre laisse déjà la place des boutons de fenêtre).
 
+Fait le 14/12 (version 0.6.0, décision privée D-50, maquettes validées) :
+- Catalogue : clic droit sur un dossier (`BillTarget::CatDossier`, `menu_dossier`) : renommer dans la colonne, sous-dossier, activité, monter, descendre, archiver, supprimer. Les menus du clic droit de Cleis sont maintenant dessinés dans Reelin (`ctx::outside` et `ctx::render` dans `facturation.rs`).
+- Validation explicite des cases du catalogue et du coût des personnes (`a_valider`, `a_valider_case`) : Entrée ou ✓ enregistre, Échap ou ✕ annule, quitter la case n'enregistre rien ; prix modifié : ancien et nouveau prix, marge, devis en cours qui gardent l'ancien prix.
+- Glisser des activités (la sélection, ou la ligne) vers un dossier de la colonne (`ActivitesGlissees`).
+- Fiche d'activité : FR ou EN (nom et texte du devis en anglais, `Fiche.nom_en`, `texte_en`, le français repris s'ils sont vides) ; « Coût selon » : le coût du métier ou d'une personne qui le fait, pour simuler la marge.
+- Coût des personnes (`screens/bill_couts.rs`, `couts.rs`, sorte `r.costs` dans l'espace des administrateurs) : statut, base, coefficients employeur ; le coût par jour des fiches de Cleis (`bcosts`) en est tiré.
+
 Suite :
-1. Maquettes en attente : menu d'entreprise et Entreprises et connexions (D-45) ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges.
+1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; menu d'entreprise et Entreprises et connexions (D-45, D-47, D-48) ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).
 2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.
 3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
 4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.

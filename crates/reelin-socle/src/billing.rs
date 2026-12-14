@@ -28,6 +28,8 @@ pub struct Billing {
     pub orders: Vec<crate::commandes::Commande>,
     /// Reelin : le catalogue des activités (dossiers, codes, coûts, historique ; D-43).
     pub catalogue: Vec<crate::catalogue::Catalogue>,
+    /// Reelin : statuts, bases et coefficients du coût des personnes (D-50).
+    pub couts: Vec<crate::couts::CoutsPersonnes>,
     /// Ctrl+Z in the Billing tab: the records as they were before each change.
     pub undo: Vec<Step>,
     pub redo: Vec<Step>,
@@ -96,6 +98,8 @@ rec!(ProjectBill, "bproj", projects, |r| r.page.to_string());
 rec!(crate::catalogue::Catalogue, "r.catalog", catalogue, |_r| {
     "main".into()
 });
+rec!(crate::couts::CoutsPersonnes, "r.costs", couts, |_r| "main"
+    .into());
 
 fn load<R: Rec>(s: &mut Session) {
     let v: Vec<R> = s.vault.bills(R::KIND).unwrap_or_default();
@@ -123,6 +127,7 @@ pub fn reload(s: &mut Session) {
     load::<Purchase>(s);
     load::<ProjectBill>(s);
     load::<crate::catalogue::Catalogue>(s);
+    load::<crate::couts::CoutsPersonnes>(s);
     crate::commandes::charger(s);
 }
 
@@ -233,6 +238,20 @@ pub fn costs(s: &Session) -> Option<Costs> {
         );
     }
     shared(s).and_then(|sh| sh.costs)
+}
+
+/// Reelin : statuts, bases et coefficients, dans l'espace des administrateurs (D-50).
+pub fn couts_personnes(s: &Session) -> crate::couts::CoutsPersonnes {
+    let Some(a) = admin_space(s) else {
+        return Default::default();
+    };
+    in_space::<crate::couts::CoutsPersonnes>(s, Some(a))
+        .next()
+        .cloned()
+        .unwrap_or(crate::couts::CoutsPersonnes {
+            space: a,
+            ..Default::default()
+        })
 }
 
 pub fn shared(s: &Session) -> Option<Shared> {
@@ -663,6 +682,7 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "bpurchase" => put_back::<Purchase>(s, w),
         "bproj" => put_back::<ProjectBill>(s, w),
         "r.catalog" => put_back::<crate::catalogue::Catalogue>(s, w),
+        "r.costs" => put_back::<crate::couts::CoutsPersonnes>(s, w),
         "contact" => put_back_contact(s, w),
         k => Err(format!("unknown kind {k}")),
     }

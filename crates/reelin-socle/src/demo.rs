@@ -4209,7 +4209,7 @@ pub fn billing(s: &mut crate::app::Session) {
         per_hour: hour,
         activities: acts.iter().map(|x| x.to_string()).collect(),
     };
-    let costs = Costs {
+    let mut costs = Costs {
         space: admins,
         people: vec![
             pc(
@@ -4265,7 +4265,10 @@ pub fn billing(s: &mut crate::app::Session) {
     let (rates, catalogue) = crate::catalogue::demo(rates);
     let _ = crate::billing::write(s, rates);
     let _ = crate::billing::write(s, catalogue);
+    // Reelin (D-50) : statuts, bases et coefficients ; les coûts par jour en découlent.
+    let couts = crate::couts::demo(&mut costs);
     let _ = crate::billing::write(s, costs);
+    let _ = crate::billing::write(s, couts);
     // The projects of the demo Library, given their clients.
     let tr = |x: &str| crate::i18n::tr_dynamic(x);
     let project = |s: &crate::app::Session, title: &str| {

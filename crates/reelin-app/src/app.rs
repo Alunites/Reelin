@@ -391,8 +391,9 @@ impl ReelinApp {
                                 s.billing.ui.cat_choix = Some("trn".into());
                             }
                             if m == "catalogue-fiche" {
-                                s.billing.ui.cat_fiche = Some("real".into());
-                                s.billing.ui.cat_sel = vec!["real".into(), "chefop".into()];
+                                // Le montage : des personnes le font, la fiche montre « Coût selon ».
+                                s.billing.ui.cat_fiche = Some("edit".into());
+                                s.billing.ui.cat_sel = vec!["edit".into(), "grade".into()];
                             }
                         }
                     });

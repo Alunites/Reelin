@@ -94,12 +94,17 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
         if !s.billing.ui.boxes.want.borrow().is_empty() {
             cx.notify();
         }
+        // Les menus du clic droit de Cleis (lignes de la facturation, dossiers du catalogue).
+        let dehors = reelin_socle::screens::ctx::outside(s, cx);
+        let menu = reelin_socle::screens::ctx::render(s, &t, window, cx);
         div()
             .size_full()
             .relative()
             .flex()
             .child(page)
             .children(dialog)
+            .children(dehors)
+            .children(menu)
             .into_any_element()
     })
 }
@@ -123,11 +128,15 @@ pub fn contacts(
             return div().into_any_element();
         };
         let page = reelin_socle::screens::contacts::page(s, &t, window, cx).into_any_element();
+        let dehors = reelin_socle::screens::ctx::outside(s, cx);
+        let menu = reelin_socle::screens::ctx::render(s, &t, window, cx);
         div()
             .size_full()
             .relative()
             .flex()
             .child(page)
+            .children(dehors)
+            .children(menu)
             .into_any_element()
     })
 }

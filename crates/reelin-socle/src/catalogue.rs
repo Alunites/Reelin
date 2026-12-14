@@ -45,6 +45,9 @@ pub struct Fiche {
     pub cout: Option<i64>,
     /// Texte repris sous la ligne dans un devis.
     pub texte: String,
+    /// En anglais, pour un devis en anglais ; vides : le français est repris (14/12/2026).
+    pub nom_en: String,
+    pub texte_en: String,
     /// Marques qui la proposent (noms) ; vide : toutes.
     pub marques: Vec<String>,
     pub archivee: bool,
@@ -197,6 +200,21 @@ pub fn montrees<'a>(
 }
 
 /// Nombre d'activités non archivées d'un dossier et de ses sous-dossiers.
+/// Les devis encore ouverts (brouillon ou envoyés) qui contiennent l'activité : ils gardent
+/// le prix du jour où la ligne a été ajoutée.
+pub fn devis_en_cours(s: &Session, id: &str) -> usize {
+    use cleis_core::billing::{LineKind, QuoteStatus};
+    b::quotes(s)
+        .into_iter()
+        .filter(|q| matches!(q.status, QuoteStatus::Draft | QuoteStatus::Sent))
+        .filter(|q| {
+            q.lines
+                .iter()
+                .any(|l| matches!(&l.kind, LineKind::Activity(a) if a == id))
+        })
+        .count()
+}
+
 pub fn compte(r: &Rates, c: &Catalogue, dossier: &str) -> usize {
     let d = c.sous_arbre(dossier);
     r.activities
@@ -333,12 +351,14 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
             let n = a.name.clone();
             b::save(s, r, &n)
         }
-        "code" | "texte" | "cout" => {
+        "code" | "texte" | "cout" | "nom_en" | "texte_en" => {
             let mut c = catalogue(s);
             let f = c.fiche_mut(id);
             match champ {
                 "code" => f.code = v.to_owned(),
                 "texte" => f.texte = v.to_owned(),
+                "nom_en" => f.nom_en = v.to_owned(),
+                "texte_en" => f.texte_en = v.to_owned(),
                 _ => {
                     f.cout = if v.is_empty() {
                         None

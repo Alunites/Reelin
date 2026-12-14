@@ -11,6 +11,7 @@ pub mod catalogue;
 pub mod cloud;
 pub mod commandes;
 pub mod contact_editor;
+pub mod couts;
 pub mod demo;
 pub mod editor;
 #[rustfmt::skip]
