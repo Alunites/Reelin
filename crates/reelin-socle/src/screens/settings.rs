@@ -76,10 +76,19 @@ fn reelin_mode() -> bool {
 
 /// Les pages de Cleis qui ne servent pas à Reelin.
 fn hidden_in_reelin(name: &str) -> bool {
+    // Sécurité (ouverture du coffre, appareils), Comptes et Synchro : ceux du coffre personnel
+    // de Cleis ; le coffre d'essai de Reelin s'ouvre seul, et changer son mot de passe
+    // l'empêcherait de s'ouvrir. Ils reviendront avec la connexion au serveur (14/12/2026).
     matches!(
         name,
-        "Autofill" | "Calendar" | "Library files" | "Import & export"
-    ) || name == super::outside::ORG_CALENDAR
+        "Autofill"
+            | "Calendar"
+            | "Library files"
+            | "Import & export"
+            | "Account"
+            | "Sync & backups"
+    ) || name == super::accounts::PAGE
+        || name == super::outside::ORG_CALENDAR
         || name == super::import::ORG_PAGE
 }
 

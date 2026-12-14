@@ -150,6 +150,60 @@ pub fn remplir(b: &mut Base, maintenant: i64) {
     }
 }
 
+/// Bac à sable : garde le jeu d'essai vivant pour une démonstration (14/12/2026).
+/// - Les pistes du premier membre fictif (« Alex ») passent à qui utilise l'app, s'il n'en a
+///   aucune : « Ma journée » ne montre que les siennes.
+/// - Les échéances sont décalées du nombre de jours écoulés depuis le dernier recalage (au
+///   premier passage : depuis le jour où le jeu a été écrit, la veille de la dernière piste).
+///
+/// Renvoie vrai si quelque chose a changé (à enregistrer).
+pub fn rafraichir(b: &mut Base, maintenant: i64) -> bool {
+    let jour = 86_400_000i64;
+    let today = jours(&jour_de(maintenant)).unwrap_or(0);
+    let mut change = false;
+    let moi = b.moi.clone();
+    let pistes: Vec<Piste> = b.pistes.values().cloned().collect();
+    if !moi.is_empty()
+        && !EQUIPE.contains(&moi.as_str())
+        && !pistes.iter().any(|p| p.responsable == moi)
+    {
+        for p in pistes.iter().filter(|p| p.responsable == EQUIPE[0]) {
+            let mut p = p.clone();
+            p.responsable = moi.clone();
+            if p.envoi == EQUIPE[0] {
+                p.envoi = moi.clone();
+            }
+            change |= b.modifier_piste(p, maintenant).is_ok();
+        }
+    }
+    let depuis = jours(&b.reglages.jour_essai).or_else(|| {
+        // Le jeu est écrit avec des pistes créées de 40 jours avant à la veille.
+        b.pistes
+            .values()
+            .map(|p| p.cree)
+            .min()
+            .map(|c| jours(&jour_de(c)).unwrap_or(0) + 40)
+    });
+    let ecart = depuis.map(|d| today - d).unwrap_or(0);
+    if ecart > 0 {
+        let pistes: Vec<Piste> = b.pistes.values().cloned().collect();
+        for mut p in pistes {
+            let Some(e) = p.echeance.as_deref().and_then(jours) else {
+                continue;
+            };
+            p.echeance = Some(jour_de((e + ecart) * jour));
+            change |= b.modifier_piste(p, maintenant).is_ok();
+        }
+    }
+    if b.reglages.jour_essai != jour_de(maintenant) {
+        let mut r = b.reglages.clone();
+        r.jour_essai = jour_de(maintenant);
+        b.enregistrer_reglages(r, maintenant);
+        change = true;
+    }
+    change
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -159,5 +213,32 @@ mod tests {
         assert_eq!(b.marques.len(), 4);
         assert_eq!(b.personnes.len(), 40);
         assert_eq!(b.pistes.len(), 40);
+    }
+
+    #[test]
+    fn rafraichi_pour_moi_et_pour_aujourdhui() {
+        let jour = 86_400_000i64;
+        let t0 = 1_797_000_000_000;
+        let mut b = crate::Base::default();
+        super::remplir(&mut b, t0);
+        b.moi = "Dominique".into();
+        let du_jour = |b: &crate::Base, t: i64| {
+            let d = crate::rules::jour_de(t);
+            b.pistes
+                .values()
+                .filter(|p| {
+                    p.responsable == "Dominique" && p.echeance.as_deref() == Some(d.as_str())
+                })
+                .count()
+        };
+        // Trois jours plus tard, sans recalage : rien pour Dominique aujourd'hui.
+        assert_eq!(du_jour(&b, t0 + 3 * jour), 0);
+        assert!(super::rafraichir(&mut b, t0 + 3 * jour));
+        assert!(du_jour(&b, t0 + 3 * jour) > 0);
+        // Une seconde fois le même jour : rien ne bouge.
+        let avant: Vec<_> = b.pistes.values().map(|p| p.echeance.clone()).collect();
+        super::rafraichir(&mut b, t0 + 3 * jour + 3_600_000);
+        let apres: Vec<_> = b.pistes.values().map(|p| p.echeance.clone()).collect();
+        assert_eq!(avant, apres);
     }
 }

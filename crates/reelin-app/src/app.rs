@@ -272,6 +272,10 @@ impl ReelinApp {
                         crate::pilotage::objectifs_fictifs(&mut base, maintenant());
                         crate::store::ecrire(app, &mut base, cx)?;
                     }
+                    // Bac à sable : le jeu d'essai à votre nom et à la date du jour.
+                    if reelin_core::demo::rafraichir(&mut base, maintenant()) {
+                        crate::store::ecrire(app, &mut base, cx)?;
+                    }
                     anyhow::Ok(())
                 });
                 if let Err(e) = lu {
@@ -367,6 +371,7 @@ impl ReelinApp {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
+            Some("entreprises") => app.ouvrir_entreprises(window, cx),
             Some("liste-devis") => app.voir_liste(reelin_socle::screens::billing::View::Quotes, cx),
             Some("liste-achats") => {
                 app.voir_liste(reelin_socle::screens::billing::View::Purchases, cx)
@@ -511,7 +516,9 @@ impl ReelinApp {
         cx.spawn(async move |this, cx| {
             loop {
                 let r = cx
-                    .background_spawn(async { reelin_socle::update::check(false) })
+                    .background_spawn(async {
+                        reelin_socle::update::check(crate::store::lire_canal_beta())
+                    })
                     .await;
                 if let Ok(Some(rel)) = r {
                     let _ = this.update(cx, |this, cx| {
@@ -545,6 +552,19 @@ impl ReelinApp {
         }
     }
 
+    /// Le nom de l'entreprise, en haut à gauche : Réglages › Entreprises et connexions.
+    pub fn ouvrir_entreprises(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialogue_reglages(window, cx);
+        if let Some(c) = self.cleis.clone() {
+            c.update(cx, |a, cx| {
+                if let Some(s) = a.session() {
+                    s.settings_page = crate::screens::reglages::ENTREPRISES;
+                }
+                cx.notify();
+            });
+        }
+    }
+
     /// Menu « À propos de Reelin » : Réglages › Général, où sont la version et les mises à jour.
     pub fn a_propos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialogue_reglages(window, cx);
@@ -563,7 +583,9 @@ impl ReelinApp {
         self.toast = Some("Recherche d'une nouvelle version".into());
         cx.spawn(async move |this, cx| {
             let r = cx
-                .background_spawn(async { reelin_socle::update::check(false) })
+                .background_spawn(async {
+                    reelin_socle::update::check(crate::store::lire_canal_beta())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.toast = Some(match r {
@@ -1294,6 +1316,7 @@ impl ReelinApp {
                 if !m.is_empty() && m != self.base.moi {
                     self.base.moi = m.clone();
                     crate::store::ecrire_moi(&m);
+                    reelin_core::demo::rafraichir(&mut self.base, maintenant());
                 }
                 self.enregistrer();
                 if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.reglages {
@@ -1369,7 +1392,11 @@ impl Render for ReelinApp {
         if demande == Some("nouveau-dossier") {
             self.dialogue_nouveau_dossier(None, window, cx);
         }
-        let t = tokens(cx).clone();
+        let mut t = tokens(cx).clone();
+        // Bac à sable (D-47) : un cadre jaune permanent autour de la scène.
+        if self.cleis.is_some() {
+            t.stage_line = t.warning_text.opacity(0.6);
+        }
         let page: gpui_kit::AnyElement = if self.reglages.is_some() {
             crate::screens::reglages::render(self, &t, window, cx)
         } else {
@@ -1468,6 +1495,60 @@ impl Render for ReelinApp {
     }
 }
 
+/// L'entreprise ouverte. Une seule aujourd'hui, le bac à sable (D-47) : pas de menu (il
+/// n'apparaît qu'à partir de deux entreprises), un badge TEST ; un clic ouvre « Entreprises et
+/// connexions ».
+fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
+    let essai = app.cleis.is_some();
+    div()
+        .id("entreprise")
+        .no_drag()
+        .h(px(26.))
+        .px(px(8.))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(RADIUS_MD)
+        .cursor_pointer()
+        .hover(|d| d.bg(t.surface_hover))
+        .when(essai, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .h(px(18.))
+                    .px(px(6.))
+                    .rounded(RADIUS_SM)
+                    .bg(t.warning_bg)
+                    .text_color(t.warning_text)
+                    .text_size(TEXT_XS)
+                    .font_weight(ui::W_STRONG)
+                    .flex()
+                    .items_center()
+                    .child("TEST"),
+            )
+        })
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(TEXT_SM)
+                .font_weight(W_MEDIUM)
+                .text_color(t.text)
+                .child(if essai { "Bac à sable" } else { "Sans coffre" }),
+        )
+        .tooltip(ui::tip(if essai {
+            "Entreprise d'essai : données fictives, rien ne part vers l'extérieur"
+        } else {
+            "Le coffre n'a pas pu être ouvert"
+        }))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.ouvrir_entreprises(window, cx);
+        }))
+}
+
 /// Le symbole et le nom de Reelin (kit de marque du 14/12/2026), clairs sur fond sombre.
 fn marque(t: &Tokens) -> Div {
     use std::sync::{Arc, OnceLock};
@@ -1541,11 +1622,13 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     }
     // La barre de titre laisse déjà la place des boutons de fenêtre (78 px sur Mac, 12 ailleurs) :
     // pas de marge en plus (14/12/2026). Symbole, nom et entreprise sur le même axe.
+    // Sur Mac, un peu d'air après les boutons de la fenêtre.
     let left = div()
         .h(TOPBAR_H)
         .min_w_0()
         .flex()
         .items_center()
+        .when(cfg!(target_os = "macos"), |d| d.pl(px(10.)))
         .child(marque(t))
         .child(
             div()
@@ -1555,21 +1638,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .mx(px(10.))
                 .bg(t.line),
         )
-        .child(
-            div()
-                .min_w_0()
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_size(TEXT_SM)
-                .font_weight(W_MEDIUM)
-                .text_color(t.text_muted)
-                .child(if app.cleis.is_some() {
-                    "Alunites · test"
-                } else {
-                    "Alunites · sans coffre"
-                }),
-        );
+        .child(entreprise(app, t, cx));
     let version = app.mise_a_jour.as_ref().map(|r| {
         let label = if app.maj_en_cours {
             "Installation…".to_owned()
@@ -1578,6 +1647,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
         };
         bouton("maj", t, BtnKind::Default, &label)
             .no_drag()
+            .child(ui::icon("download", 14., t.text_muted))
             .tooltip(ui::tip("Installer la nouvelle version ; Reelin se relance"))
             .on_click(cx.listener(|this, _, _, cx| {
                 if !this.maj_en_cours {

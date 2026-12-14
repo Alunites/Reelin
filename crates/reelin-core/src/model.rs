@@ -268,6 +268,8 @@ pub struct Reglages {
     /// Objectifs de chiffre d'affaires HT en centimes, par exercice et quadrimestre
     /// (« 2026-27/1 »…), fixés par un administrateur (D-41).
     pub objectifs: std::collections::BTreeMap<String, i64>,
+    /// Bac à sable : jour (`AAAA-MM-JJ`) où les échéances du jeu d'essai ont été recalées.
+    pub jour_essai: String,
     pub modifie: i64,
 }
 fiche!(Reglages, "r.settings");
@@ -285,6 +287,7 @@ impl Default for Reglages {
             iban: String::new(),
             debut_exercice: 11,
             objectifs: Default::default(),
+            jour_essai: String::new(),
             modifie: 0,
         }
     }

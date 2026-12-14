@@ -1110,6 +1110,8 @@ pub struct CleisApp {
     pub main_hwnd: Option<u64>,
     /// Demo vault (`--demo`, `--try-autofill`): nothing is registered on the computer.
     pub demo: bool,
+    /// Reelin : le vrai nom de cet ordinateur, même dans le coffre d'essai (pas « MAC-LEA »).
+    pub nom_reel: bool,
     /// Opened at launch by the start key of "Tabs" locking: the tabs chosen lock as it opens.
     pub start_locked: bool,
     /// General › Startup's tab (11/12/2026, "Cleis always opens on the first tab"): asked
@@ -1229,6 +1231,7 @@ impl CleisApp {
             tray: None,
             main_hwnd: crate::tray::hwnd_of(window),
             demo: false,
+            nom_reel: false,
             start_locked: false,
             start_tab: None,
             autoscroll: None,

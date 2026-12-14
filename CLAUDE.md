@@ -40,8 +40,8 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 85 essais) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
-- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 85 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
 - Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
 - Première construction complète dans la session : une quarantaine de minutes (2 cœurs). Le disque se remplit vite (binaires de débogage) : `cargo clean -p reelin-app -p reelin-socle -p reelin-core` quand il manque de place.
@@ -75,8 +75,14 @@ Fait le 14/12 (version 0.6.0, décision privée D-50, maquettes validées) :
 - Fiche d'activité : FR ou EN (nom et texte du devis en anglais, `Fiche.nom_en`, `texte_en`, le français repris s'ils sont vides) ; « Coût selon » : le coût du métier ou d'une personne qui le fait, pour simuler la marge.
 - Coût des personnes (`screens/bill_couts.rs`, `couts.rs`, sorte `r.costs` dans l'espace des administrateurs) : statut, base, coefficients employeur ; le coût par jour des fiches de Cleis (`bcosts`) en est tiré.
 
+Fait le 14/12 au soir (version 0.6.1, décisions privées D-47, D-48) :
+- Bac à sable : badge TEST et nom en haut à gauche (un clic ouvre Réglages › Entreprises et connexions ; le menu d'entreprise n'apparaîtra qu'à partir de deux entreprises), cadre jaune autour de la scène, organisation d'essai nommée « Bac à sable ».
+- Jeu d'essai recalé à chaque ouverture (`reelin_core::demo::rafraichir`, `Reglages.jour_essai`) : échéances décalées à la date du jour, pistes du premier membre fictif passées à qui utilise l'app.
+- Réglages › Entreprises et connexions (`screens/reglages.rs`, `ENTREPRISES`) : bac à sable (données, numérotation, connexions et leur mode, réinitialisation), ajout d'une entreprise (prévu), circuit des versions Stable ou Bêta (`store::lire_canal_beta`, pré-versions de GitHub).
+- « Cleis » remplacé par « Reelin » dans les textes de l'app (`i18n/fr.json`), sauf le serveur ; Sécurité, Comptes et Synchro du coffre personnel masqués ; vrai nom de l'ordinateur, appareils fictifs retirés.
+
 Suite :
-1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; menu d'entreprise et Entreprises et connexions (D-45, D-47, D-48) ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).
+1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).
 2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.
 3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
 4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.

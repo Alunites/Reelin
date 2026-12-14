@@ -144,6 +144,27 @@ pub fn ecrire_moi(nom: &str) {
     }
 }
 
+fn fichier_canal() -> Option<PathBuf> {
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin")
+        .map(|d| d.config_dir().join("canal.txt"))
+}
+
+/// Le circuit des versions de ce poste : bêta (pré-versions comprises) ou stable (D-47).
+pub fn lire_canal_beta() -> bool {
+    fichier_canal()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .is_some_and(|t| t.trim() == "beta")
+}
+
+pub fn ecrire_canal_beta(beta: bool) {
+    if let Some(f) = fichier_canal() {
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, if beta { "beta" } else { "stable" });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -42,6 +42,7 @@ pub fn ouvrir<V: 'static>(
         let mut app = CleisApp::new(p, forced, window, cx);
         // Comme la démonstration de Cleis : ni raccourcis du système, ni remplissage, ni mise à jour.
         app.demo = true;
+        app.nom_reel = !demo;
         app.no_shortcuts = true;
         app.autofill.dry_run = Some(vec![]);
         app.update.enabled = false;
@@ -53,6 +54,37 @@ pub fn ouvrir<V: 'static>(
             // L'organisation de démonstration (en mémoire) ; les espaces Facturation et
             // Admins, eux, restent dans le coffre après la première ouverture.
             reelin_socle::demo::org(s);
+            // Le bac à sable (D-47) : son nom, et cet ordinateur seul parmi les appareils (le jeu
+            // de Cleis en invente d'autres : « MAC-LEA », « PC-STUDIO »…).
+            let nom_poste = if demo {
+                "MAC-LEA · macOS 15".to_owned()
+            } else {
+                format!(
+                    "{} · {}",
+                    reelin_socle::org::computer_name(),
+                    reelin_socle::org::os_name()
+                )
+            };
+            if let Some(o) = s.org.as_mut() {
+                o.m.name = "Bac à sable".into();
+                if let Some(st) = o.state.as_mut() {
+                    st.org.name = "Bac à sable".into();
+                }
+                o.ui.devices = Some(vec![cleis_core::org::DeviceView {
+                    device: nom_poste,
+                    last_active: cleis_core::now(),
+                    remembered_until: None,
+                    current: true,
+                }]);
+            }
+            if !demo {
+                let moi = reelin_socle::screens::devices::this_device(&path);
+                for d in s.vault.devices().unwrap_or_default() {
+                    if d.id != moi {
+                        let _ = s.vault.purge_device(&d.id);
+                    }
+                }
+            }
             if neuf {
                 reelin_socle::demo::library(s);
                 reelin_socle::demo::billing(s);
@@ -161,7 +193,10 @@ pub fn reglages(
         };
         let extra = reelin_socle::screens::settings::ReelinExtra {
             group: "Reelin".into(),
-            pages: vec![("target", crate::screens::reglages::PAGE)],
+            pages: vec![
+                ("target", crate::screens::reglages::PAGE),
+                ("building", crate::screens::reglages::ENTREPRISES),
+            ],
             body: corps,
         };
         let page = reelin_socle::screens::settings::reelin_page(

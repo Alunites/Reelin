@@ -53,7 +53,7 @@ impl CleisApp {
     /// after a sync, at most once an hour.
     pub fn note_device(&mut self) {
         let id = this_device(&self.path);
-        let demo = self.demo;
+        let demo = self.demo && !self.nom_reel;
         let Some(s) = self.session() else { return };
         let now = cleis_core::now();
         // The demo is "MAC-LEA" wherever it runs (captures).
