@@ -243,7 +243,8 @@ impl QuickAccess {
                 (e.password.clone(), "Password")
             }
         };
-        a.update(cx, |a, cx| a.copy_of(it.id, text, what, cx));
+        let fg = self.fg.clone();
+        a.update(cx, |a, cx| a.copy_of_from(it.id, text, what, Some(fg), cx));
         self.close(window, cx);
     }
 

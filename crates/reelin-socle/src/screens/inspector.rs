@@ -84,12 +84,6 @@ pub fn render(s: &Session, e: &Entry, t: &Tokens, cx: &mut Context<CleisApp>) ->
     };
     let id = e.id;
     let now = cleis_core::now();
-    let space = s
-        .spaces
-        .iter()
-        .find(|sp| sp.id == e.space)
-        .map(|sp| crate::i18n::space(&sp.name))
-        .unwrap_or_default();
     let copy = |key: &str, value: String, what: &'static str, cx: &mut Context<CleisApp>| {
         icon_button(SharedString::from(format!("{key}-{id}")), t, "copy", true)
             .tooltip(tip(tr("Copy")))
@@ -99,13 +93,22 @@ pub fn render(s: &Session, e: &Entry, t: &Tokens, cx: &mut Context<CleisApp>) ->
 
     // Header: icon, editable name, space, favorite, menu.
     let name_state = input(Field::Name);
+    // Mockups 80b (A), 80c (D-264): the name in a box like the other fields; empty, the
+    // orange triangle.
+    let unnamed = e.name.trim().is_empty();
     let name_box = input(Field::Name).map(|st| {
         Input::new(&st)
             .id("edit-name")
-            .appearance(false)
             .text_size(TEXT_LG)
             .line_height(px(20.))
             .font_weight(W_MEDIUM)
+            .when(unnamed, |i| {
+                i.suffix(crate::ui::needed_icon(
+                    "edit-name-needed",
+                    t,
+                    "Needed: a name for the item",
+                ))
+            })
     });
     let more_open = ed.menu == Some(Menu::More);
     let more_menu = menu_box(t)
@@ -128,28 +131,6 @@ pub fn render(s: &Session, e: &Entry, t: &Tokens, cx: &mut Context<CleisApp>) ->
             .on_click(cx.listener(|this, _, _, cx| this.open_link_contact(cx)))
             .test_support(),
         )
-        .children(
-            s.spaces
-                .iter()
-                .filter(|sp| sp.id != e.space && !sp.for_contacts)
-                // Audit L-2: an organization's item does not leave the organization.
-                .filter(|sp| {
-                    let key = |id| s.org_of(id).map(|o| o.m.key());
-                    !s.is_org_space(e.space) || key(sp.id) == key(e.space)
-                })
-                .map(|sp| {
-                    let to = sp.id;
-                    menu_item(
-                        format!("menu-move-{}", sp.id),
-                        t,
-                        Some("folder"),
-                        crate::trf!("Move to {}", sp.name),
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.move_entry(id, to, cx)))
-                    .test_support()
-                }),
-        )
         .child(div().h(px(1.)).my(px(4.)).bg(t.line))
         .child(
             menu_item("menu-trash", t, Some("trash"), tr("Move to trash"), true)
@@ -167,6 +148,9 @@ pub fn render(s: &Session, e: &Entry, t: &Tokens, cx: &mut Context<CleisApp>) ->
             div()
                 .flex_1()
                 .min_w_0()
+                // Mockup 81a: the name's text and the folder line on one edge; the name's box
+                // (under the pointer, typing) reaches past it to the left.
+                .ml(px(4.))
                 .flex()
                 .flex_col()
                 // D-183: a name longer than the field is read whole in its tooltip (a box
@@ -175,12 +159,15 @@ pub fn render(s: &Session, e: &Entry, t: &Tokens, cx: &mut Context<CleisApp>) ->
                     let full = e.name.clone();
                     // Audit of 09/12 (point 13): out of the box, the name is text that ends
                     // with « … »; a click puts the keyboard in the box.
-                    let shown = (!ed.name_typing).then(|| {
+                    let shown = (!ed.name_typing && !unnamed).then(|| {
                         let st = name_state.clone();
                         div()
                             .id("edit-name-text")
                             .absolute()
                             .inset_0()
+                            .m(px(1.))
+                            .pl(px(11.))
+                            .rounded(RADIUS_MD)
                             .flex()
                             .items_center()
                             .bg(t.surface)
@@ -199,20 +186,20 @@ pub fn render(s: &Session, e: &Entry, t: &Tokens, cx: &mut Context<CleisApp>) ->
                         div()
                             .id("edit-name-tip")
                             .relative()
-                            .child(boxed(t, ed, Field::Name, b))
+                            .ml(px(-12.))
+                            .child(crate::ui::needed(
+                                t,
+                                unnamed,
+                                boxed(t, ed, Field::Name, crate::ui::in_place("edit-name", t, b)),
+                            ))
                             .children(shown)
                             .when(full.chars().count() > 22, |d| {
                                 d.tooltip(crate::ui::tip(full))
                             }),
                     )
                 })
-                .child(
-                    div()
-                        .text_size(TEXT_SM)
-                        .text_color(t.text_muted)
-                        .truncate()
-                        .child(space),
-                ),
+                // Mockup 81a: the folder, a button that opens the list of folders.
+                .child(super::folder_pick::line(s, e, t, cx)),
         )
         .child(
             icon_button(
@@ -1075,7 +1062,7 @@ fn recovery_section(
                 .when(all > 0 && see, |d| {
                     d.child(
                         icon_button("recovery-show", t, "eye", true)
-                            .when(shown, |b| b.bg(t.surface_active))
+                            .when(shown, |b| b.bg(t.accent_soft))
                             .tooltip(tip(if shown {
                                 "Hide the codes"
                             } else {
@@ -1279,7 +1266,7 @@ fn license_section(
                     .when(n > 0 && see, |d| {
                         d.child(
                             icon_button("license-show", t, "eye", true)
-                                .when(shown, |b| b.bg(t.surface_active))
+                                .when(shown, |b| b.bg(t.accent_soft))
                                 .tooltip(tip(if shown {
                                     "Hide the keys"
                                 } else {

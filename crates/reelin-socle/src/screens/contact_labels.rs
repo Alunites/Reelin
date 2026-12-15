@@ -12,6 +12,44 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Hsla, MouseButton, SharedString, Window, div, px};
 
+/// D-252 (mockup 79a): a trade is handled as a label whose key has this prefix: its colour
+/// (the same preferences and organization record as the labels'), its filter, its menu.
+pub const TRADE: &str = "trade:";
+
+pub fn is_trade(k: &str) -> bool {
+    k.starts_with(TRADE)
+}
+
+/// The name shown for a label or trade key.
+pub fn name_of(k: &str) -> &str {
+    k.strip_prefix(TRADE).unwrap_or(k)
+}
+
+pub fn trade_key(name: &str) -> String {
+    format!("{TRADE}{name}")
+}
+
+/// `c` carries the label or trade `k`.
+pub fn has(c: &cleis_core::Contact, k: &str) -> bool {
+    if is_trade(k) {
+        c.trades.contains(name_of(k))
+    } else {
+        c.labels.contains(k)
+    }
+}
+
+/// The set a key belongs to on a contact (its trades or its labels).
+pub fn tags_mut<'a>(
+    c: &'a mut cleis_core::Contact,
+    k: &str,
+) -> &'a mut std::collections::BTreeSet<String> {
+    if is_trade(k) {
+        &mut c.trades
+    } else {
+        &mut c.labels
+    }
+}
+
 /// The tone a label had before colours could be chosen (its name's).
 fn named_tone(l: &str) -> Tone {
     match l {
@@ -58,6 +96,9 @@ pub fn dot(s: &Session, t: &Tokens, l: &str) -> Hsla {
     if let Some(c) = chosen(s, l) {
         return super::lib_table::label_color(t, Some(c));
     }
+    if is_trade(l) {
+        return t.text_faint;
+    }
     match named_tone(l) {
         Tone::Set => t.set_text,
         Tone::Warn => t.warning_text,
@@ -72,9 +113,13 @@ pub fn chip(s: &Session, t: &Tokens, l: &str) -> gpui_kit::Div {
     match chosen(s, l) {
         Some(c) => {
             let fg = super::lib_table::label_color(t, Some(c));
-            crate::ui::chip(t, Tone::Neutral, l.to_owned(), false)
+            crate::ui::chip(t, Tone::Neutral, name_of(l).to_owned(), false)
                 .bg(fg.opacity(0.16))
                 .text_color(fg)
+        }
+        None if is_trade(l) => {
+            let fg = t.text_muted;
+            crate::ui::chip(t, Tone::Neutral, name_of(l).to_owned(), false).text_color(fg)
         }
         None => crate::ui::chip(t, named_tone(l), l.to_owned(), false),
     }
@@ -98,7 +143,7 @@ pub fn rename_row(input: &gpui_kit::Entity<InputState>, t: &Tokens, dot: Hsla) -
                 .w(px(16.))
                 .flex()
                 .justify_center()
-                .child(div().size(px(8.)).rounded_full().bg(dot)),
+                .child(crate::ui::colour_mark(dot)),
         )
         .child(
             div().flex_1().min_w_0().child(
@@ -117,7 +162,8 @@ pub fn rename_row(input: &gpui_kit::Entity<InputState>, t: &Tokens, dot: Hsla) -
 pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_kit::Div> {
     use super::ctx::{Rows, act, item, plain};
     let l = s.contacts_ui.label_aim.clone()?;
-    let n = s.contacts.iter().filter(|c| c.labels.contains(&l)).count();
+    let n = s.contacts.iter().filter(|c| has(c, &l)).count();
+    let trade = is_trade(&l);
     let mut r = Rows::new(t);
     {
         let l = l.clone();
@@ -172,7 +218,7 @@ pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_
                 "cx-label-show",
                 t,
                 "filter",
-                crate::trf!("Show only {}", l),
+                crate::trf!("Show only {}", name_of(&l)),
                 None,
                 false,
             ),
@@ -207,7 +253,11 @@ pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_
             "cx-label-delete",
             t,
             "trash",
-            tr("Delete label…"),
+            tr(if trade {
+                "Delete trade…"
+            } else {
+                "Delete label…"
+            }),
             None,
             true,
         ),
@@ -237,7 +287,7 @@ impl CleisApp {
     pub fn start_label_rename(&mut self, l: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |st, cx| {
-            st.set_value(l.to_owned(), window, cx);
+            st.set_value(name_of(l).to_owned(), window, cx);
             st.focus(window, cx);
             st.select_all(window, cx);
         });
@@ -268,6 +318,11 @@ impl CleisApp {
             return;
         };
         let new = input.read(cx).value().trim().to_owned();
+        let new = if is_trade(&old) && !new.is_empty() {
+            trade_key(&new)
+        } else {
+            new
+        };
         if !new.is_empty() && new != old {
             self.rename_contact_label(&old, &new, cx);
         }
@@ -279,7 +334,7 @@ impl CleisApp {
             crate::app::Phase::Main(s) => s
                 .contacts
                 .iter()
-                .filter(|c| c.labels.contains(l))
+                .filter(|c| has(c, l))
                 .map(|c| c.id)
                 .collect(),
             _ => vec![],
@@ -295,8 +350,8 @@ impl CleisApp {
             self.update_contact(
                 id,
                 move |c| {
-                    c.labels.remove(&old);
-                    c.labels.insert(new);
+                    tags_mut(c, &old).remove(name_of(&old));
+                    tags_mut(c, &new).insert(name_of(&new).to_owned());
                     None
                 },
                 cx,
@@ -354,10 +409,10 @@ impl CleisApp {
         for o in s.all_orgs() {
             let k = o.m.key();
             let uses = s.contacts.iter().any(|c| {
-                labels.iter().any(|l| c.labels.contains(*l))
+                labels.iter().any(|l| has(c, l))
                     && s.org_of(c.space).is_some_and(|x| x.m.key() == k)
             });
-            let space = super::contact_types::types_space(s, &k);
+            let space = shared_space(s, &k);
             let had = space.is_some_and(|sp| {
                 s.shared_labels
                     .iter()
@@ -407,16 +462,26 @@ impl CleisApp {
         if let Some(s) = self.session() {
             s.contacts_ui.label_aim = Some(l.to_owned());
         }
+        let title = if is_trade(l) {
+            crate::trf!("Delete the trade “{}”?", name_of(l))
+        } else {
+            crate::trf!("Delete the label “{}”?", l)
+        };
         self.ask(
             Confirm {
-                title: crate::trf!("Delete the label “{}”?", l).into(),
+                title: title.into(),
                 body: crate::i18n::plural(
                     n,
                     "It is removed from {} contact. The contact stays.",
                     "It is removed from {} contacts. The contacts stay.",
                 )
                 .into(),
-                button: tr("Delete label").into(),
+                button: tr(if is_trade(l) {
+                    "Delete trade"
+                } else {
+                    "Delete label"
+                })
+                .into(),
                 action: ConfirmAction::DeleteContactLabel,
                 alt: None,
             },
@@ -433,7 +498,7 @@ impl CleisApp {
             self.update_contact(
                 id,
                 move |c| {
-                    c.labels.remove(&l);
+                    tags_mut(c, &l).remove(name_of(&l));
                     None
                 },
                 cx,
@@ -445,7 +510,14 @@ impl CleisApp {
                 s.contacts_ui.filter = super::contacts::ContactFilter::All;
             }
             s.refilter();
-            s.toast = Some(tr("Label deleted · Ctrl+Z to undo").into());
+            s.toast = Some(
+                tr(if is_trade(l) {
+                    "Trade deleted · Ctrl+Z to undo"
+                } else {
+                    "Label deleted · Ctrl+Z to undo"
+                })
+                .into(),
+            );
         }
         cx.notify();
     }
@@ -472,4 +544,19 @@ pub fn label_row_events(
             }
         }),
     )
+}
+
+/// The contacts space holding an organization's shared label colours (D-242): its
+/// "Uncategorized", else its first contacts folder.
+pub fn shared_space(s: &Session, org: &str) -> Option<cleis_core::SpaceId> {
+    super::contacts::unfiled_of(s, org).or_else(|| {
+        let mut v: Vec<_> = s
+            .spaces
+            .iter()
+            .filter(|sp| sp.for_contacts && s.org_of(sp.id).is_some_and(|o| o.m.key() == org))
+            .map(|sp| sp.id)
+            .collect();
+        v.sort();
+        v.first().copied()
+    })
 }

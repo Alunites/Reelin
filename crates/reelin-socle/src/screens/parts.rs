@@ -60,6 +60,9 @@ pub enum PartWait {
         entry: EntryId,
         text: Zeroizing<String>,
         what: String,
+        /// Asked from Quick Access (14/12/2026): the window in front, kept there; the unlock
+        /// is asked as for a fill (Hello alone, or the small window), never by Cleis's window.
+        fg: Option<Foreground>,
     },
 }
 
@@ -265,7 +268,10 @@ impl CleisApp {
                 Err(_)
                     if mode == crate::opening::Mode::Hello
                         && app.fill_popup.is_none()
-                        && matches!(app.part_wait, Some(PartWait::Fill { .. })) =>
+                        && matches!(
+                            app.part_wait,
+                            Some(PartWait::Fill { .. } | PartWait::Copy { fg: Some(_), .. })
+                        ) =>
                 {
                     if let Some(s) = app.session() {
                         s.part_unlock = None;
@@ -309,9 +315,9 @@ impl CleisApp {
                         method,
                         custom,
                     } => self.start_fill_with(entry, fg, from_quick_access, method, custom, cx),
-                    PartWait::Copy { entry, text, what } => {
-                        self.copy_of(entry, text.to_string(), &what, cx)
-                    }
+                    PartWait::Copy {
+                        entry, text, what, ..
+                    } => self.copy_of(entry, text.to_string(), &what, cx),
                 }
             }
             None => {
@@ -333,7 +339,7 @@ impl CleisApp {
         // Touch ID asks alone, a PIN or the password in a small window over the app filled.
         let fill_fg = match &wait {
             PartWait::Fill { fg, .. } => Some(fg.clone()),
-            PartWait::Copy { .. } => None,
+            PartWait::Copy { fg, .. } => fg.clone(),
         };
         self.part_wait = Some(wait);
         if let Some(s) = self.session() {

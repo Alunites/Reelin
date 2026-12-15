@@ -262,6 +262,10 @@ pub type PreviewTexts = HashMap<(PageId, String), Option<Arc<String>>>;
 
 /// The Library's files: uploads under way, the viewer, the file chosen in a folder, previews,
 /// copies opened with the computer's apps (erased when Cleis locks).
+/// Where each HTML preview window of a page was drawn (block id → file, bounds).
+pub type InlinePlaces =
+    std::rc::Rc<std::cell::RefCell<HashMap<String, (PageId, gpui_kit::Bounds<gpui_kit::Pixels>)>>>;
+
 #[derive(Default)]
 pub struct Files {
     /// An image of a page being made wider or narrower (its block, the width shown).
@@ -310,6 +314,13 @@ pub struct Files {
     pub web_drawn: std::cell::Cell<bool>,
     /// The web view could not be made: Cleis' own rendering for the rest of the session.
     pub web_failed: std::cell::Cell<bool>,
+    /// 14/12/2026: HTML files shown in a page by the system's web view, scripts included (the
+    /// user's choice over a picture): one per preview window (its block's id).
+    pub inline_webs: HashMap<String, super::code_view::WebPage>,
+    /// The preview windows whose web view a task is making (never inside the drawing, D-222).
+    pub inline_making: std::collections::HashSet<String>,
+    /// The HTML preview windows drawn last: block id → (file, where its page part was drawn).
+    pub inline_places: InlinePlaces,
     pub selected: Option<PageId>,
     pub thumbs: std::cell::RefCell<HashMap<(PageId, String), Thumb>>,
     /// Previews being read: a few at a time, so a folder of photos never holds the interface.
@@ -317,6 +328,12 @@ pub struct Files {
     /// 07/12/2026: the texts of Markdown and HTML files shown as a preview in a page (read
     /// once each, `None` when it could not be read).
     pub texts: std::cell::RefCell<PreviewTexts>,
+    /// Mockup 75d: the pictures drawn from the files' start (code, tables, Word, slides, sounds).
+    pub glances: std::cell::RefCell<super::lib_glance::Glances>,
+    /// A preview's edge being dragged: where the pointer and the size were at its start.
+    pub resize_from: Option<(f32, f32)>,
+    /// A preview made taller or shorter (its block, the height shown).
+    pub resizing_h: Option<(String, f32)>,
     pub temp: Vec<PathBuf>,
     /// A media folder shown in a page (D-159): the folder under it being browsed there (block
     /// id → folder), without leaving the page.
@@ -3208,7 +3225,7 @@ fn zoom_controls(zoom: f32, fitted: bool, t: &Tokens, cx: &mut Context<CleisApp>
         .gap(px(8.))
         .child(
             button("viewer-fit", t, BtnKind::Ghost, true)
-                .when(fitted, |d| d.bg(t.surface_active))
+                .when(fitted, |d| d.bg(t.accent_soft))
                 .child(tr("Fit"))
                 .tooltip(tip(tr("Fit to the view")))
                 .on_click(cx.listener(move |this, _, _, cx| set(this, None, cx)))
@@ -3326,7 +3343,7 @@ fn sheet_view(
                     .items_center()
                     .rounded(RADIUS_SM)
                     .cursor_pointer()
-                    .when(i == at, |d| d.bg(t.surface_active).font_weight(W_STRONG))
+                    .when(i == at, |d| d.bg(t.accent_soft).font_weight(W_STRONG))
                     .when(i != at, |d| {
                         d.text_color(t.text_muted).hover(|d| d.bg(t.surface_hover))
                     })
@@ -3418,7 +3435,13 @@ pub fn file_block(s: &Session, b: &Block, t: &Tokens, cx: &mut Context<CleisApp>
     // Mockup 64j: a card (its picture or icon, name, size) or a thumbnail (a small picture).
     if show != "preview" {
         let pic = thumb(s, id, cx);
+        // Mockup 75d: the other kinds get a picture drawn from their start.
+        let drawn = pic
+            .is_none()
+            .then(|| super::lib_glance::glance(s, id, cx))
+            .flatten();
         let thumb_look = show == "thumb";
+        let pictured = pic.is_some() || drawn.is_some();
         let face = div()
             .flex_none()
             .rounded(RADIUS_SM)
@@ -3428,27 +3451,40 @@ pub fn file_block(s: &Session, b: &Block, t: &Tokens, cx: &mut Context<CleisApp>
             .items_center()
             .justify_center()
             .when(thumb_look, |d| d.w_full().h(px(112.)))
-            .when(!thumb_look, |d| d.size(px(34.)))
+            .when(!thumb_look && !pictured, |d| d.size(px(34.)))
+            // Mockup 75d: a card's picture at its left, wider than an icon.
+            .when(!thumb_look && pictured, |d| {
+                d.w(px(56.)).h(px(38.)).border_1().border_color(t.line)
+            })
             .relative()
-            .map(|d| match &pic {
-                Some(img) => d
-                    .child(
-                        gpui_kit::img(img.clone())
-                            .size_full()
-                            .object_fit(gpui_kit::ObjectFit::Cover),
-                    )
-                    .when(ty == FileType::Video, |d| {
-                        d.child(film_mark(if thumb_look { 28. } else { 16. }))
-                    }),
-                None => d.child(icon(
-                    if ty == FileType::Video {
-                        "play"
-                    } else {
-                        ty.icon()
-                    },
-                    if thumb_look { 26. } else { 15. },
-                    t.text_muted,
+            .map(|d| match (&pic, &drawn) {
+                (None, Some(g)) => d.child(super::lib_glance::face(
+                    &format!("blk-glance-{bid}"),
+                    g,
+                    if thumb_look { 196. } else { 56. },
+                    if thumb_look { 112. } else { 38. },
+                    t,
                 )),
+                _ => match &pic {
+                    Some(img) => d
+                        .child(
+                            gpui_kit::img(img.clone())
+                                .size_full()
+                                .object_fit(gpui_kit::ObjectFit::Cover),
+                        )
+                        .when(ty == FileType::Video, |d| {
+                            d.child(film_mark(if thumb_look { 28. } else { 16. }))
+                        }),
+                    None => d.child(icon(
+                        if ty == FileType::Video {
+                            "play"
+                        } else {
+                            ty.icon()
+                        },
+                        if thumb_look { 26. } else { 15. },
+                        t.text_muted,
+                    )),
+                },
             });
         let words = div()
             .min_w_0()
@@ -3537,22 +3573,79 @@ pub fn file_block(s: &Session, b: &Block, t: &Tokens, cx: &mut Context<CleisApp>
     // over its height known from the preview), not the page's width.
     let ratio = thumb_ratio(s, id);
     let shown_w = width.or_else(|| ratio.map(|r| (480. * r).min(760.)));
-    // 07/12/2026: a Markdown or HTML file shown as its page (a window on it; a click opens it).
+    // 07/12/2026, mockup 75d: a file with a picture drawn by Cleis (code, Markdown and HTML,
+    // tables, Word, slides, sounds) shown as a window on it, resized at its left, right and
+    // bottom edges like a picture; a click opens it.
     if pic.is_none()
-        && let Some(kind) = cleis_core::code::rendering(&info.ext)
-        && kind != cleis_core::code::Rendering::Svg
-        && let Some(text) = preview_text(s, id, cx)
+        && let Some(g) = super::lib_glance::glance(s, id, cx)
     {
-        let body = if kind == cleis_core::code::Rendering::Html {
-            cleis_core::code::html_for_preview(&text).0
-        } else {
-            text.to_string()
+        let height = s
+            .library
+            .files
+            .resizing_h
+            .as_ref()
+            .filter(|(x, _)| *x == b.id)
+            .map(|(_, h)| *h)
+            .or_else(|| view_height(b.view.as_deref()))
+            .unwrap_or(if matches!(*g, super::lib_glance::Glance::Wave(_)) {
+                120.
+            } else {
+                320.
+            });
+        let w = width.unwrap_or(620.);
+        let group = SharedString::from(format!("blk-prev-{bid}"));
+        let edge = |side: char, cx: &mut Context<CleisApp>| {
+            let bottom = side == 'b';
+            // Where the press was and the size then: the drag counts from there.
+            let size = if bottom { height } else { w };
+            div()
+                .id(SharedString::from(format!("blk-prev-edge-{side}-{bid}")))
+                .absolute()
+                .when(side == 'l', |d| d.left_0().top_0().bottom_0().w(px(10.)))
+                .when(side == 'r', |d| d.right_0().top_0().bottom_0().w(px(10.)))
+                .when(bottom, |d| d.left_0().right_0().bottom_0().h(px(10.)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(bottom, |d| d.cursor_row_resize())
+                .when(!bottom, |d| d.cursor_col_resize())
+                .invisible()
+                .group_hover(group.clone(), |d| d.visible())
+                .child(
+                    div()
+                        .when(bottom, |d| d.w(px(44.)).h(px(4.)))
+                        .when(!bottom, |d| d.w(px(4.)).h(px(44.)))
+                        .rounded_full()
+                        .bg(gpui_kit::black().opacity(0.55))
+                        .border_1()
+                        .border_color(gpui_kit::white().opacity(0.7)),
+                )
+                .tooltip(tip(tr("Drag to resize")))
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, _| {
+                        if let Some(s) = this.session() {
+                            let at = if bottom { ev.position.y } else { ev.position.x };
+                            s.library.files.resize_from = Some((f32::from(at), size));
+                        }
+                    }),
+                )
+                .on_drag(
+                    PreviewResize {
+                        block: b.id.clone(),
+                        side,
+                    },
+                    |_, _, _, cx| cx.new(|_| super::dnd::NoGhost),
+                )
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .test_support()
         };
         return div()
             .id(SharedString::from(format!("blk-file-{bid}")))
-            .w(px(shown_w.unwrap_or(620.)))
+            .group(group.clone())
+            .w(px(w))
             .max_w_full()
-            .h(px(320.))
+            .h(px(height))
             .rounded(RADIUS_LG)
             .overflow_hidden()
             .border_1()
@@ -3561,13 +3654,84 @@ pub fn file_block(s: &Session, b: &Block, t: &Tokens, cx: &mut Context<CleisApp>
             .cursor_pointer()
             .hover(|d| d.border_color(t.line_strong))
             .relative()
-            .child(super::code_view::preview(
-                &format!("blk-preview-{bid}"),
-                kind,
-                &body,
-                0.9,
-                t,
-            ))
+            .on_drag_move::<PreviewResize>({
+                let bid = bid.clone();
+                cx.listener(
+                    move |this, ev: &gpui_kit::DragMoveEvent<PreviewResize>, _, cx| {
+                        let drag = ev.drag(cx).clone();
+                        if drag.block != bid {
+                            return;
+                        }
+                        let Some(s) = this.session() else { return };
+                        let pos = ev.event.position;
+                        let (along, now) = if drag.side == 'b' {
+                            (f32::from(pos.y), f32::from(ev.bounds.size.height))
+                        } else {
+                            (f32::from(pos.x), f32::from(ev.bounds.size.width))
+                        };
+                        let (from, size) = *s.library.files.resize_from.get_or_insert((along, now));
+                        let d = along - from;
+                        match drag.side {
+                            'b' => {
+                                s.library.files.resizing_h =
+                                    Some((bid.clone(), (size + d).clamp(80., 1600.).round()))
+                            }
+                            'l' => {
+                                s.library.files.resizing =
+                                    Some((bid.clone(), (size - d).clamp(160., 2400.).round()))
+                            }
+                            _ => {
+                                s.library.files.resizing =
+                                    Some((bid.clone(), (size + d).clamp(160., 2400.).round()))
+                            }
+                        }
+                        cx.notify();
+                    },
+                )
+            })
+            .child({
+                // 14/12/2026: an HTML file runs as it is (scripts included) in the system's web
+                // view, laid over this part while the window is whole in the page; Cleis' own
+                // rendering stays under it (cut by the scrolling, under a menu).
+                let html = matches!(
+                    *g,
+                    super::lib_glance::Glance::Rendered(cleis_core::code::Rendering::Html, _)
+                ) && cleis_webview::supported()
+                    && !s.library.files.web_failed.get();
+                let live = html
+                    && s.library
+                        .files
+                        .inline_webs
+                        .get(&b.id)
+                        .is_some_and(|w| w.shown);
+                let places = s.library.files.inline_places.clone();
+                let key = b.id.clone();
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bottom(px(30.))
+                    .when(!live, |d| {
+                        d.child(super::lib_glance::face(
+                            &format!("blk-preview-{bid}"),
+                            &g,
+                            w,
+                            height - 30.,
+                            t,
+                        ))
+                    })
+                    .when(html, |d| {
+                        d.child(
+                            gpui_kit::canvas(
+                                move |bounds, _, _| {
+                                    places.borrow_mut().insert(key.clone(), (id, bounds));
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                    })
+            })
             .child(
                 div()
                     .absolute()
@@ -3588,7 +3752,7 @@ pub fn file_block(s: &Session, b: &Block, t: &Tokens, cx: &mut Context<CleisApp>
                     .child(div().flex_1().truncate().child(name.clone()))
                     .child(caption.clone()),
             )
-            // The whole window on the page opens it (its rendering keeps its own clicks).
+            // The whole window on the file opens it (its rendering keeps its own clicks).
             .child(
                 div()
                     .id(SharedString::from(format!("blk-preview-open-{bid}")))
@@ -3596,6 +3760,9 @@ pub fn file_block(s: &Session, b: &Block, t: &Tokens, cx: &mut Context<CleisApp>
                     .inset_0()
                     .on_click(open),
             )
+            .child(edge('l', cx))
+            .child(edge('r', cx))
+            .child(edge('b', cx))
             .test_support()
             .into_any_element();
     }
@@ -4805,6 +4972,21 @@ pub struct ImgResize {
     pub block: String,
 }
 
+/// An edge of a file's preview in a page dragged (mockup 75d): its block, `l`, `r` or `b`.
+#[derive(Clone)]
+pub struct PreviewResize {
+    pub block: String,
+    pub side: char,
+}
+
+/// A preview's height kept with its block (`h:<px>`).
+pub fn view_height(view: Option<&str>) -> Option<f32> {
+    view.unwrap_or_default()
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("h:"))
+        .and_then(|h| h.parse().ok())
+}
+
 /// A picture of a page dragged sideways to its place on the line (mockup 59l).
 #[derive(Clone)]
 pub struct ImgPlace {
@@ -4815,17 +4997,34 @@ impl CleisApp {
     /// The drag of an image's edge ended: its width kept with its block (`w:<px>`).
     pub fn end_img_resize(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
-        let Some((block, w)) = s.library.files.resizing.take() else {
+        s.library.files.resize_from = None;
+        let wide = s.library.files.resizing.take();
+        let tall = s.library.files.resizing_h.take();
+        let Some(block) = wide
+            .as_ref()
+            .map(|x| x.0.clone())
+            .or_else(|| tall.as_ref().map(|x| x.0.clone()))
+        else {
             return;
         };
         let Some(page) = s.library.open else { return };
-        let align = s
+        let old = s
             .library
             .nodes
             .get(&page)
             .and_then(|n| n.doc.block(&block))
-            .map_or('l', |b| img_view(b.view.as_deref()).1);
-        let view = img_view_text(Some(w), align);
+            .and_then(|b| b.view.clone());
+        let (w0, align) = img_view(old.as_deref());
+        let w = wide.map(|x| x.1).or(w0);
+        let h = tall.map(|x| x.1).or_else(|| view_height(old.as_deref()));
+        let mut view = img_view_text(w, align).unwrap_or_default();
+        if let Some(h) = h {
+            if !view.is_empty() {
+                view.push(' ');
+            }
+            view.push_str(&format!("h:{h}"));
+        }
+        let view = (!view.is_empty()).then_some(view);
         self.lib_change(page, |d| d.set_view(&block, view.as_deref()), cx);
     }
 

@@ -86,6 +86,21 @@ pub fn tr_owned(s: &str) -> String {
     }
 }
 
+/// French text → its English key (the first one, when two keys share a translation).
+static EN: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    let mut m = HashMap::new();
+    for (k, v) in FR.iter() {
+        m.entry(*v).or_insert(k.split("@@").next().unwrap_or(k));
+    }
+    m
+});
+
+/// The English text a shown text came from (itself when it is English or unknown): for what is
+/// looked up by its English name after being translated (a sub-section's icon).
+pub fn english_of(s: &str) -> &str {
+    EN.get(s).copied().unwrap_or(s)
+}
+
 /// Fills `{}` in order, or `{0}`, `{1}`… by position.
 pub fn fill(template: &str, args: &[&dyn Display]) -> String {
     let mut out = String::with_capacity(template.len() + 16);

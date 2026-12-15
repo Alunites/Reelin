@@ -1832,6 +1832,7 @@ pub struct Note {
     pub kind: NoteKind,
 }
 
+#[derive(Clone)]
 pub enum NoteKind {
     /// Someone invites me (Create invite): Yes, Maybe, No, Other time.
     Invite(EventId),
@@ -1855,6 +1856,65 @@ pub enum NoteKind {
     /// 02/12/2026: one of the calendar's reminders of the day (a birthday, a renewal, a dated
     /// row), the setting "Calendar reminders" on.
     Mark(work::Mark),
+}
+
+impl CleisApp {
+    /// D-263: what a notification is about, opened: an event or a task shown in the Calendar
+    /// (its detail on the right), a renewing item in the Vault, a reminder's item, contact or
+    /// page, an organization's settings. The bell closes; the notification counts as read.
+    pub fn open_note(&mut self, kind: &NoteKind, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        s.agenda.bell = false;
+        let event =
+            |s: &Session, id: EventId| s.agenda.events.iter().find(|e| e.id == id).map(|e| e.day);
+        match kind {
+            NoteKind::Invite(id) | NoteKind::Answered(id, _) | NoteKind::Soon(id) => {
+                let id = *id;
+                let day = event(s, id);
+                self.open_in_calendar(day, Some(id), None, cx);
+            }
+            NoteKind::Added(e, k) => {
+                let day = e.and_then(|id| event(s, id)).or_else(|| {
+                    k.and_then(|k| s.agenda.tasks.iter().find(|x| x.id == k))
+                        .and_then(|k| k.day)
+                });
+                self.open_in_calendar(day, *e, if e.is_some() { None } else { *k }, cx);
+            }
+            NoteKind::Renewal(entry, ..) => self.fix_from_health(*entry, false, window, cx),
+            NoteKind::Mark(m) => {
+                let (entry, contact, page) = (m.entry, m.contact, m.page);
+                self.open_mark(entry, contact, page, window, cx)
+            }
+            NoteKind::Moved(..) => {
+                if let Some(s) = self.session() {
+                    s.tab = crate::app::Tab::Settings;
+                }
+                self.go_to_page("Organization", cx)
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_in_calendar(
+        &mut self,
+        day: Option<i64>,
+        event: Option<EventId>,
+        task: Option<TaskId>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.session() {
+            s.tab = crate::app::Tab::Calendar;
+            if let Some(d) = day {
+                s.agenda.day = d;
+                s.agenda.mini = None;
+            }
+            s.agenda.detail = event
+                .map(super::agenda::Detail::Event)
+                .or(task.map(super::agenda::Detail::Task));
+            s.agenda.subtask = None;
+        }
+        cx.notify();
+    }
 }
 
 /// D-179: a yearly renewal is said now (the bell shows even without the Calendar tab).
@@ -2616,9 +2676,15 @@ fn note_row(
         }
     };
     let k2 = key.clone();
+    // 14/12/2026 (user's request, D-263): a click on the notification opens what it is about
+    // (its buttons keep their own action).
+    let subject = n.kind.clone();
     div()
         .id(SharedString::from(format!("note-{}", n.key)))
         .group(SharedString::from(format!("noterow-{}", n.key)))
+        .cursor_pointer()
+        .hover(|d| d.bg(t.surface_hover))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_note(&subject, window, cx)))
         .px(px(14.))
         .py(px(10.))
         .flex()
@@ -2647,7 +2713,15 @@ fn note_row(
                         .text_color(t.text_muted)
                         .child(line),
                 )
-                .child(div().pt(px(6.)).child(actions)),
+                // Its buttons do their own action, not the row's.
+                .child(
+                    div()
+                        .pt(px(6.))
+                        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation()
+                        })
+                        .child(actions),
+                ),
         )
         .child(
             div()
@@ -2664,6 +2738,9 @@ fn note_row(
                 .child(
                     div()
                         .invisible()
+                        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation()
+                        })
                         .group_hover(SharedString::from(format!("noterow-{}", n.key)), |d| {
                             d.visible()
                         })
@@ -2677,6 +2754,7 @@ fn note_row(
                         ),
                 ),
         )
+        .test_support()
         .into_any_element()
 }
 

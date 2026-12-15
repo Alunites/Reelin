@@ -450,11 +450,11 @@ pub struct AccountKey {
 
 impl AccountKey {
     pub fn make(v: &cleis_store::Vault) -> Result<Self, String> {
-        let key: [u8; 32] = cleis_crypto::random_bytes().map_err(|e| e.to_string())?;
+        let key: [u8; 32] = seamline_crypto::random_bytes().map_err(|e| e.to_string())?;
         let sealed = v.seal_for_device(&key).map_err(|e| e.to_string())?;
         Ok(Self {
             v: 1,
-            key: cleis_crypto::hex(&key),
+            key: seamline_crypto::hex(&key),
             sealed: data_encoding::BASE64.encode(&sealed),
         })
     }

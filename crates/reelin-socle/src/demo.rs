@@ -5,8 +5,8 @@ use cleis_core::contact::{Address, Labeled, PartialDate};
 use cleis_core::entry::Subscription;
 use cleis_core::totp::Totp;
 use cleis_core::{Contact, Entry, Money, Period};
-use cleis_crypto::KdfParams;
 use cleis_store::{EncryptionMode, SpaceKind, Vault};
+use seamline_crypto::KdfParams;
 use std::path::Path;
 
 pub const PASSWORD: &str = "demo-password";
@@ -332,7 +332,7 @@ pub fn create(path: &Path) -> anyhow::Result<()> {
         let codes = |n: usize, seed: &str| -> Vec<String> {
             (0..n)
                 .map(|k| {
-                    let h = cleis_crypto::fingerprint(format!("{seed}{k}").as_bytes());
+                    let h = seamline_crypto::fingerprint(format!("{seed}{k}").as_bytes());
                     let a: String = h
                         .rsplit(':')
                         .next()
@@ -1151,9 +1151,9 @@ pub fn org(s: &mut crate::app::Session) {
     use cleis_core::org::*;
     use cleis_core::{MemberId, SpaceId};
     let now = cleis_core::now();
-    let org_kp = cleis_crypto::KeyPair::generate().expect("random");
-    let super_kp = cleis_crypto::KeyPair::generate().expect("random");
-    let cert = cleis_crypto::sha256(b"Example Studio demo certificate");
+    let org_kp = seamline_crypto::KeyPair::generate().expect("random");
+    let super_kp = seamline_crypto::KeyPair::generate().expect("random");
+    let cert = seamline_crypto::sha256(b"Example Studio demo certificate");
     let spaces: Vec<(SpaceId, String, bool)> = s
         .spaces
         .iter()
@@ -1168,7 +1168,7 @@ pub fn org(s: &mut crate::app::Session) {
             .unwrap_or_default()
     };
     let key = || {
-        cleis_crypto::KeyPair::generate()
+        seamline_crypto::KeyPair::generate()
             .expect("random")
             .public()
             .0
@@ -1324,7 +1324,7 @@ pub fn org(s: &mut crate::app::Session) {
                         } else {
                             &org_kp
                         };
-                        cleis_crypto::seal_to(&k.public(), DETAIL_CONTEXT, &d).ok()
+                        seamline_crypto::seal_to(&k.public(), DETAIL_CONTEXT, &d).ok()
                     }),
                 note: String::new(),
             }
@@ -1536,7 +1536,7 @@ pub fn org(s: &mut crate::app::Session) {
             org: st.org.id,
             name: "Example Studio".into(),
             address: "vault.example-studio.lan:8443".into(),
-            pins: vec![cleis_crypto::hex(&cert)],
+            pins: vec![seamline_crypto::hex(&cert)],
             member: lea,
             addresses: vec![],
             mine: vec![],
@@ -2660,8 +2660,18 @@ pub fn library_shot(
                 }
             }
         }
-        "context" => {
-            if let Some(p) = find(app, "Clients") {
+        "context" | "page-menu" | "page-menu-b" => {
+            if what == "page-menu-b"
+                && let Some(s) = app.session()
+            {
+                s.prefs.library.menu_compact = true;
+            }
+            let name = if what == "context" {
+                "Clients"
+            } else {
+                "Studio handbook"
+            };
+            if let Some(p) = find(app, name) {
                 app.open_page(p, window, cx);
                 let space = app
                     .session()
@@ -2672,7 +2682,9 @@ pub fn library_shot(
                     window,
                     cx,
                 );
-                if let Some(m) = app.session().and_then(|s| s.ctx.as_mut()) {
+                if what == "context"
+                    && let Some(m) = app.session().and_then(|s| s.ctx.as_mut())
+                {
                     m.sub = Some(crate::screens::ctx::Sub::NewPage);
                 }
             }
@@ -2757,6 +2769,42 @@ pub fn library_shot(
                     window,
                     cx,
                 );
+            }
+        }
+        // Mockup 75d: a page showing a file of each kind: a card, a thumbnail, previews.
+        "file-glances" => {
+            if let Some(p) = find(app, "Reading list") {
+                let names = [
+                    ("Launch kit.html", Some("card")),
+                    ("Studio lease.docx", Some("thumb")),
+                    ("Shoot plan.pptx", Some("thumb")),
+                    ("render_farm.py", Some("thumb")),
+                    ("Launch budget.csv", None),
+                    ("crew-notes.md", Some("w:520 h:260")),
+                ];
+                let mut blocks = vec![];
+                for (name, view) in names {
+                    if let Some(id) = find(app, name) {
+                        let mut b = cleis_core::library::Block::new(
+                            cleis_core::library::BlockKind::File,
+                            "",
+                        );
+                        b.target = Some(cleis_core::library::Target::Page(id).key());
+                        b.view = view.map(str::to_owned);
+                        blocks.push(b);
+                    }
+                }
+                app.lib_change(
+                    p,
+                    |d| {
+                        for b in &blocks {
+                            d.insert(cleis_core::library::Place::End, b)?;
+                        }
+                        Ok(())
+                    },
+                    cx,
+                );
+                app.open_page(p, window, cx);
             }
         }
         // 01/12/2026: "/" › Comments placed at the end of a page, two comments in it.
@@ -3314,6 +3362,47 @@ pub fn library_shot(
                                 gpui_kit::px(-10000.),
                                 gpui_kit::px(0.),
                             ));
+                        }
+                        // Mockup 82b: a company and a name typed as clients; the company's
+                        // contacts open.
+                        "contact-field" | "contact-company" => {
+                            let rows = super_rows(s, p);
+                            let co = crate::screens::lib_table::companies(s)
+                                .into_iter()
+                                .max_by_key(|(_, n)| *n)
+                                .map(|(c, _)| c);
+                            if let (Some(a), Some(b), Some(co)) = (rows.first(), rows.get(1), co) {
+                                let (a, b) = (*a, *b);
+                                app.set_cell(
+                                    a,
+                                    "client",
+                                    Some(cleis_core::library::Cell::Text(co.clone())),
+                                    cx,
+                                );
+                                app.set_cell(
+                                    b,
+                                    "client",
+                                    Some(cleis_core::library::Cell::Text(
+                                        "Pierre Lanier - 1977".into(),
+                                    )),
+                                    cx,
+                                );
+                                if other == "contact-company" {
+                                    app.open_company(a, "client", &co, cx);
+                                }
+                            }
+                        }
+                        // Mockup 82c: a copy of the first row (its number kept), the link open.
+                        "same-number" => {
+                            let first = super_rows(s, p).first().copied();
+                            if let Some(r) = first {
+                                s.library.table.ticked =
+                                    Some((p, std::collections::BTreeSet::from([r]), Some(r)));
+                                app.duplicate_ticked(p, cx);
+                                if let Some(s) = app.session() {
+                                    s.library.table.same_open = Some(r);
+                                }
+                            }
                         }
                         "social-columns" => s.library.table.settings = Some(p),
                         // Mockups 68f, 68g: the filter's next days and months; the text's menu.
@@ -5081,4 +5170,24 @@ pub fn billing_shot(
         app.ensure_contact_editor(window, cx);
     }
     cx.notify();
+}
+
+/// Mockup 77c: what Have I Been Pwned would say of the demo's passwords (never asked: the demo
+/// stays off the network).
+pub fn leaks(s: &mut crate::app::Session) {
+    s.prefs.leak_check = Some(true);
+    for e in &s.entries {
+        if !e.uses_password() || e.password.is_empty() {
+            continue;
+        }
+        let n = match e.password.as_str() {
+            "Studio2024" => 3842,
+            "admin1234" => 268_493,
+            _ => 0,
+        };
+        s.leaks
+            .seen
+            .insert(e.id, (seamline_crypto::sha256(e.password.as_bytes()), n));
+    }
+    s.leaks.at = Some(cleis_core::now() - 120);
 }

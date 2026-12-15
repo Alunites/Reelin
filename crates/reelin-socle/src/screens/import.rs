@@ -1,4 +1,4 @@
-//! Settings › Import & export (screen 14): CSV (or Bitwarden JSON) import in three steps — file,
+//! Settings › Import & export (screen 14): CSV (or Bitwarden JSON, an XML or HTML export) import in three steps — file,
 //! columns, review.
 
 use crate::app::{CleisApp, Phase, Session, Tab};
@@ -287,9 +287,9 @@ fn step_file(s: &Session, st: &ImportState, t: &Tokens, cx: &mut Context<CleisAp
                     div()
                         .id("import-hint")
                         .text_color(t.text_muted)
-                        .child(tr("Drop a CSV or JSON file here"))
+                        .child(tr("Drop a CSV, JSON, XML or HTML file here"))
                         .tooltip(tip(
-                            "Notion, Excel, Google Sheets, 1Password, Chrome, Firefox (CSV); Bitwarden (CSV or JSON)",
+                            "Notion, Excel, Google Sheets, 1Password, Chrome, Firefox (CSV); Bitwarden (CSV or JSON); KeePass, SafeInCloud, Sticky Password, Password Safe (XML); KeePass, Clipperz, a table saved as a web page (HTML)",
                         )),
                 )
                 .child(
@@ -820,7 +820,7 @@ impl CleisApp {
         .detach();
     }
 
-    /// Reads a CSV file and opens the Columns step with the guessed mapping.
+    /// Reads a CSV (JSON, XML, HTML) file and opens the Columns step with the guessed mapping.
     pub fn load_import(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let name = path
@@ -831,9 +831,14 @@ impl CleisApp {
             .map_err(|e| e.to_string())
             .and_then(|b| {
                 let text = import_csv::decode(&b);
-                // Bitwarden's JSON export (D-152) is read into the same table as a CSV.
+                // Bitwarden's JSON export (D-152), an HTML or XML export (14/12/2026) are read
+                // into the same table as a CSV.
                 if cleis_core::import_json::looks_like_json(&text) {
                     cleis_core::import_json::bitwarden_preview(&text)
+                } else if cleis_core::import_html::looks_like_html(&text) {
+                    cleis_core::import_html::html_preview(&text)
+                } else if cleis_core::import_xml::looks_like_xml(&text) {
+                    cleis_core::import_xml::xml_preview(&text)
                 } else {
                     import_csv::preview(&text)
                 }

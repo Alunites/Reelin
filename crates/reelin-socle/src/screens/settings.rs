@@ -42,6 +42,8 @@ pub fn canonical(page: &'static str, has_org: bool) -> &'static str {
         p if p == super::org::SYNC_PAGE => "Server",
         "Spaces" => "Members",
         "Encryption" => "Security policy",
+        // 13/12/2026: the subscriptions for everyone and the mailbox's calendars, in Mailbox.
+        p if p == super::outside::ORG_CALENDAR => super::org_contacts::ORG_CONTACTS,
         p => p,
     }
 }
@@ -102,11 +104,12 @@ pub fn reelin_page(
     hosts: &crate::cloud::CloudHosts,
     updates: Option<Div>,
     t: &Tokens,
+    window: &gpui_kit::Window,
     cx: &mut Context<CleisApp>,
 ) -> Div {
     REELIN.with(|r| *r.borrow_mut() = Some(extra));
     crate::ui::subs::begin(&page_key(s));
-    let d = page(s, af, path, hosts, updates, t, cx);
+    let d = page(s, window, af, path, hosts, updates, t, cx);
     REELIN.with(|r| *r.borrow_mut() = None);
     d
 }
@@ -154,7 +157,6 @@ fn cleis_groups(s: &Session) -> Vec<Group> {
             org.extend([
                 ("users", "Members"),
                 ("shield", "Security policy"),
-                ("calendar", super::outside::ORG_CALENDAR),
                 ("mail", super::org_contacts::ORG_CONTACTS),
                 // Lot 70 (D-245, mockup 70h): the company's billing, for its admins.
                 ("receipt", "Billing"),
@@ -193,8 +195,19 @@ pub fn page_key(s: &Session) -> String {
     )
 }
 
+/// Request of 15/12/2026, 11:21: with parts of Cleis locked, the settings that open the vault
+/// or its places lock with them; unlocking any of them (or a tab) opens them all.
+pub const LOCKED_WITH_PARTS: [&str; 3] = ["Account", super::accounts::PAGE, "Sync & backups"];
+
+/// Whether the settings page `page` (canonical) is locked now.
+pub fn page_locked(s: &Session, page: &str) -> bool {
+    s.parts_locked && s.prefs.lock_parts && LOCKED_WITH_PARTS.contains(&page)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn page(
     s: &Session,
+    window: &gpui_kit::Window,
     af: &AutofillState,
     path: &std::path::Path,
     hosts: &crate::cloud::CloudHosts,
@@ -231,6 +244,18 @@ pub fn page(
             REELIN_SIDE.with(|r| *r.borrow_mut() = None);
             d
         }
+        p if page_locked(s, p) => div().pt(px(48.)).flex().justify_center().child(
+            div()
+                .id("settings-locked")
+                .child(super::parts::card(
+                    s,
+                    shown_name(current_page),
+                    t,
+                    window,
+                    cx,
+                ))
+                .test_support(),
+        ),
         "Autofill" => autofill(s, s.ax_state, t, cx),
         "Calendar" => super::agenda::settings_page(s, t, cx),
         "Library files" => super::lib_files::settings_page(s, t, cx),
@@ -335,6 +360,9 @@ pub fn page(
                         if active { t.accent_text } else { t.text_muted },
                     ))
                     .child(crate::i18n::tr_owned(shown_name(name)))
+                    .when(shown && page_locked(s, name), |d| {
+                        d.child(div().ml_auto().child(icon("lock", 12., t.text_muted)))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(k) = &key {
                             this.activate_org(k);
@@ -345,8 +373,12 @@ pub fn page(
             );
             if active && subs.len() > 1 {
                 SUBS_SEEN.with(|m| m.borrow_mut().insert(name, subs.clone()));
-                // Rows of 26 px and 4 px below (`sub_list`).
-                crate::ui::fold_height_hint(&format!("subs-{name}"), subs.len() as f32 * 26. + 4.);
+                // Its rows and their room (`sub_list`): 4 px above, 8 below.
+                let n = subs.len() as f32;
+                crate::ui::fold_height_hint(
+                    &format!("subs-{name}"),
+                    n * SUB_ROW + (n - 1.) * SUB_GAP + 12.,
+                );
                 nav = nav.children(crate::ui::fold_section(
                     s,
                     &format!("subs-{name}"),
@@ -817,7 +849,7 @@ fn preferences(
         .flex_col()
         .gap(px(16.))
         .child(
-            crate::ui::page_heading(tr("General")),
+            crate::ui::page_heading("General"),
         )
         // Mockup 49d: Appearance first (the folder lines, the language and the currency
         // there too), Startup second, Navigation third.
@@ -1122,7 +1154,7 @@ fn navigation_page(s: &Session, p: &Preferences, t: &Tokens, cx: &mut Context<Cl
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(crate::ui::page_heading(tr("Navigation")))
+        .child(crate::ui::page_heading("Navigation"))
         .child(navigation_section(s, p, t, cx))
         // 01/12/2026: the sidebar's shortcuts in a card of their own.
         .child(
@@ -2487,17 +2519,30 @@ fn sub_list(
     t: &Tokens,
     cx: &mut Context<CleisApp>,
 ) -> Div {
-    let mut d = div().flex().flex_col().pb(px(4.));
+    // Mockup 75a: rows of 26 px 3 px apart, each with its icon, behind a thin guide line,
+    // 4 px above the group and 8 px below.
+    let mut d = div()
+        .flex()
+        .flex_col()
+        .gap(px(SUB_GAP))
+        .mt(px(4.))
+        .mb(px(8.))
+        .ml(px(15.))
+        .pl(px(10.))
+        .border_l_1()
+        .border_color(t.line);
     for (key, title) in subs {
         let on = current == Some(key.as_str());
         let k = key.clone();
+        let fg = if on { t.text } else { t.text_muted };
         d = d.child(
             div()
                 .id(SharedString::from(format!("sub-{key}")))
                 .flex()
                 .items_center()
-                .h(px(26.))
-                .pl(px(32.))
+                .gap(px(8.))
+                .h(px(SUB_ROW))
+                .pl(px(8.))
                 .pr(px(8.))
                 .rounded(RADIUS_MD)
                 .cursor_pointer()
@@ -2505,8 +2550,10 @@ fn sub_list(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_color(if on { t.text } else { t.text_muted })
+                .text_color(fg)
+                .when(on, |d| d.bg(t.surface_hover))
                 .hover(|d| d.bg(t.surface_hover).text_color(t.text))
+                .child(icon(crate::ui::sub_icon(title), 13., fg))
                 .child(crate::i18n::tr_owned(title))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_to_sub(&k, cx)))
                 .test_support(),
@@ -2514,6 +2561,10 @@ fn sub_list(
     }
     d
 }
+
+/// A sub-section's row and the room between two (mockup 75a).
+const SUB_ROW: f32 = 26.;
+const SUB_GAP: f32 = 3.;
 
 impl CleisApp {
     /// Settings: the page `name` shown, its body from the top; the navigation's highlight and

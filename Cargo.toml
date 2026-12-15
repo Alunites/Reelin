@@ -12,13 +12,16 @@ publish = false
 
 [workspace.dependencies]
 reelin-core = { path = "crates/reelin-core" }
-# Cleis, figé sur un commit et préparé par `outils/preparer-cleis.sh` (D-08, D-31).
+reelin-socle = { path = "crates/reelin-socle" }
+# Cleis, figé sur un commit et préparé par `outils/preparer-cleis.sh` (D-08, D-31, D-55).
 cleis-core = { path = "vendor/cleis/crates/cleis-core" }
 cleis-store = { path = "vendor/cleis/crates/cleis-store" }
-cleis-crypto = { path = "vendor/cleis/crates/cleis-crypto" }
-reelin-socle = { path = "crates/reelin-socle" }
 cleis-autofill = { path = "vendor/cleis/crates/cleis-autofill" }
-cleis-net = { path = "vendor/cleis/crates/cleis-net" }
+# Seamline, le serveur commun des applis (D-55), à la même étiquette que Cleis.
+seamline-crypto = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.0" }
+seamline-proto = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.0" }
+seamline-net = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.0" }
+seamline-server = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.0" }
 data-encoding = "2.11"
 zeroize = { version = "1.9", features = ["derive"] }
 sha2 = "0.11"

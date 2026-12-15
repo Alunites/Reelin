@@ -13,14 +13,14 @@ path = "src/lib.rs"
 
 [dependencies]
 # An organization in a shared folder runs the server's API in the app (D-78).
-cleis-server = { path = "../../vendor/cleis/crates/cleis-server" }
+seamline-server.workspace = true
 cleis-core.workspace = true
-cleis-crypto.workspace = true
+seamline-crypto.workspace = true
 cleis-store.workspace = true
 cleis-autofill.workspace = true
 cleis-media = { path = "../../vendor/cleis/crates/cleis-media" }
 cleis-webview = { path = "../../vendor/cleis/crates/cleis-webview" }
-cleis-net.workspace = true
+seamline-net.workspace = true
 uuid.workspace = true
 # D-176: the computer's name on macOS (no COMPUTERNAME there).
 gethostname = "1"

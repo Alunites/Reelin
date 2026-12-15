@@ -132,6 +132,12 @@ pub fn task_pages(s: &Session, page: PageId) -> BTreeSet<PageId> {
             }
         }
     }
+    // Mockup 82c: a project's tasks are those of every row with its number.
+    let mut more = vec![];
+    for p in &out {
+        more.extend(super::page_blocks::same_project(s, *p).into_iter().skip(1));
+    }
+    out.extend(more);
     out
 }
 
@@ -682,7 +688,7 @@ fn task_row(
     }
     // On a page of several projects: whose project it is.
     if many && let Some(p) = k.page.and_then(|p| s.library.nodes.get(&p).map(|n| (p, n))) {
-        let no = super::page_blocks::number_of(p.1);
+        let no = super::page_blocks::number_of(&s.library, p.1);
         let name = super::library::title_of(&s.library, p.0);
         sub.push(if no.is_empty() {
             name

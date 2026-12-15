@@ -6,11 +6,11 @@ use cleis_core::column::ColumnDef;
 use cleis_core::settings::Preferences;
 use cleis_core::text::matches;
 use cleis_core::{Contact, Entry, EntryId};
-use cleis_crypto::KdfParams;
 use cleis_store::{LockedVault, SpaceInfo, Vault};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Subscription, Task, Window};
+use seamline_crypto::KdfParams;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -117,6 +117,8 @@ pub enum ConfirmAction {
     /// D-208: what Cleis keeps at a place erased, then the place disconnected
     /// (`Session::place_to_erase`: `main` or a copy's id).
     ErasePlace,
+    /// Mockup 79c (D-261): "Sync my Private Data" turned off on the main place.
+    StopMainSync,
     /// D-211: the vault moved to `Session::vault_move_to` at the next start.
     MoveVault,
     /// Mockup 66d: My calendar deleted, its events and tasks with it.
@@ -214,8 +216,6 @@ pub struct RecordStep {
     /// Audit of 09/12 (bug 5): the columns as they were saved before (a column deleted, a
     /// type's field added).
     pub columns: Option<Vec<ColumnDef>>,
-    /// The contact types as they were saved before (a type made, deleted, its icon, fields).
-    pub types: Option<Vec<cleis_core::contact_type::ContactType>>,
     /// A folder made, renamed, given an icon or deleted.
     pub folder: Option<FolderStep>,
     /// The tab it was done in, for a change that is neither an item's nor a contact's.
@@ -227,7 +227,6 @@ impl RecordStep {
         self.entries.is_empty()
             && self.contacts.is_empty()
             && self.columns.is_none()
-            && self.types.is_none()
             && self.folder.is_none()
     }
 
@@ -244,7 +243,6 @@ impl RecordStep {
             }
         }
         self.columns = self.columns.take().or(later.columns);
-        self.types = self.types.take().or(later.types);
         self.folder = self.folder.take().or(later.folder);
         self.tab = self.tab.or(later.tab);
     }
@@ -290,8 +288,6 @@ pub struct Session {
         std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<cleis_core::dedupe::DuplicateGroup>>)>>,
     pub spaces: Vec<SpaceInfo>,
     pub columns: Vec<ColumnDef>,
-    /// The contacts' types (D-159).
-    pub contact_types: Vec<cleis_core::contact_type::ContactType>,
     /// The colours of the organizations' contact labels (10/12/2026), one per organization.
     pub shared_labels: Vec<cleis_core::contact::SharedLabels>,
     /// Contacts in the trash (30/11/2026).
@@ -416,6 +412,8 @@ pub struct Session {
     pub profile_edit: Option<crate::screens::profile::ProfileEdit>,
     /// Health tab: space shown and issue filter.
     pub health: crate::screens::health::HealthUi,
+    /// Mockup 77c: what Have I Been Pwned said of the passwords (in memory only).
+    pub leaks: crate::leaks::Leaks,
     /// Open select of Settings › Preferences.
     pub pref_menu: Option<&'static str>,
     /// Vault toolbar: Filter menu (screen 01b) and Cards view.
@@ -1079,6 +1077,9 @@ pub struct CleisApp {
     pub ics_stand_in: Option<String>,
     /// The tests' stand-in for every web page read (D-171: a bookmark's page).
     pub web_stand_in: Option<String>,
+    /// The tests' and demo's stand-in for Have I Been Pwned: a password's SHA-1 (upper-case
+    /// hexadecimal) and how often it was seen (mockup 77c).
+    pub pwned_stand_in: Option<std::collections::BTreeMap<String, u64>>,
     /// The tests' stand-in for the DNS of Merge & fix › E-mail addresses (mockup 59f).
     pub mail_stand_in: Option<std::collections::BTreeMap<String, cleis_core::email_check::Verdict>>,
     /// When the click-outside layer last closed a menu: the button of that menu, clicked to
@@ -1254,6 +1255,7 @@ impl CleisApp {
             ics_stand_in: None,
             web_stand_in: None,
             mail_stand_in: None,
+            pwned_stand_in: None,
             menus_closed_at: None,
             outlook_url: None,
             _ticker: ticker,
@@ -1434,7 +1436,7 @@ impl CleisApp {
         } else {
             // Windows Hello or nothing (D-76): a password nobody knows, removed once the
             // recovery key and this computer's key exist.
-            cleis_crypto::hex(&cleis_crypto::random_bytes::<32>().unwrap_or([7; 32]))
+            seamline_crypto::hex(&seamline_crypto::random_bytes::<32>().unwrap_or([7; 32]))
         };
         let confirm = w.confirm.read(cx).value().to_string();
         if with_password && pw.chars().count() < 10 {
@@ -1594,7 +1596,7 @@ impl CleisApp {
             let res = match (res, join) {
                 (Ok(v), Some((address, code, name, email))) => {
                     let public = v.account_public().0;
-                    let signing = cleis_crypto::SigningKeyPair::from_secret_bytes(
+                    let signing = seamline_crypto::SigningKeyPair::from_secret_bytes(
                         *v.signing_key().secret_bytes(),
                     );
                     let joined = cx
@@ -1688,7 +1690,7 @@ impl CleisApp {
                     let mut v = LockedVault::open(&path).and_then(|l| l.unlock(&pw))?;
                     // Audit S-12: weak key derivation settings are raised to the defaults.
                     if !demo && v.kdf().is_ok_and(|k| !k.meets_floor()) {
-                        let _ = v.upgrade_kdf(&pw, cleis_crypto::KdfParams::default());
+                        let _ = v.upgrade_kdf(&pw, seamline_crypto::KdfParams::default());
                     }
                     Ok::<_, cleis_store::StoreError>(v)
                 })
@@ -1939,7 +1941,6 @@ impl CleisApp {
                     }
                 }),
             ];
-        let contact_types = vault.contact_types().unwrap_or_default();
         let contact_trash = vault.trashed_contacts().unwrap_or_default();
         let mut s = Session {
             vault,
@@ -1949,7 +1950,6 @@ impl CleisApp {
             dups_seen: Default::default(),
             spaces,
             columns,
-            contact_types,
             shared_labels: Vec::new(),
             contact_trash,
             undo_records: vec![],
@@ -2017,6 +2017,7 @@ impl CleisApp {
             account_menu: false,
             profile_edit: None,
             health: Default::default(),
+            leaks: Default::default(),
             pref_menu: None,
             vault_filter: Default::default(),
             filter_menu: false,
@@ -2053,8 +2054,10 @@ impl CleisApp {
             agenda: Default::default(),
             library: Default::default(),
         };
-        // The organizations' contact types and their fields (D-161).
-        crate::screens::contact_types::load_shared(&mut s);
+        // 14/12/2026: the contact types retired (their fields kept when a contact fills them),
+        // the organizations' label colours, the fields contacts carry.
+        crate::screens::contact_fields::retire_types(&mut s);
+        crate::screens::contact_fields::load_shared(&mut s);
         match s.prefs.start_in.as_str() {
             "contacts" if s.prefs.tabs.contacts => s.tab = Tab::Contacts,
             // Mockup 49e: one Vault tab, My vault's section (all its folders).
@@ -2080,6 +2083,8 @@ impl CleisApp {
         self.note_device();
         self.take_calendar_after(cx);
         self.roll_renewals(cx);
+        // Mockup 77c (user's request, 13/12/2026): leaks asked at each start.
+        self.check_leaks(true, cx);
         // Start in a vault tab (mockup 37k): known once the organizations are loaded.
         let start = self.session().and_then(|s| {
             let key = s.prefs.start_in.strip_prefix("vault:")?;
@@ -2323,6 +2328,19 @@ impl CleisApp {
 
     /// [`Self::copy`] of an item's field; an organization's item is written to its log.
     pub fn copy_of(&mut self, entry: EntryId, text: String, what: &str, cx: &mut Context<Self>) {
+        self.copy_of_from(entry, text, what, None, cx)
+    }
+
+    /// [`Self::copy_of`] asked from Quick Access over `fg` (14/12/2026): a locked part is
+    /// unlocked as for a fill, Cleis's window stays where it is.
+    pub fn copy_of_from(
+        &mut self,
+        entry: EntryId,
+        text: String,
+        what: &str,
+        fg: Option<cleis_autofill::Foreground>,
+        cx: &mut Context<Self>,
+    ) {
         // Mockup 63: an item of a locked part asks the unlock method first.
         if let Some(s) = self.session()
             && let Some(e) = s.entries.iter().find(|e| e.id == entry)
@@ -2334,6 +2352,7 @@ impl CleisApp {
                     entry,
                     text: zeroize::Zeroizing::new(text),
                     what: what.to_owned(),
+                    fg,
                 },
                 cx,
             );
@@ -2439,7 +2458,8 @@ impl CleisApp {
 impl Render for CleisApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The start tab kept at the first frame (anything that moved it while Cleis opened).
-        if let Some(tab) = self.start_tab.take()
+        // Not in the demo: its --tab is set after the opening.
+        if let Some(tab) = self.start_tab.take().filter(|_| !self.demo)
             && let Phase::Main(s) = &self.phase
             && s.tab != tab
         {

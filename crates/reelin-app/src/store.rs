@@ -175,7 +175,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let chemin = dir.join("t.cleis");
         let _ = std::fs::remove_file(&chemin);
-        let v = Vault::create(&chemin, "x", cleis_crypto::KdfParams::insecure_for_tests()).unwrap();
+        let v = Vault::create(
+            &chemin,
+            "x",
+            seamline_crypto::KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
         let space = v.home_space();
         let mut b = Base::default();
         reelin_core::demo::remplir(&mut b, 1_797_000_000_000);

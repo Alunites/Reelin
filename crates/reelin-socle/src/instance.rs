@@ -43,7 +43,7 @@ pub fn claim_in(dir: &Path) -> std::io::Result<Option<Guard>> {
     }
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let raw: [u8; 16] =
-        cleis_crypto::random_bytes().map_err(|e| std::io::Error::other(e.to_string()))?;
+        seamline_crypto::random_bytes().map_err(|e| std::io::Error::other(e.to_string()))?;
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     std::fs::write(
         dir.join("instance.port"),

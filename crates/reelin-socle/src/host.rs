@@ -22,12 +22,12 @@ pub fn use_dir(dir: PathBuf) {
     }
 }
 
-/// `cleis-server` beside the app (portable zip, macOS bundle, development build).
+/// `seamline-server` beside the app (portable zip, macOS bundle, development build).
 pub fn server_exe() -> Option<PathBuf> {
     let name = if cfg!(windows) {
-        "cleis-server.exe"
+        "seamline-server.exe"
     } else {
-        "cleis-server"
+        "seamline-server"
     };
     let me = std::env::current_exe().ok()?;
     // Beside the app, or up to the build folder (tests are built further down).

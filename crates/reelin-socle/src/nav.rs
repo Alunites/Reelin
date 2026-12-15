@@ -37,8 +37,7 @@ struct More {
     contacts: crate::screens::contacts::ContactFilter,
     picks: crate::screens::contacts::ContactPicks,
     health: (
-        Option<crate::app::Scope>,
-        Option<cleis_core::SpaceId>,
+        Vec<crate::screens::health::WherePick>,
         crate::screens::health::IssueKind,
     ),
     log: (
@@ -74,7 +73,7 @@ impl More {
         Self {
             contacts: s.contacts_ui.filter.clone(),
             picks: s.contacts_ui.picks.clone(),
-            health: (h.vault.clone(), h.space, h.only),
+            health: (h.places.clone(), h.only),
             log,
             viewer: s.library.files.viewer.as_ref().map(|v| v.file),
             table_view: s
@@ -90,7 +89,7 @@ impl More {
         s.contacts_ui.filter = self.contacts.clone();
         s.contacts_ui.picks = self.picks.clone();
         let h = &mut s.health;
-        (h.vault, h.space, h.only) = (self.health.0.clone(), self.health.1, self.health.2);
+        (h.places, h.only) = (self.health.0.clone(), self.health.1);
         if let Some(o) = s.org.as_mut() {
             let u = &mut o.ui;
             (u.log_member, u.log_action, u.log_space, u.log_days) = self.log;

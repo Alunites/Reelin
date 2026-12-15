@@ -85,7 +85,7 @@ pub fn event_id(calendar: &str, id: &str) -> EventId {
 pub fn fingerprint(e: &Event) -> String {
     // 07/12/2026: "private" counts too, added only when set (the fingerprints of the events
     // already sent stay the same).
-    let h = cleis_crypto::sha256(
+    let h = seamline_crypto::sha256(
         format!(
             "{}\u{1}{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}{}",
             e.title,
@@ -96,6 +96,17 @@ pub fn fingerprint(e: &Event) -> String {
             e.end,
             if e.private { "\u{1}private" } else { "" }
         )
+        // Mockup 81c-A: a place typed on its card, added only when set (as "private").
+        .chars()
+        .chain(
+            if e.place.is_empty() {
+                String::new()
+            } else {
+                format!("\u{1}place {}", e.place)
+            }
+            .chars(),
+        )
+        .collect::<String>()
         .as_bytes(),
     );
     data_encoding::HEXLOWER.encode(&h[..8])
@@ -592,7 +603,7 @@ pub(crate) fn list_calendars(
     let account = account.to_owned();
     Ok(match p {
         Provider::Microsoft => {
-            let (_, v) = cloud::graph("GET", &format!("{api}/me/calendars"), token, None)?;
+            let v = ms_calendars(api, token)?;
             // A work or school account has an organization (tenant): Teams meetings.
             let work = !account.ends_with("@outlook.com")
                 && !account.ends_with("@hotmail.com")
@@ -612,10 +623,16 @@ pub(crate) fn list_calendars(
                     let id = c["id"].as_str()?.to_owned();
                     let default = c["isDefaultCalendar"].as_bool().unwrap_or(false);
                     // D-249: another person's calendar shared with the account.
+                    // D-258: Graph names the account itself as the owner of a calendar it
+                    // added (a colleague's, a group's, one added in Teams); only the one who
+                    // created a calendar can share it, so `canShare` false tells it apart.
+                    // Its owner is then unknown (empty): never shown as the account's.
+                    let added = !c["canShare"].as_bool().unwrap_or(true);
                     let owner = c["owner"]["address"]
                         .as_str()
                         .filter(|o| !o.is_empty() && !o.eq_ignore_ascii_case(&account))
                         .map(str::to_owned)
+                        .or_else(|| added.then(String::new))
                         .filter(|_| !default);
                     Some((
                         format!("ms:{account}:{id}"),
@@ -699,6 +716,47 @@ pub(crate) fn list_calendars(
             (account, cals)
         }
     })
+}
+
+/// Every calendar of a Microsoft account (14/12/2026): `/me/calendars` page after page, then
+/// each calendar group's (Outlook's "People's calendars": colleagues' calendars added there
+/// are not always in `/me/calendars`), each calendar once. A group that cannot be read leaves
+/// the list as it is. Answered as `{ "value": [...] }`.
+fn ms_calendars(api: &str, token: &str) -> Result<serde_json::Value, String> {
+    let mut all: Vec<serde_json::Value> = vec![];
+    let mut add = |v: &serde_json::Value| {
+        for c in v["value"].as_array().into_iter().flatten() {
+            let id = c["id"].as_str().unwrap_or_default();
+            if !id.is_empty() && !all.iter().any(|x| x["id"].as_str() == Some(id)) {
+                all.push(c.clone());
+            }
+        }
+    };
+    let pages = |first: String, add: &mut dyn FnMut(&serde_json::Value)| -> Result<(), String> {
+        let mut url = first;
+        for _ in 0..20 {
+            let (_, v) = cloud::graph("GET", &url, token, None)?;
+            add(&v);
+            match v["@odata.nextLink"].as_str() {
+                Some(next) => url = next.to_owned(),
+                None => break,
+            }
+        }
+        Ok(())
+    };
+    pages(format!("{api}/me/calendars?$top=100"), &mut add)?;
+    if let Ok((_, groups)) = cloud::graph("GET", &format!("{api}/me/calendarGroups"), token, None) {
+        for g in groups["value"].as_array().into_iter().flatten() {
+            let Some(gid) = g["id"].as_str() else {
+                continue;
+            };
+            let _ = pages(
+                format!("{api}/me/calendarGroups/{}/calendars?$top=100", seg(gid)),
+                &mut add,
+            );
+        }
+    }
+    Ok(serde_json::json!({ "value": all }))
 }
 
 /// D-249: the calendars of an account as just listed: each one's source brought up to date
@@ -1688,7 +1746,7 @@ pub fn publish(app: &mut CleisApp, cx: &mut Context<CleisApp>) {
         // DTSTAMP changes every time: compare without it.
         let body: String = t.lines().filter(|l| !l.starts_with("DTSTAMP")).collect();
         data_encoding::HEXLOWER
-            .encode(&cleis_crypto::sha256(format!("{}{body}", p.token).as_bytes())[..8])
+            .encode(&seamline_crypto::sha256(format!("{}{body}", p.token).as_bytes())[..8])
     });
     if s.agenda.published == stamp && stamp.is_some() {
         return;

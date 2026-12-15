@@ -924,6 +924,11 @@ impl CleisApp {
             .contacts
             .into_iter()
             .filter(|c| keep || !already_there(s, c))
+            .map(|mut c| {
+                // Its fields' names and kinds travel with it (14/12/2026).
+                c.field_defs = cleis_core::column::field_defs_of(&cols, &c.fields);
+                c
+            })
             .collect();
         let n = new.len();
         // Ctrl+Z takes the whole import back.

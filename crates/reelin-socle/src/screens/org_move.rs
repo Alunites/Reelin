@@ -197,8 +197,8 @@ impl CleisApp {
                 let mut here = None;
                 let address = match place {
                     crate::screens::org::OrgPlace::Here => {
-                        let exe =
-                            crate::host::server_exe().ok_or("cleis-server is not beside Cleis")?;
+                        let exe = crate::host::server_exe()
+                            .ok_or("seamline-server is not beside Cleis")?;
                         let dir = crate::host::default_dir();
                         if dir.join("server.db").exists() {
                             return Err(crate::trf!(
@@ -208,7 +208,7 @@ impl CleisApp {
                         }
                         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                         let port = crate::host::free_port();
-                        cleis_server::config::Config::write_default(
+                        seamline_server::config::Config::write_default(
                             &dir,
                             &[format!("0.0.0.0:{port}"), format!("[::]:{port}")],
                         )
@@ -238,8 +238,8 @@ impl CleisApp {
                         let nas = nas.ok_or("Enter the address and its administrator")?;
                         step("Looking at the machine");
                         let found = crate::nas::probe(&nas)?;
-                        step("Getting Cleis Server");
-                        let file = found.package(env!("CARGO_PKG_VERSION"));
+                        step("Getting Seamline Server");
+                        let file = found.package(seamline_server::VERSION);
                         let bytes = crate::nas::package_bytes(&file)?;
                         crate::nas::install(
                             &nas,
@@ -270,7 +270,7 @@ impl CleisApp {
                 };
                 // Checked: the new place answers with the same key (the members' pins).
                 step("Checking the copy");
-                let client = cleis_net::Client::new(&address, trust);
+                let client = seamline_net::Client::new(&address, trust);
                 let r = client
                     .send("GET", "/v1/hello", None)
                     .map_err(|e| crate::trf!("The new place does not answer: {}", e))?;

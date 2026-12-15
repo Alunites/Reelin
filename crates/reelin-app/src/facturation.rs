@@ -219,6 +219,7 @@ pub fn reglages(
             &app.cloud_hosts,
             Some(versions),
             &t,
+            window,
             cx,
         );
         let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);

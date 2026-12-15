@@ -118,6 +118,23 @@ pub fn icon_button(id: impl Into<ElementId>, t: &Tokens, name: &str, small: bool
         .child(icon(name, 16., t.text_muted))
 }
 
+/// Mockups 81: the "⋯" shown on a row under the pointer: 22 px, rounded, its own fill under
+/// the pointer.
+pub fn hover_more(id: impl Into<ElementId>, t: &Tokens) -> Stateful<Div> {
+    let (fill, text) = (t.surface_active, t.text);
+    div()
+        .id(id)
+        .size(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(RADIUS_ROW)
+        .cursor_pointer()
+        .hover(move |d| d.bg(fill).text_color(text))
+        .child(icon("more", 14., t.text_muted))
+}
+
 /// A button inside a table cell (copy, open the site; mockup 46d): on a highlighted row its hover
 /// has to read, so a darker fill and the icon brightened; no outline, no colour.
 pub fn cell_button(id: impl Into<SharedString>, t: &Tokens, name: &str) -> Stateful<Div> {
@@ -307,7 +324,7 @@ pub fn section(t: &Tokens) -> Div {
 /// A page's title in Settings (lot 74, D-249): pages merged into one (Security, People…) draw
 /// their own heads; the first takes the name shown in the navigation, the next ones become the
 /// page's parts (a smaller title).
-pub fn page_heading(text: impl Into<SharedString>) -> Div {
+pub fn page_heading(title: &str) -> Div {
     let (n, over) = MERGED.with(|m| {
         let mut m = m.borrow_mut();
         let n = m.1;
@@ -316,8 +333,21 @@ pub fn page_heading(text: impl Into<SharedString>) -> Div {
     });
     let text: SharedString = match (n, over) {
         (0, Some(o)) => o.into(),
-        _ => text.into(),
+        _ => crate::i18n::tr_owned(title).into(),
     };
+    // A part's head is the sub-section of its cards (request of 15/12/2026, 11:21).
+    if n > 0
+        && let Some(slot) = subs::head_slot(title)
+    {
+        return div()
+            .relative()
+            .pt(px(12.))
+            .text_size(TEXT_LG)
+            .line_height(px(24.))
+            .font_weight(W_STRONG)
+            .child(text)
+            .child(subs::mark(slot, gpui_kit::transparent_black()));
+    }
     if n == 0 {
         div()
             .text_size(TEXT_XL)
@@ -357,12 +387,100 @@ pub fn two(a: Div, b: Div) -> Div {
 
 pub fn section_title(t: &Tokens, title: &str) -> Div {
     subs::name_slot(title);
+    // Mockup 75a: the card's title takes the icon of its sub-section.
     div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
         .text_size(TEXT_LG)
         .line_height(px(20.))
         .font_weight(W_MEDIUM)
         .text_color(t.text)
+        .child(icon(sub_icon(title), 15., t.text_muted))
         .child(crate::i18n::tr_owned(title))
+}
+
+/// The icon of a settings sub-section, by its title (mockup 75a); a card of its own gets a
+/// plain dot of a square.
+pub fn sub_icon(title: &str) -> &'static str {
+    let title = crate::i18n::english_of(title);
+    // Titles made of a name (request of 15/12/2026, 11:40: no card without its icon).
+    if title.starts_with("Signed in to") {
+        return "user";
+    }
+    if title.starts_with("Locking ") {
+        return "lock";
+    }
+    match title {
+        "Local" | "Microsoft" | "Google" | "GitHub" | "OneDrive" | "Google Drive" | "NAS"
+        | "SFTP" | "WebDAV" | "iCloud" | "Dropbox" => "user",
+        "Roles" => "users",
+        "Signing in to the server" | "Server keys" | "Backup key" | "Recovery key" => "key",
+        "Passwords" => "key",
+        "Activity log" | "Events" => "clock",
+        "Autofill and clipboard" => "clip",
+        "Mode per space" => "folder",
+        "Hidden" | "Shown" | "Views" => "eye",
+        "Vault items for this contact" => "link",
+        "Create an organization" => "plus",
+        "Account" | "General" => "gear",
+        "Calendar" => "calendar",
+        "Accounts" => "link",
+        "Addresses" | "Where is it?" => "map",
+        "Appearance" => "palette",
+        "Backups" => "archive",
+        "Built in" => "box",
+        "Calendars" | "My calendar on other screens" | "Week" => "calendar",
+        "Clipboard" => "clip",
+        "Company" => "building",
+        "Contacts" | "First contacts" => "user",
+        "Delete" => "trash",
+        "Detection" => "search",
+        "Documents" => "file",
+        "E-mail addresses" | "Mailbox" | "Sending" => "mail",
+        "Everywhere" => "globe",
+        "Export" => "download",
+        "Filling" => "key",
+        "From Cleis" => "layers",
+        "Groups" => "users",
+        "History" => "clock",
+        "Language & region" => "globe",
+        "Linked apps" => "chain",
+        "Locking" | "Protection by folder" => "lock",
+        "Move" => "arrowR",
+        "New device" => "laptop",
+        "New folders" => "folderPlus",
+        "Notifications" => "bell",
+        "Numbering" => "hash",
+        "Opening Cleis" | "Startup" => "rocket",
+        "Publish my calendar" => "send",
+        "Shared sync" => "users",
+        "Sidebar shortcuts" => "panelLeft",
+        "Sign in" => "user",
+        "Subscriptions" | "Subscriptions for everyone" => "repeat",
+        "Sync" => "sync",
+        "System permissions" => "shield",
+        "Tabs" => "tabs",
+        "This computer" => "laptop",
+        "This vault" => "database",
+        "Two-factor authentication" => "totp",
+        "Updates" => "refresh",
+        "VAT" | "Rates" | "Costs" => "euro",
+        "Warnings" => "warn",
+        "Places" => "server",
+        "Password" | "Master password" => "key",
+        "Devices" => "laptop",
+        "Encryption" => "shield",
+        "Members" | "People" => "users",
+        "Spaces" => "folder",
+        "Server" | "Organization" => "server",
+        "Profile" => "user",
+        "Import" => "upload",
+        "Library" | "Library files" => "book",
+        "Keyboard shortcuts" | "Shortcuts" => "keyboard",
+        "Navigation" => "panelLeft",
+        _ => "dot",
+    }
 }
 
 /// The sub-sections of a settings page (01/12/2026, as in Revel): while a page is drawn, each
@@ -384,6 +502,12 @@ pub mod subs {
         flash: Option<(String, Instant)>,
         /// The page whose cards these are.
         page: String,
+        /// Request of 15/12/2026, 11:21: a part's head (`page_heading` after the first) is one
+        /// sub-section, its cards are not listed: slots of heads, slots of grouped cards.
+        heads: Vec<bool>,
+        grouped: Vec<bool>,
+        /// A head was drawn: the next cards are its own.
+        in_group: bool,
     }
 
     thread_local! {
@@ -400,6 +524,9 @@ pub mod subs {
             let mut s = s.borrow_mut();
             s.collecting = true;
             s.slots.clear();
+            s.heads.clear();
+            s.grouped.clear();
+            s.in_group = false;
             if s.page != page {
                 s.page = page.to_owned();
                 s.tops.clear();
@@ -442,7 +569,24 @@ pub mod subs {
         S.with(|s| {
             let mut s = s.borrow_mut();
             s.collecting.then(|| {
+                let grouped = s.in_group;
                 s.slots.push(None);
+                s.heads.push(false);
+                s.grouped.push(grouped);
+                s.slots.len() - 1
+            })
+        })
+    }
+
+    /// A part's head `title`: one sub-section for the cards that follow it.
+    pub(super) fn head_slot(title: &str) -> Option<usize> {
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            s.collecting.then(|| {
+                s.in_group = true;
+                s.slots.push(Some(title.to_owned()));
+                s.heads.push(true);
+                s.grouped.push(false);
                 s.slots.len() - 1
             })
         })
@@ -461,6 +605,9 @@ pub mod subs {
 
     /// The key of slot `slot` (as `end` gives them).
     fn key_of(s: &State, slot: usize) -> Option<String> {
+        if s.grouped.get(slot).copied().unwrap_or(false) {
+            return None;
+        }
         let title = s.slots.get(slot)?.as_ref()?;
         let n = s.slots[..=slot]
             .iter()
@@ -496,6 +643,9 @@ pub mod subs {
             move |bounds, _, window, _| {
                 let a = S.with(|s| {
                     let s = s.borrow();
+                    if s.heads.get(slot).copied().unwrap_or(false) {
+                        return None;
+                    }
                     let (k, at) = s.flash.as_ref()?;
                     (key_of(&s, slot).as_ref() == Some(k)).then(|| alpha(at.elapsed()))
                 });
@@ -575,6 +725,18 @@ pub mod subs {
                 .map(|(k, _)| k.clone())
         })
     }
+}
+
+/// A colour mark (request of 15/12/2026, 12:02, mockup 82a): a rounded bar, 12 × 7, in place of
+/// the dots that showed a label's, a trade's, a calendar's or a choice's colour. States (online,
+/// unread, a tone) keep their round dot.
+pub fn colour_mark(c: Hsla) -> Div {
+    div()
+        .w(px(12.))
+        .h(px(7.))
+        .flex_none()
+        .rounded(px(2.5))
+        .bg(c)
 }
 
 /// `.row`: label on the left, controls on the right, divider above (except the first).
@@ -798,9 +960,14 @@ pub fn menu_box(t: &Tokens) -> Div {
         .bg(t.surface_raised)
         .border_1()
         .border_color(t.line_strong)
-        .rounded(RADIUS_MD)
+        // Mockups 81 (validated 15/12/2026, 11:21): floating lists rounder, their rows too.
+        .rounded(RADIUS_MENU)
         .shadow_lg()
 }
+
+/// Mockups 81: the corners of a floating list, and of its rows.
+pub const RADIUS_MENU: gpui_kit::Pixels = px(9.);
+pub const RADIUS_ROW: gpui_kit::Pixels = px(5.);
 
 /// `.menu-item`.
 pub fn menu_item(
@@ -819,7 +986,7 @@ pub fn menu_item(
         .flex()
         .items_center()
         .gap(px(8.))
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_ROW)
         .cursor_pointer()
         .text_color(fg)
         .hover(|d| d.bg(t.surface_hover))
@@ -1028,12 +1195,36 @@ pub struct FlipState {
     /// The area was drawn once since it last changed whole (another period, another view):
     /// what is new in it then is what came in.
     warm: bool,
+    /// 13/12/2026 (flicker of the vault's spaces, of a table's view tabs): one `Flip` serves
+    /// several areas (the sidebar's sections, a page and its tables). What every area of the
+    /// last frame read; what none read is forgotten when the next frame is drawn, never by
+    /// one area for the items of another (they faded in again at each frame).
+    frame: std::collections::HashSet<String>,
+    /// The last frame's places were already swept by this frame's drawing.
+    swept: bool,
+    /// How many items came into an area since it was made (essays: none by a mere redraw).
+    came: usize,
 }
 
 /// How long an item takes to fade in or out of a list (11/12/2026).
 pub const FADE_MS: u64 = 180;
 
 impl Flip {
+    /// At the first drawing of a frame: what no area read at the last frame is gone.
+    fn sweep(&self) {
+        let mut st = self.0.borrow_mut();
+        if st.swept {
+            return;
+        }
+        let FlipState {
+            at, going, frame, ..
+        } = &mut *st;
+        at.retain(|k, _| frame.contains(k));
+        going.retain(|k, _| frame.contains(k));
+        frame.clear();
+        st.swept = true;
+    }
+
     /// How far `key` still is from its place.
     fn offset(&self, key: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
         let st = self.0.borrow();
@@ -1046,6 +1237,11 @@ impl Flip {
             }
             None => gpui_kit::point(px(0.), px(0.)),
         }
+    }
+
+    /// How many items came into its areas so far (essays: a redraw adds none).
+    pub fn came(&self) -> usize {
+        self.0.borrow().came
     }
 
     /// The whole area changes (another period, another view): its items appear with it, none
@@ -1061,6 +1257,7 @@ impl Flip {
 
     /// `key` is drawn while it goes away (since `at`): it fades out.
     pub fn leave(&self, key: &str, at: std::time::Instant) {
+        self.sweep();
         self.0
             .borrow_mut()
             .going
@@ -1080,6 +1277,7 @@ impl Flip {
         }
         if st.warm && !st.at.contains_key(key) && !st.born.contains_key(key) {
             st.born.insert(key.to_owned(), std::time::Instant::now());
+            st.came += 1;
         }
         st.born.get(key).map_or(1., ease)
     }
@@ -1088,6 +1286,7 @@ impl Flip {
     /// `slot`: where it belongs (its day and rank, its place in a list…).
     pub fn item(&self, key: impl Into<String>, slot: String, el: impl IntoElement) -> Div {
         let key = key.into();
+        self.sweep();
         let off = self.offset(&key);
         let o = self.opacity(&key);
         let me = self.clone();
@@ -1115,6 +1314,7 @@ impl Flip {
     /// `item` for a thing in a row (a tab): as wide as it is.
     pub fn item_inline(&self, key: impl Into<String>, slot: String, el: impl IntoElement) -> Div {
         let key = key.into();
+        self.sweep();
         let off = self.offset(&key);
         let o = self.opacity(&key);
         let me = self.clone();
@@ -1156,6 +1356,7 @@ impl Flip {
     }
 
     fn around(&self, d: Div) -> Div {
+        self.sweep();
         let me = self.clone();
         d.on_children_prepainted(move |b, window, cx| {
             let Some(origin) = b.first().map(|b| b.origin) else {
@@ -1167,9 +1368,11 @@ impl Flip {
             let mut moving = false;
             let seen: Vec<_> = std::mem::take(&mut me.0.borrow_mut().seen);
             // Only what is drawn now keeps its place: an item gone and back fades in again.
-            let now_keys: std::collections::HashSet<String> =
-                seen.iter().map(|(k, _, _)| k.clone()).collect();
-            me.0.borrow_mut().at.retain(|k, _| now_keys.contains(k));
+            {
+                let mut st = me.0.borrow_mut();
+                st.frame.extend(seen.iter().map(|(k, _, _)| k.clone()));
+                st.swept = false;
+            }
             for (k, abs, slot) in seen {
                 let rel = gpui_kit::point(abs.x - origin.x, abs.y - origin.y);
                 let was = me.0.borrow().at.get(&k).cloned();
@@ -1193,7 +1396,7 @@ impl Flip {
                 st.born.clear();
             }
             st.born.retain(|_, t0| fading(t0));
-            st.going.retain(|k, t0| fading(t0) && now_keys.contains(k));
+            st.going.retain(|_, t0| fading(t0));
             st.warm = true;
             moving |= !st.gliding.is_empty() || !st.born.is_empty() || !st.going.is_empty();
             drop(st);
@@ -1723,14 +1926,15 @@ pub const FOLDER_ICONS: [&str; 30] = [
 ];
 
 /// Every Cleis icon a folder, a space, a contact type or a page can take (03/12/2026: the same
-/// set everywhere): the folder grid's first, then the Library's, then the contact types'.
+/// set everywhere): the folder grid's first, then the Library's, then people's trades.
 pub fn cleis_icons() -> &'static [&'static str] {
     static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let mut v: Vec<&'static str> = FOLDER_ICONS.to_vec();
+        // The icons of the retired contact types (14/12/2026) stay offered.
         for n in crate::screens::emoji::CLEIS_ICONS
             .iter()
-            .chain(cleis_core::contact_type::TYPE_ICONS.iter())
+            .chain(["mask", "mic", "ruler", "camera", "palette", "building"].iter())
         {
             if !v.contains(n) {
                 v.push(n);
@@ -2494,6 +2698,11 @@ impl KeyNav {
         self.acts.borrow().get(self.sel.get()).map(|x| x.1.clone())
     }
 
+    /// The lines last drawn were drawn for `key` (a search typed and Enter at once: not yet).
+    pub fn is_for(&self, key: &str) -> bool {
+        *self.query.borrow() == key && !self.acts.borrow().is_empty()
+    }
+
     /// A picker closed: the next one starts at its top.
     pub fn reset(&self) {
         self.sel.set(0);
@@ -2839,7 +3048,10 @@ fn pick_bar(
     actions: Vec<AnyElement>,
     clear: AnyElement,
 ) -> impl IntoElement {
-    div().child(drop_in(
+    // 15/12/2026, 12:52: the bar rises into place (16 px, a little short of its size first)
+    // each time a selection starts, instead of the 4 px drop of a menu.
+    use gpui_kit::AnimationExt;
+    div().child(
         div()
             .id(id)
             .occlude()
@@ -2865,8 +3077,14 @@ fn pick_bar(
             .children(actions)
             .child(div().w(px(1.)).h(px(20.)).bg(t.line))
             .child(clear)
-            .test_support(),
-    ))
+            .test_support()
+            .with_animation(
+                ElementId::Name(format!("{id}-rise").into()),
+                gpui_kit::Animation::new(std::time::Duration::from_millis(MENU_MS + 80))
+                    .with_easing(gpui_kit::ease_out_quint()),
+                |d, v| d.opacity(v).mb(px((v - 1.) * 16.)).mt(px((1. - v) * 16.)),
+            ),
+    )
 }
 
 thread_local! {
@@ -2948,4 +3166,61 @@ pub fn side_bg<E: ParentElement + Styled>(
         Some(b) => el.relative().child(b),
         None => el.bg(t.surface),
     }
+}
+
+/// Mockup 80b, option B (D-264, choice of 14/12 16:37): a name or a title typed in place.
+/// At rest a dashed line under it; under the pointer its box in the accent (1 px); while
+/// typing the field's own accent ring (drawn over the line). `input` keeps its appearance:
+/// its border and its background are made clear here.
+pub fn in_place(id: &str, t: &Tokens, input: impl Styled + IntoElement) -> Div {
+    let group: SharedString = format!("in-place-{id}").into();
+    let clear = Hsla::transparent_black();
+    div()
+        .relative()
+        .w_full()
+        .group(group.clone())
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(1.))
+                .border_b_1()
+                .border_dashed()
+                .border_color(t.line_strong),
+        )
+        .child(input.border_color(clear).bg(clear))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(t.focus)
+                .invisible()
+                .group_hover(group, |s| s.visible()),
+        )
+}
+
+/// Mockup 80c (D-264): a field that must be filled left empty: an orange border around it
+/// (`on`), its triangle given by [`needed_icon`].
+pub fn needed(t: &Tokens, on: bool, el: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .rounded(RADIUS_MD)
+        .when(on, |d| d.border_1().border_color(t.warning_text))
+        .child(el)
+}
+
+/// Mockup 80c: the warning triangle of a needed field, at its right; its tooltip says what is
+/// needed.
+pub fn needed_icon(id: impl Into<ElementId>, t: &Tokens, why: &'static str) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .child(icon("warn", 14., t.warning_text))
+        .tooltip(tip(crate::i18n::tr(why)))
+        .test_support()
 }

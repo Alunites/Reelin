@@ -22,17 +22,7 @@ fn tip(
 
 /// The "⋯" button of a folder row, shown on hover.
 pub fn more_button(id: SpaceId, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
-    let (muted, text) = (t.text_muted, t.text);
-    div()
-        .id(SharedString::from(format!("fmore-{id}")))
-        .size(CONTROL_SM)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_color(muted)
-        .hover(move |s| s.text_color(text))
-        .child(icon("more", 16., muted))
+    crate::ui::hover_more(SharedString::from(format!("fmore-{id}")), t)
         .tooltip(tip(tr("Folder")))
         // D-183: the same menu as its right-click (New item here, Rename, Icon, Delete),
         // under the button.

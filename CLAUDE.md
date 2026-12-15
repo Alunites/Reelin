@@ -23,9 +23,9 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Pile
 
 - **App** : Rust, interface GPUI comme Cleis, pour Windows et macOS. Pas de version téléphone pour l'instant.
-- **Socle** : `crates/reelin-socle` (bibliothèque `reelin_socle`) est la copie de l'app Cleis au commit `33642af`, devenue code de Reelin : structure d'app, thème, composants, PDF et **toute la facturation** (écrans et logique). Reelin la maintient et l'améliore ; on en retire au fur et à mesure ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda…).
-- **Moteur** : crates de Cleis sans interface figées sur un commit (`outils/preparer-cleis.sh`) avec le correctif `outils/cleis-r.patch` (sortes `r.…` acceptées par le serveur et le coffre). Les types de données de la facturation restent ceux de `cleis-core` (`billing.rs`, sortes `b…` du serveur), partagés avec les contacts.
-- **Serveur** : `cleis-server` de l'organisation. Reelin n'a pas de serveur à lui.
+- **Socle** : `crates/reelin-socle` (bibliothèque `reelin_socle`) est la copie de l'app Cleis (commit `33642af`, remise au niveau de Cleis 0.4.8 le 15/12 par une fusion à trois, la facturation gardée), devenue code de Reelin : structure d'app, thème, composants, PDF et **toute la facturation** (écrans et logique). Reelin la maintient et l'améliore ; on en retire au fur et à mesure ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda…).
+- **Moteur** : Seamline (dépôt `matv-studio/Seamline`, étiquette `v0.5.0` : chiffrement, client réseau, formats, serveur) et les crates de Cleis sans interface figées sur le commit de Cleis 0.4.8 (`outils/preparer-cleis.sh`, sans correctif : les sortes `r.…` sont acceptées). Formats partagés : `vendor/cleis/docs/FORMATS.md`. Les types de données de la facturation restent ceux de `cleis-core` (`billing.rs`, sortes `b…` du serveur), partagés avec les contacts.
+- **Serveur** : `seamline-server` de l'organisation (sur le NAS du bureau). Reelin n'a pas de serveur à lui ; une organisation par serveur pour l'instant.
 - **Tâches de fond** : un robot Reelin sans fenêtre, plus tard.
 
 ## Règles
@@ -39,7 +39,7 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 
 ## Construire, essayer, capturer
 
-- `outils/preparer-cleis.sh` : copie de Cleis figée et corrigée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
+- `outils/preparer-cleis.sh` : copie de Cleis figée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
 - `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 87 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
 - `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|exercice|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.

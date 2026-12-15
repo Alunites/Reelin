@@ -1437,12 +1437,11 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cleis-autofill"
-version = "0.4.5"
+version = "0.4.8"
 dependencies = [
  "arboard",
  "block2 0.6.2",
  "cleis-core",
- "cleis-crypto",
  "core-foundation 0.10.1",
  "enigo",
  "global-hotkey",
@@ -1450,6 +1449,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-local-authentication",
+ "seamline-crypto",
  "security-framework",
  "thiserror 2.0.21",
  "uiautomation",
@@ -1461,15 +1461,17 @@ dependencies = [
 
 [[package]]
 name = "cleis-core"
-version = "0.4.5"
+version = "0.4.8"
 dependencies = [
- "cleis-crypto",
  "csv",
  "data-encoding",
  "hmac 0.13.0",
  "loro",
  "psl",
  "rlibphonenumber",
+ "roxmltree 0.21.2",
+ "seamline-crypto",
+ "seamline-proto",
  "serde",
  "serde_json",
  "sha1",
@@ -1483,28 +1485,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "cleis-crypto"
-version = "0.4.5"
-dependencies = [
- "aes-gcm",
- "argon2",
- "data-encoding",
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hkdf 0.13.0",
- "ring",
- "serde",
- "sha2 0.11.1",
- "subtle",
- "thiserror 2.0.21",
- "unicode-normalization",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
 name = "cleis-media"
-version = "0.4.5"
+version = "0.4.8"
 dependencies = [
  "cpal",
  "craft-audio",
@@ -1513,52 +1495,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "cleis-net"
-version = "0.4.5"
-dependencies = [
- "cleis-core",
- "cleis-crypto",
- "rustls",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "cleis-server"
-version = "0.4.5"
-dependencies = [
- "axum",
- "cleis-core",
- "cleis-crypto",
- "data-encoding",
- "flate2",
- "hyper",
- "hyper-util",
- "if-addrs",
- "rcgen",
- "rusqlite",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "toml 0.8.23",
- "tower",
- "ureq",
- "uuid",
- "windows-service",
- "zip",
-]
-
-[[package]]
 name = "cleis-store"
-version = "0.4.5"
+version = "0.4.8"
 dependencies = [
  "cleis-core",
- "cleis-crypto",
  "rusqlite",
+ "seamline-crypto",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1568,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "cleis-webview"
-version = "0.4.5"
+version = "0.4.8"
 dependencies = [
  "raw-window-handle",
  "wry",
@@ -9268,7 +9210,6 @@ dependencies = [
  "calamine",
  "chrono",
  "cleis-core",
- "cleis-crypto",
  "cleis-store",
  "directories",
  "embed-resource",
@@ -9276,6 +9217,7 @@ dependencies = [
  "reelin-core",
  "reelin-socle",
  "rust_xlsxwriter",
+ "seamline-crypto",
  "serde",
  "serde_json",
  "uuid",
@@ -9301,10 +9243,7 @@ dependencies = [
  "chrono",
  "cleis-autofill",
  "cleis-core",
- "cleis-crypto",
  "cleis-media",
- "cleis-net",
- "cleis-server",
  "cleis-store",
  "cleis-webview",
  "data-encoding",
@@ -9327,6 +9266,9 @@ dependencies = [
  "russh",
  "russh-sftp",
  "rustls",
+ "seamline-crypto",
+ "seamline-net",
+ "seamline-server",
  "semver",
  "serde",
  "serde_json",
@@ -10051,6 +9993,88 @@ name = "seahash"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
+
+[[package]]
+name = "seamline-crypto"
+version = "0.5.0"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "data-encoding",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "ring",
+ "serde",
+ "sha1",
+ "sha2 0.11.1",
+ "subtle",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "seamline-net"
+version = "0.5.0"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+dependencies = [
+ "rustls",
+ "seamline-crypto",
+ "seamline-proto",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "seamline-proto"
+version = "0.5.0"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+dependencies = [
+ "data-encoding",
+ "hmac 0.13.0",
+ "seamline-crypto",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "seamline-server"
+version = "0.5.0"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+dependencies = [
+ "axum",
+ "data-encoding",
+ "flate2",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
+ "rcgen",
+ "rusqlite",
+ "seamline-crypto",
+ "seamline-proto",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "toml 0.8.23",
+ "tower",
+ "ureq",
+ "uuid",
+ "windows-service",
+ "zip",
+]
 
 [[package]]
 name = "sec1"

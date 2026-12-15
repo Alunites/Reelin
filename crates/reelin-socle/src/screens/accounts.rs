@@ -58,6 +58,8 @@ impl Kind {
 /// A place of the vault on an account: its role and where.
 #[derive(Clone, Debug)]
 pub struct Stored {
+    /// `main`, or the copy's id (79c: turned off from the card).
+    pub key: String,
     pub main: bool,
     pub label: String,
     pub partial: bool,
@@ -126,6 +128,7 @@ pub fn cards(s: &Session) -> Vec<Card> {
     if let Some(r) = &sync.remote {
         let (kind, a) = account_of(r);
         let st = Stored {
+            key: "main".into(),
             main: true,
             label: r.label(),
             partial: !sync.kept.left_names().is_empty(),
@@ -136,6 +139,7 @@ pub fn cards(s: &Session) -> Vec<Card> {
         if let Some(r) = &c.remote {
             let (kind, a) = account_of(r);
             let st = Stored {
+                key: c.id.clone(),
                 main: false,
                 label: r.label(),
                 partial: !c.kept.left_names().is_empty(),
@@ -329,7 +333,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .items_center()
         .gap(px(12.))
         .min_h(px(32.))
-        .child(crate::ui::page_heading(tr("Accounts")).flex_1())
+        .child(crate::ui::page_heading("Accounts").flex_1())
         .child(hint(
             "accounts-info",
             t,
@@ -378,6 +382,19 @@ impl CleisApp {
     /// D-250: the vault kept in an account's storage (OneDrive's or Google Drive's app folder)
     /// with the renewal token its calendars use: no new sign-in. An account signed in before
     /// 0.4.5 lacks the files' right: its renewal fails and Sync & backups says so.
+    /// Mockup 79c (D-261): "Sync my Private Data" turned off: a copy kept here is
+    /// disconnected; the main place asks first (nothing is erased there).
+    pub fn stop_sync_here(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        let main = keys.iter().any(|k| k == "main");
+        for k in keys.iter().filter(|k| *k != "main") {
+            self.disconnect_copy(k, cx);
+        }
+        if main {
+            self.ask_action(crate::app::ConfirmAction::StopMainSync, cx);
+        }
+        cx.notify();
+    }
+
     pub fn vault_to_account(&mut self, p: Provider, account: &str, cx: &mut Context<Self>) {
         let Some(acc) = self
             .session()
@@ -553,76 +570,54 @@ fn card_view(
             );
     }
     let mut sec = section(t).child(head);
-    // Sync & backups: the vault kept in this account (its role and what it keeps are set in
-    // Sync & backups).
-    let stored = if card.stored.is_empty() {
-        tr("Off").to_owned()
-    } else {
-        card.stored
-            .iter()
-            .map(|x| {
-                let role = if x.main { tr("Main") } else { tr("Copy") };
-                if x.partial {
-                    format!("{role} · {}", tr("partial"))
-                } else {
-                    role.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    // Mockup 79c (D-261): one switch, "Sync my Private Data": the vault kept in this account
+    // (the main place when there is none, a copy otherwise); its detail stays in Sync & backups.
+    let on = !card.stored.is_empty();
+    let stored = card
+        .stored
+        .iter()
+        .map(|x| {
+            let role = if x.main { tr("main place") } else { tr("copy") };
+            if x.partial {
+                format!("{role} · {}", tr("partial"))
+            } else {
+                role.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let keys: Vec<String> = card.stored.iter().map(|x| x.key.clone()).collect();
+    let (a, pv2) = (acc.clone(), pv);
+    let can_use = card.calendar && pv.is_some();
     sec = sec.child(
         use_row(
             t,
             format!("acc-sync-{ai}"),
             "sync",
-            "Sync & backups",
+            "Sync my Private Data",
             Some(
-                "Your vault (passwords, contacts, Library, Cleis calendar) kept in this account: main place or a copy, set in Sync & backups",
+                "Your vault (passwords, contacts, Library, Cleis calendar) kept in this account, encrypted: the main place, or a copy when another place is the main one. Places and backups: Settings › Sync & backups",
             ),
         )
-        .child(faint(t, stored))
-        // D-250: an account signed in with every right keeps the vault (or a copy of it) at
-        // once, without signing in again.
-        .when(card.stored.is_empty() && card.calendar && pv.is_some(), |d| {
-            let (a, p) = (acc.clone(), pv);
-            d.child(
-                button(
-                    SharedString::from(format!("acc-sync-use-{ai}")),
-                    t,
-                    BtnKind::Default,
-                    true,
-                )
-                .child(tr("Use"))
-                .tooltip(tip(tr(
-                    "Keeps your vault in this account's storage (a copy if it is already kept elsewhere)",
-                )))
+        .when(on, |d| d.child(faint(t, stored)))
+        .child(
+            crate::ui::switch(SharedString::from(format!("acc-sync-switch-{ai}")), t, on)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(p) = p {
-                        this.vault_to_account(p, &a, cx)
+                    if on {
+                        this.stop_sync_here(keys.clone(), cx);
+                    } else if can_use && let Some(p) = pv2 {
+                        this.vault_to_account(p, &a, cx);
+                    } else {
+                        // An account that cannot keep it from here (a server, GitHub, a
+                        // Microsoft or Google account without its calendar's sign-in).
+                        if let Some(s) = this.session() {
+                            s.agenda.use_for = None;
+                            s.tab = crate::app::Tab::Settings;
+                        }
+                        this.go_to_page("Sync & backups", cx)
                     }
                 }))
                 .test_support(),
-            )
-        })
-        .child(
-            button(
-                SharedString::from(format!("acc-sync-open-{ai}")),
-                t,
-                BtnKind::Ghost,
-                true,
-            )
-            .child(tr("Open"))
-            .child(icon("arrowR", 12., t.text_muted))
-            .on_click(cx.listener(|this, _, _, cx| {
-                // From "Use it for" (any tab): Settings, the dialog closed.
-                if let Some(s) = this.session() {
-                    s.agenda.use_for = None;
-                    s.tab = crate::app::Tab::Settings;
-                }
-                this.go_to_page("Sync & backups", cx)
-            }))
-            .test_support(),
         ),
     );
     let Some(pv) = pv else {
@@ -896,7 +891,7 @@ fn card_view(
 fn dot_of(s: &Session, t: &Tokens, c: &OutsideCal) -> Div {
     let hue = super::outside::cal_hue(t, c).unwrap_or(t.text_muted);
     let _ = s;
-    div().size(px(10.)).flex_none().rounded_full().bg(hue)
+    crate::ui::colour_mark(hue)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::app::{CleisApp, Session};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
-use cleis_core::library::{Block, BlockKind, Cell, NodeKind, Place, Target};
+use cleis_core::library::{Block, BlockKind, NodeKind, Place, Target};
 use cleis_core::{PageId, TaskId};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{
@@ -32,6 +32,8 @@ pub enum TextMenu {
     TurnInto,
     Link,
     Color,
+    /// Mockup 75b: the block's text size.
+    Size,
 }
 
 /// The kinds offered by "/" (mockup Lib-Insert), with their words to filter.
@@ -687,7 +689,7 @@ pub fn projects(s: &Session, query: &str) -> Vec<(PageId, String, String, String
             }
             let name = title_of(&s.library, *id);
             // Its number, shown beside the name and searched too (10/12/2026).
-            let no = number_of(n);
+            let no = number_of(&s.library, n);
             (q.is_empty()
                 || cleis_core::text::fold(&name).contains(&q)
                 || (!no.is_empty() && no.contains(&q)))
@@ -698,13 +700,121 @@ pub fn projects(s: &Session, query: &str) -> Vec<(PageId, String, String, String
     v
 }
 
-/// A project's number (its "no" cell), empty when it has none.
-pub fn number_of(n: &Node) -> String {
-    match n.cells.get("no") {
-        Some(Cell::Number(x)) => format!("{x:.0}"),
-        Some(Cell::Text(x)) => x.trim().to_owned(),
-        _ => String::new(),
+/// The projects for a search, the likeliest first (14/12/2026, user's request): its number
+/// typed whole, its name typed whole, a name that starts with the search, a word of it that
+/// does, then the rest; within each, the project already chosen, then the latest changed.
+pub fn projects_ranked(
+    s: &Session,
+    query: &str,
+    chosen: Option<PageId>,
+) -> Vec<(PageId, String, String, String)> {
+    let q = cleis_core::text::fold(query.trim());
+    let mut v = projects(s, query);
+    let rank = |id: &PageId, name: &str, no: &str| -> u8 {
+        if q.is_empty() {
+            return 0;
+        }
+        let n = cleis_core::text::fold(name);
+        if no == q {
+            0
+        } else if n == q {
+            1
+        } else if n.starts_with(&q) {
+            2
+        } else if n
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.starts_with(&q))
+        {
+            3
+        } else if no.starts_with(&q) {
+            4
+        } else {
+            let _ = id;
+            5
+        }
+    };
+    let updated = |id: &PageId| s.library.nodes.get(id).map(|n| n.meta.updated).unwrap_or(0);
+    v.sort_by_key(|(id, name, _, no)| {
+        (
+            rank(id, name, no),
+            chosen != Some(*id),
+            std::cmp::Reverse(updated(id)),
+        )
+    });
+    v
+}
+
+/// A project's number (its table's number field: `no`, a "Numéro de dossier" or "Project
+/// number", 13/12/2026), empty when it has none.
+/// Bumped at each change of a page (`Node::refresh`): caches of the whole Library follow it.
+pub static LIB_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Mockup 82c: the rows sharing a file number, by row, for (generation, number of pages).
+type SameIndex = (
+    (u64, usize),
+    std::collections::HashMap<PageId, std::rc::Rc<Vec<PageId>>>,
+);
+
+thread_local! {
+    static SAME: std::cell::RefCell<Option<SameIndex>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Mockup 82c: the rows of project tables of the same place (an organization, or the vault)
+/// that have the file number of `row`, itself first; alone, only itself.
+pub fn same_project(s: &Session, row: PageId) -> Vec<PageId> {
+    let key = (
+        LIB_GEN.load(std::sync::atomic::Ordering::Relaxed),
+        s.library.nodes.len(),
+    );
+    let found = SAME.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut groups: std::collections::HashMap<(String, String), Vec<PageId>> =
+                std::collections::HashMap::new();
+            for (id, n) in &s.library.nodes {
+                if n.meta.trashed.is_some() || n.meta.template {
+                    continue;
+                }
+                let Some(table) = n.meta.parent.and_then(|p| s.library.nodes.get(&p)) else {
+                    continue;
+                };
+                if !table.meta.projects || table.meta.trashed.is_some() {
+                    continue;
+                }
+                let no = cleis_core::library::number_in(&table.fields, &n.cells);
+                if no.is_empty() {
+                    continue;
+                }
+                let place = s.org_of(n.space).map(|o| o.m.key()).unwrap_or_default();
+                groups.entry((place, no)).or_default().push(*id);
+            }
+            let mut by = std::collections::HashMap::new();
+            for (_, mut ids) in groups {
+                if ids.len() < 2 {
+                    continue;
+                }
+                ids.sort();
+                let ids = std::rc::Rc::new(ids);
+                for id in ids.iter() {
+                    by.insert(*id, ids.clone());
+                }
+            }
+            *c = Some((key, by));
+        }
+        c.as_ref().and_then(|(_, by)| by.get(&row).cloned())
+    });
+    let mut v = vec![row];
+    if let Some(ids) = found {
+        v.extend(ids.iter().copied().filter(|x| *x != row));
     }
+    v
+}
+
+pub fn number_of(lib: &super::library::LibraryUi, n: &Node) -> String {
+    let Some(table) = n.meta.parent.and_then(|p| lib.nodes.get(&p)) else {
+        return String::new();
+    };
+    cleis_core::library::number_in(&table.fields, &n.cells)
 }
 
 /// The tables one can show in a page.
@@ -902,6 +1012,41 @@ impl gpui_kit::Render for BlockGhost {
     }
 }
 
+/// How much bigger or smaller a block's text is drawn (mockups 75b, 75c): the page's text size
+/// (Small 13/15, Large 17/15), then the block's own size mark (Small 13, Large 18, Extra large
+/// 22, over 15).
+pub fn text_scale(s: &Session, page: PageId, b: &Block) -> f32 {
+    let page_scale = match s
+        .library
+        .nodes
+        .get(&page)
+        .and_then(|n| n.meta.text_size.as_deref())
+    {
+        Some("s") => 13. / 15.,
+        Some("l") => 17. / 15.,
+        _ => 1.,
+    };
+    page_scale * block_scale(b)
+}
+
+/// The block's own size mark (the first one its text carries).
+pub fn block_scale(b: &Block) -> f32 {
+    if !b.text.contains("<sz:") {
+        return 1.;
+    }
+    match cleis_core::inline::parse(&b.text)
+        .runs
+        .iter()
+        .map(|r| r.style.size)
+        .find(|n| *n != 0)
+    {
+        Some(1) => 13. / 15.,
+        Some(2) => 18. / 15.,
+        Some(3) => 22. / 15.,
+        _ => 1.,
+    }
+}
+
 /// A block drawn without its controls (a drag, the place it would land).
 pub fn block_look(b: &Block, t: &Tokens) -> Div {
     let (size, weight) = match b.heading() {
@@ -978,6 +1123,8 @@ fn block_row(
         Some(_) => (16., W_STRONG, 8.),
         None => (15., FontWeight(400.), 0.),
     };
+    // Mockups 75b, 75c: the page's text size, then the block's own.
+    let size: f32 = (size * text_scale(s, page, b)).round();
     let line = (size * 1.5_f32).round().max(LINE);
     let tone = b.color.as_deref().map(|c| tone_color(t, c));
     let prefix: Option<AnyElement> = match b.kind {
@@ -1218,7 +1365,8 @@ fn block_row(
                 .p(px(10.))
                 .pr(px(40.))
                 .rounded(RADIUS_MD)
-                .bg(t.surface)
+                // 13/12/2026: its colour (right-click › Colour) tints its background.
+                .bg(tone.map(|c| c.opacity(0.10)).unwrap_or(t.surface))
                 .border_1()
                 .border_color(t.line)
                 .hover(|d| d.border_color(t.line_strong))
@@ -1722,8 +1870,42 @@ pub fn decorations(
         .collect()
 }
 
+/// `b` and what it holds under new ids (a copy beside the original).
+fn fresh(b: &mut Block) {
+    b.id = cleis_core::library::new_id();
+    for c in &mut b.children {
+        fresh(c);
+    }
+    for t in &mut b.tabs {
+        t.id = cleis_core::library::new_id();
+        for c in &mut t.children {
+            fresh(c);
+        }
+    }
+}
+
+/// The files a block shows, in it or below it (`page:<id>` of a File block).
+fn file_targets(b: &Block, out: &mut Vec<PageId>) {
+    if b.kind == BlockKind::File
+        && let Some(Target::Page(id)) = b.target.as_deref().and_then(Target::parse)
+    {
+        out.push(id);
+    }
+    for c in &b.children {
+        file_targets(c, out);
+    }
+    for t in &b.tabs {
+        for c in &t.children {
+            file_targets(c, out);
+        }
+    }
+}
+
 /// Inner side margin of the smallest text box (`Size::XSmall`).
 const EDIT_INSET: f32 = 4.;
+
+/// What a multi-line box leaves free at the right of its lines (gpui-base's `RIGHT_MARGIN`).
+const WRAP_MARGIN: f32 = 10.;
 
 /// A block's text: the box when typed in, the text with its marks otherwise.
 #[allow(clippy::too_many_arguments)]
@@ -1868,24 +2050,31 @@ pub(crate) fn text_view(
             })
             .children(text_bar(s, t, cx))
             // The smallest box keeps 4 px each side inside its editor and none above:
-            // pulled out by as much, its text sits exactly where the shown text was.
+            // pulled out by as much, its text sits exactly where the shown text was. The box
+            // also wraps its lines 10 px before its right edge (gpui-component's margin):
+            // widened by as much on the right, a long text wraps where it did shown
+            // (13/12/2026, user's request: it wrapped sooner once clicked).
             .child(
-                div().mx(px(-EDIT_INSET)).child(
-                    gpui_kit::component::Sizable::xsmall(Textarea::new(&e.input))
-                        .on_paste({
-                            let app = cx.entity().downgrade();
-                            move |item, window, cx| {
-                                app.update(cx, |this, cx| this.paste_in_block(item, window, cx))
-                                    .unwrap_or(false)
-                            }
-                        })
-                        .appearance(false)
-                        .text_size(px(size))
-                        .line_height(px(line))
-                        .font_weight(weight)
-                        .p_0(),
-                ),
+                div()
+                    .ml(px(-EDIT_INSET))
+                    .mr(px(-(EDIT_INSET + WRAP_MARGIN)))
+                    .child(
+                        gpui_kit::component::Sizable::xsmall(Textarea::new(&e.input))
+                            .on_paste({
+                                let app = cx.entity().downgrade();
+                                move |item, window, cx| {
+                                    app.update(cx, |this, cx| this.paste_in_block(item, window, cx))
+                                        .unwrap_or(false)
+                                }
+                            })
+                            .appearance(false)
+                            .text_size(px(size))
+                            .line_height(px(line))
+                            .font_weight(weight)
+                            .p_0(),
+                    ),
             )
+            .test_support()
             .into_any_element();
     }
     let parsed = cleis_core::inline::parse(&b.text);
@@ -2780,6 +2969,10 @@ impl CleisApp {
             });
             return;
         }
+        // Another block typed in: its typing is a step of its own for Ctrl+Z (13/12/2026).
+        if let Some(u) = s.library.undo.get_mut(&page) {
+            u.cut();
+        }
         s.library.slash = s
             .library
             .slash
@@ -2830,7 +3023,9 @@ impl CleisApp {
                     };
                     this.box_changed(page, &bid, v, cur, code, window, cx);
                 }
-                InputEvent::PressEnter { secondary, .. } if !*secondary => {
+                // 13/12/2026 (user's report): Enter in code is a new line of the code, never
+                // a new block (↓ on the last line leaves it).
+                InputEvent::PressEnter { secondary, .. } if !*secondary && !code => {
                     this.block_enter(window, cx);
                 }
                 _ => {}
@@ -3231,6 +3426,15 @@ impl CleisApp {
             let st = input.read(cx);
             (st.value().to_string(), st.selected_range())
         };
+        // 13/12/2026 (user's request): a web address typed alone in a line, Enter at its end:
+        // the line becomes its bookmark, a new line below.
+        if b.kind == BlockKind::Text
+            && cur.start == text.len()
+            && pasted_address(&text).is_some_and(|u| u.starts_with("http"))
+        {
+            self.choose_bookmark(page, &block, text.trim(), window, cx);
+            return;
+        }
         // An empty sub-item goes back one level, still an item (08/12/2026, as Notion does).
         let nested = self
             .session()
@@ -3323,6 +3527,11 @@ impl CleisApp {
         else {
             return false;
         };
+        // 13/12/2026 (user's report): code with something in it stays code; only an empty
+        // one turns back into text.
+        if b.kind == BlockKind::Code && !text.is_empty() {
+            return true;
+        }
         if b.kind != BlockKind::Text {
             self.lib_change(page, |d| d.set_kind(&block, BlockKind::Text), cx);
             if let Some(s) = self.session() {
@@ -3665,6 +3874,14 @@ impl CleisApp {
         let Some(text) = item.text() else {
             return false;
         };
+        // Blocks copied in Cleis: themselves, after the block typed in (in its place when
+        // it is empty).
+        if let Some((page, block, input)) = self.editing_of() {
+            let empty = input.read(cx).value().is_empty();
+            if self.paste_clip(page, &text, block, empty, window, cx) {
+                return true;
+            }
+        }
         if text.trim_end_matches(['\n', '\r']).contains('\n') {
             return self.paste_lines(&text, window, cx);
         }
@@ -3678,6 +3895,73 @@ impl CleisApp {
             return false;
         }
         self.mark_selection(cleis_core::inline::Mark::Link(Some(url)), true, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// The blocks copied or cut in Cleis, pasted after `after` (in its place when `replace`)
+    /// while the clipboard still holds their text: as they were, under new ids; the files they
+    /// show come out of the trash. False when the clipboard holds something else.
+    pub fn paste_clip(
+        &mut self,
+        page: PageId,
+        text: &str,
+        after: String,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(s) = self.session() else {
+            return false;
+        };
+        let Some(blocks) = s
+            .library
+            .clip
+            .as_ref()
+            .filter(|(md, _)| md.trim_end() == text.trim_end())
+            .map(|(_, b)| b.clone())
+        else {
+            return false;
+        };
+        let mut made: Vec<Block> = blocks;
+        let mut files = vec![];
+        for b in &mut made {
+            fresh(b);
+            file_targets(b, &mut files);
+        }
+        let ids: Vec<String> = made.iter().map(|b| b.id.clone()).collect();
+        self.lib_change(
+            page,
+            |d| {
+                let mut at = after.clone();
+                for b in &made {
+                    d.insert(Place::After(at.clone()), b)?;
+                    at = b.id.clone();
+                }
+                if replace {
+                    d.remove(&after)?;
+                }
+                Ok(())
+            },
+            cx,
+        );
+        // A file cut from another page: out of that page's trash too.
+        if let Some(s) = self.session() {
+            let parents: std::collections::BTreeSet<PageId> = files
+                .iter()
+                .filter_map(|f| s.library.nodes.get(f).and_then(|n| n.meta.parent))
+                .filter(|p| *p != page)
+                .collect();
+            for p in parents {
+                super::library::files_follow(s, p);
+            }
+            s.library.editing = None;
+            s.library.blocks_selected = ids;
+            // The box typed in is gone: the keys (Ctrl+Z) go to the page again (13/12/2026:
+            // they went nowhere after a paste in a block).
+            let focus = s.main_focus.clone();
+            window.focus(&focus, cx);
+        }
         cx.notify();
         true
     }
@@ -3796,13 +4080,16 @@ impl CleisApp {
                 Mark::Code => st.code = !st.code,
                 Mark::Color(n) => st.color = n,
                 Mark::Bg(n) => st.bg = n,
+                Mark::Size(n) => st.size = n,
                 Mark::Link(_) => {}
             }
             e.pending = Some(st);
             return true;
         }
         match &mark {
-            Mark::Color(_) | Mark::Bg(_) | Mark::Link(_) => e.rich.set(r.clone(), &mark, true),
+            Mark::Color(_) | Mark::Bg(_) | Mark::Size(_) | Mark::Link(_) => {
+                e.rich.set(r.clone(), &mark, true)
+            }
             _ => e.rich.toggle(r.clone(), &mark),
         }
         let rich = e.rich.clone();
@@ -3822,6 +4109,37 @@ impl CleisApp {
             self.lib_type(page, |d| d.set_text(&block, &src), cx);
         }
         true
+    }
+
+    /// Mockup 75b: the size of the block typed in (Small, Default, Large, Extra large). GPUI
+    /// draws one size per text, so the size goes to the block's whole text, kept as a mark.
+    pub fn block_text_size(&mut self, n: u8, window: &mut Window, cx: &mut Context<Self>) {
+        use cleis_core::inline::Mark;
+        let t = crate::theme::tokens(cx).clone();
+        let Some(e) = self.session().and_then(|s| s.library.editing.as_mut()) else {
+            return;
+        };
+        let (page, block, input) = (e.page, e.block.clone(), e.input.clone());
+        let all = 0..e.rich.len();
+        e.rich.set(all, &Mark::Size(n), n != 0);
+        if n == 0 {
+            for k in 1..=cleis_core::inline::SIZES.len() as u8 {
+                let all = 0..e.rich.len();
+                e.rich.set(all, &Mark::Size(k), false);
+            }
+        }
+        e.pending = None;
+        let rich = e.rich.clone();
+        let decos = decorations(&rich, &t);
+        input.update(cx, |i, cx| {
+            i.set_decorations(decos, cx);
+            i.focus(window, cx);
+        });
+        let src = rich.to_source();
+        if let Some(s) = self.session() {
+            s.library.text_menu = None;
+        }
+        self.lib_change(page, |d| d.set_text(&block, &src), cx);
     }
 
     /// A line of the "/" menu picked.
@@ -4548,18 +4866,6 @@ impl CleisApp {
         self.lib_change(
             page,
             |d| {
-                fn fresh(b: &mut Block) {
-                    b.id = cleis_core::library::new_id();
-                    for c in &mut b.children {
-                        fresh(c);
-                    }
-                    for t in &mut b.tabs {
-                        t.id = cleis_core::library::new_id();
-                        for c in &mut t.children {
-                            fresh(c);
-                        }
-                    }
-                }
                 let mut after = last.clone();
                 for id in &ids {
                     let Some(mut b) = d.block(id) else { continue };
@@ -4667,12 +4973,15 @@ impl CleisApp {
             ..Default::default()
         };
         let id = k.id;
+        // Remembered before it exists: Ctrl+Z in the calendar erases it (it was after, so
+        // Ctrl+Z put it back as it was, 15/12/2026).
+        self.remember(vec![], vec![id]);
+        let s = self.session()?;
         if let Err(e) = s.vault.put_task(&k) {
             s.toast = Some(crate::trf!("Not saved: {}", e).into());
             return None;
         }
         s.agenda.tasks.push(k);
-        self.remember(vec![], vec![id]);
         cx.notify();
         Some(id)
     }
@@ -5481,6 +5790,16 @@ pub fn text_bar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<A
             )
             .child(sep())
             .child(
+                menu_btn("size", TextMenu::Size, cx)
+                    .child(icon("textSize", 15., t.text))
+                    .child(icon("chevron", 12., t.text_muted))
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tr("Text size"))
+                            .build(window, cx)
+                    })
+                    .test_support(),
+            )
+            .child(
                 menu_btn("color", TextMenu::Color, cx)
                     .child(div().font_weight(W_STRONG).underline().child("A"))
                     .child(icon("chevron", 12., t.text_muted))
@@ -5618,6 +5937,60 @@ pub fn text_bar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<A
                     n,
                     cx,
                 ));
+            }
+            Some(div().child(m))
+        }
+        // Mockup 75b: each size written at its size, the block's own ticked.
+        Some(TextMenu::Size) => {
+            let now = rich.style_at(0).size;
+            let mut m = menu_box(t).relative().w(px(210.)).child(
+                div()
+                    .px(px(8.))
+                    .pt(px(6.))
+                    .pb(px(2.))
+                    .text_size(TEXT_XS)
+                    .font_weight(W_STRONG)
+                    .text_color(t.text_muted)
+                    .child(tr("Text size")),
+            );
+            for (k, name, px_size) in [
+                (1u8, "Small", 13.),
+                (0, "Default", 15.),
+                (2, "Large", 18.),
+                (3, "Extra large", 22.),
+            ] {
+                m = m.child(
+                    div()
+                        .id(SharedString::from(format!("tb-size-{k}")))
+                        .min_h(px(30.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(RADIUS_SM)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.surface_hover))
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .when(now == k, |d| d.child(icon("check", 13., t.text))),
+                        )
+                        .child(div().flex_1().text_size(px(px_size)).child(tr(name)))
+                        .child(
+                            div()
+                                .text_size(TEXT_XS)
+                                .text_color(t.text_faint)
+                                .child(format!("{px_size}")),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.block_text_size(k, window, cx);
+                            }),
+                        )
+                        .test_support(),
+                );
             }
             Some(div().child(m))
         }
@@ -5849,6 +6222,7 @@ impl CleisApp {
                 let md = cleis_core::library::blocks_markdown_with(&blocks, &|b| {
                     super::lib_blocks::export_lines(s, page, b)
                 });
+                s.library.clip = Some((md.clone(), blocks.clone()));
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(md));
                 if k.key == "x" {
                     self.remove_blocks(page, &blocks, cx);
@@ -5858,6 +6232,15 @@ impl CleisApp {
             ("backspace" | "delete", false) => {
                 self.remove_blocks(page, &blocks, cx);
                 true
+            }
+            // Blocks copied here come back as they were, after the last one selected.
+            ("v", true) => {
+                let text = cx.read_from_clipboard().and_then(|c| c.text());
+                let after = blocks.last().map(|b| b.id.clone());
+                match (text, after) {
+                    (Some(t), Some(after)) => self.paste_clip(page, &t, after, false, window, cx),
+                    _ => false,
+                }
             }
             ("escape", false) => {
                 s.library.blocks_selected.clear();

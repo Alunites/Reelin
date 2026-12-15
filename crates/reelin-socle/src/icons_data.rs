@@ -2,6 +2,17 @@
 //! by design/tools/icons.py. Do not edit by hand.
 
 pub const ICONS: &[(&str, &[u8])] = &[
+    ("icons/dot.svg", include_bytes!("../assets/icons/dot.svg")),
+    ("icons/drop.svg", include_bytes!("../assets/icons/drop.svg")),
+    ("icons/sort.svg", include_bytes!("../assets/icons/sort.svg")),
+    (
+        "icons/layers.svg",
+        include_bytes!("../assets/icons/layers.svg"),
+    ),
+    (
+        "icons/textSize.svg",
+        include_bytes!("../assets/icons/textSize.svg"),
+    ),
     ("icons/mask.svg", include_bytes!("../assets/icons/mask.svg")),
     ("icons/mic.svg", include_bytes!("../assets/icons/mic.svg")),
     (
@@ -68,6 +79,10 @@ pub const ICONS: &[(&str, &[u8])] = &[
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/copy.svg", include_bytes!("../assets/icons/copy.svg")),
     ("icons/eye.svg", include_bytes!("../assets/icons/eye.svg")),
+    (
+        "icons/eyeOff.svg",
+        include_bytes!("../assets/icons/eyeOff.svg"),
+    ),
     ("icons/lock.svg", include_bytes!("../assets/icons/lock.svg")),
     (
         "icons/unlock.svg",

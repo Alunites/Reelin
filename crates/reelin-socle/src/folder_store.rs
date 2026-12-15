@@ -629,8 +629,8 @@ mod tests {
         assert!(st.host_key.starts_with("SHA256:"));
         let key = st.host_key.clone();
 
-        let sign = cleis_crypto::SigningKeyPair::generate().unwrap();
-        let acc = cleis_crypto::KeyPair::generate().unwrap();
+        let sign = seamline_crypto::SigningKeyPair::generate().unwrap();
+        let acc = seamline_crypto::KeyPair::generate().unwrap();
         let made = crate::folder_org::Engine::create_in(
             Box::new(st),
             &place.url(),
@@ -638,7 +638,7 @@ mod tests {
             "Example Studio",
             "Lea Martin",
             acc.public().0,
-            cleis_crypto::SigningKeyPair::from_secret_bytes(*sign.secret_bytes()),
+            seamline_crypto::SigningKeyPair::from_secret_bytes(*sign.secret_bytes()),
             "PC",
         );
         let other = SftpStore::new(place.clone(), secret, key).unwrap();
@@ -648,7 +648,7 @@ mod tests {
             &d.join("replica-b"),
             None,
             "LAPTOP",
-            cleis_crypto::SigningKeyPair::generate().unwrap(),
+            seamline_crypto::SigningKeyPair::generate().unwrap(),
         );
         child.kill().unwrap();
         child.wait().unwrap();

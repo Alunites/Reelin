@@ -1063,11 +1063,13 @@ pub fn export_lines(s: &Session, page: PageId, b: &Block) -> Vec<String> {
             _ => vec![],
         },
         BlockKind::Tasks => {
+            // Mockup 82c: the tasks of the rows that share its number too.
+            let same = super::page_blocks::same_project(s, page);
             let mut tasks: Vec<&cleis_core::Task> = s
                 .agenda
                 .tasks
                 .iter()
-                .filter(|k| k.page == Some(page))
+                .filter(|k| k.page.is_some_and(|p| same.contains(&p)))
                 .collect();
             tasks.sort_by_key(|k| (k.done.is_some(), k.day.unwrap_or(i64::MAX), k.created));
             tasks

@@ -2,11 +2,11 @@
 //! HTTPS port 5006 by default), Nextcloud or ownCloud serve it. The vault is a file in a folder
 //! there, read and written with the account's user and password (HTTP Basic, inside TLS).
 //! A NAS usually has a certificate of its own: its SHA-256 is shown at the first connection and
-//! pinned once trusted (`cleis_net`, as for an organization's server).
+//! pinned once trusted (`seamline_net`, as for an organization's server).
 
 use crate::remote::{RemoteError, Version};
-use cleis_net::{Client, NetError, Trust};
 use data_encoding::BASE64;
+use seamline_net::{Client, NetError, Trust};
 
 /// `https://host:port/a/b` → (`host:port`, `/a/b`).
 pub fn split_url(url: &str) -> Result<(String, String), RemoteError> {
@@ -85,7 +85,7 @@ impl Dav {
         path: &str,
         extra: &[(&str, &str)],
         body: Option<&[u8]>,
-    ) -> Result<cleis_net::Response, RemoteError> {
+    ) -> Result<seamline_net::Response, RemoteError> {
         let mut headers = vec![("Authorization", self.auth.as_str())];
         headers.extend_from_slice(extra);
         let r = self

@@ -98,15 +98,18 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(head(t, tr("Contacts")))
-            .child(card.when_some(ui.error.clone(), |d, e| d.child(error_line(t, &e))));
+            .child(head(t, "Mailbox"))
+            .child(card.when_some(ui.error.clone(), |d, e| d.child(error_line(t, &e))))
+            .child(super::outside::subscriptions_card(s, t, cx));
     };
     let service = match m.service {
         Service::Outlook => "Outlook",
         Service::Google => "Google",
     };
-    card = card.child(mailbox_row(ui, &m, t, cx));
-    // Mockup 73e: the switch of the contacts (the calendars have theirs in Calendar).
+    let login = card.child(mailbox_row(ui, &m, t, cx));
+    // 13/12/2026: the contacts in a card of their own, under the subscriptions for everyone.
+    let mut card = section(t).child(section_title(t, tr("Contacts")));
+    // Mockup 73e: the switch of the contacts (the calendars have theirs below).
     let on = m.contacts_on;
     card = card.child(
         row(t, false)
@@ -251,8 +254,11 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Contacts")))
-        .child(card.when_some(err, |d, e| d.child(error_line(t, &e))))
+        .child(head(t, "Mailbox"))
+        .child(login.when_some(err, |d, e| d.child(error_line(t, &e))))
+        .child(super::outside::subscriptions_card(s, t, cx))
+        .child(card)
+        .children(calendars_card(s, t, cx))
 }
 
 /// The mailbox's line (mockups 69d, 73e): its address, who synced it last, Sync now and
@@ -329,20 +335,19 @@ fn mailbox_row(
 pub fn calendars_card(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
     let m = of_shown(s).filter(|m| m.service == Service::Outlook)?;
     let ui: &MailboxUi = &s.mailbox;
-    let mut card = section(t)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(section_title(t, tr("Mailbox")))
-                .child(hint(
-                    "mbox-cal-info",
-                    t,
-                    "The shared mailbox set with the work account: its calendars in Team Planning",
-                )),
-        )
-        .child(mailbox_row(ui, &m, t, cx));
+    let mut card = section(t).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(section_title(t, tr("Calendars")))
+            .child(hint(
+                "mbox-cal-info",
+                t,
+                "The shared mailbox set with the work account: its calendars in Team Planning",
+            )),
+    );
+    // Its sign-in is the page's first card (13/12/2026).
     let on = m.calendars_on;
     card = card.child(
         row(t, false)

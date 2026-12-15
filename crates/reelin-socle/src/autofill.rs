@@ -597,6 +597,8 @@ impl CleisApp {
 
     pub fn unlink_app(&mut self, entry: EntryId, program: String, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
+        // 15/12/2026 (Ctrl+Z gaps): a learnt link taken off comes back with Ctrl+Z.
+        s.remember_entries(&[entry]);
         let Some(e) = s.entries.iter_mut().find(|e| e.id == entry) else {
             return;
         };

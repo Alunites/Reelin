@@ -71,7 +71,7 @@ fn keep_icon(t: &Tokens, name: &str, on: bool) -> Div {
         .items_center()
         .justify_center()
         .rounded(RADIUS_SM)
-        .when(on, |d| d.bg(t.surface_active))
+        .when(on, |d| d.bg(t.accent_soft))
         .when(!on, |d| d.opacity(0.35))
         .child(icon(name, 12., if on { t.text } else { t.text_muted }))
 }
@@ -84,7 +84,7 @@ pub fn page(s: &Session, t: &Tokens, keep_open: bool, cx: &mut Context<CleisApp>
         .items_center()
         .gap(px(12.))
         .min_h(px(32.))
-        .child(crate::ui::page_heading(tr("Sync & backups")).flex_1())
+        .child(crate::ui::page_heading("Sync & backups").flex_1())
         .when(c.place.is_some(), |d| {
             d.child(
                 button("sync-now", t, BtnKind::Primary, false)

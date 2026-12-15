@@ -24,7 +24,7 @@ pub struct Pending {
 
 /// `n` (at most 32) random bytes, base64url.
 pub(crate) fn random_b64(n: usize) -> Result<String, String> {
-    let r: [u8; 32] = cleis_crypto::random_bytes().map_err(|e| e.to_string())?;
+    let r: [u8; 32] = seamline_crypto::random_bytes().map_err(|e| e.to_string())?;
     Ok(B64.encode(&r[..n.min(32)]))
 }
 
@@ -95,7 +95,7 @@ pub fn prepare(p: &Provider, auth: &str, token: &str, hint: &str) -> Result<Pend
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect = format!("http://127.0.0.1:{port}");
     let verifier = random_b64(32)?;
-    let challenge = B64.encode(&cleis_crypto::sha256(verifier.as_bytes()));
+    let challenge = B64.encode(&seamline_crypto::sha256(verifier.as_bytes()));
     let state = random_b64(16)?;
     let nonce = random_b64(16)?;
     let mut url = format!(

@@ -34,14 +34,20 @@ pub fn render(
     }
     app.ensure_viewer_code(window, cx);
     app.ensure_viewer_web(window, cx);
+    app.ensure_inline_web(window, cx);
     app.ensure_deck(window, cx);
     app.ensure_media(window, cx);
     app.ensure_strip(window);
     app.ensure_pdf_find(window, cx);
     app.ensure_wheel_input(window, cx);
     app.ensure_health_find(window, cx);
+    // Mockup 77c: Health shown, the items not asked about leaks yet are asked.
+    if matches!(&app.phase, crate::app::Phase::Main(s) if s.tab == crate::app::Tab::Health) {
+        app.follow_leaks(cx);
+    }
     app.ensure_library(window, cx);
     app.ensure_cal_search(window, cx);
+    app.ensure_detail_boxes(window, cx);
     app.ensure_other_vault(window, cx);
     let other_vault = super::other_vault::dialog(app, &t, cx);
     // Updates (D-74), read before the session is borrowed.
@@ -64,7 +70,10 @@ pub fn render(
     );
     let dragging = cx.has_active_drag();
     // An image's edge let go anywhere: its width kept (D-158).
-    if !dragging && matches!(&app.phase, Phase::Main(s) if s.library.files.resizing.is_some()) {
+    if !dragging
+        && matches!(&app.phase, Phase::Main(s) if s.library.files.resizing.is_some()
+            || s.library.files.resizing_h.is_some())
+    {
         app.end_img_resize(cx);
     }
     // A picture dragged sideways let go: its place kept (mockup 59l).
@@ -145,6 +154,7 @@ pub fn render(
         Tab::Activity => super::org::activity(s, &t, cx).into_any_element(),
         Tab::Settings => super::settings::page(
             s,
+            window,
             &app.autofill,
             &app.path,
             &app.cloud_hosts,
@@ -540,9 +550,10 @@ pub fn render(
         .when_some(other_vault, |d, dlg| {
             d.child(crate::ui::dialog_in("dlg-other-vault", dlg))
         })
-        .when_some(super::agenda::form_dialog(s, &t, window, cx), |d, dlg| {
-            d.child(dlg)
-        })
+        .when_some(
+            super::agenda::form_dialog(s, &t, window, false, cx),
+            |d, dlg| d.child(dlg),
+        )
         .when_some(super::outside::subscribe_dialog(s, &t, cx), |d, dlg| {
             d.child(dlg)
         })
@@ -1188,16 +1199,36 @@ pub fn folder_line(
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             let k = line_key(space);
+            let k2 = k.clone();
             this.update_prefs(
                 |p| {
-                    if !p.folded_sections.remove(&k) {
-                        p.folded_sections.insert(k);
+                    if !p.folded_sections.remove(&k2) {
+                        p.folded_sections.insert(k2);
                     }
                 },
                 cx,
             );
+            let mut close = (false, false);
             if let Some(s) = this.session() {
                 s.refilter();
+                // 13/12/2026 (user's request): the folder folded takes away the item or the
+                // contact open from it, its panel closed.
+                if s.prefs.folded_sections.contains(&k) {
+                    close.0 = s
+                        .selected
+                        .and_then(|id| s.entries.iter().find(|e| e.id == id))
+                        .is_some_and(|e| e.space == space);
+                    close.1 = s
+                        .selected_contact
+                        .and_then(|id| s.contacts.iter().find(|c| c.id == id))
+                        .is_some_and(|c| c.space == space);
+                }
+            }
+            if close.0 {
+                this.deselect(cx);
+            }
+            if close.1 {
+                this.deselect_contact(cx);
             }
         }))
         .child(div().text_color(t.text).child(name.to_owned()))
@@ -3062,7 +3093,6 @@ impl CleisApp {
                     .map(|x| x.name.clone()),
                 Some(crate::app::FolderStep::Deleted(info, _)) => Some(info.name.clone()),
                 None if step.columns.is_some() => Some(tr("columns").to_owned()),
-                None if step.types.is_some() => Some(tr("contact types").to_owned()),
                 None => None,
             },
             (n, 0) => match &step.folder {
@@ -3071,7 +3101,6 @@ impl CleisApp {
             },
             (0, n) => match &step.folder {
                 Some(crate::app::FolderStep::Deleted(info, _)) => Some(info.name.clone()),
-                _ if step.types.is_some() => Some(tr("contact types").to_owned()),
                 _ => Some(crate::i18n::plural(n, "{} contact", "{} contacts")),
             },
             _ => None,
@@ -3093,16 +3122,11 @@ impl CleisApp {
         };
         s.quiet_steps = true;
         let mut failed = None;
-        // Audit of 09/12 (bug 5): columns and contact types as they were saved.
+        // Audit of 09/12 (bug 5): columns as they were saved.
         let mut save_cols = false;
         if let Some(cols) = step.columns.take() {
             back.columns = Some(std::mem::replace(&mut s.columns, cols));
             save_cols = true;
-        }
-        let mut save_types = false;
-        if let Some(types) = step.types.take() {
-            back.types = Some(std::mem::replace(&mut s.contact_types, types));
-            save_types = true;
         }
         // A folder: made again (its contents back in it), deleted, renamed, its icon.
         let mut after_folder: Option<crate::app::FolderStep> = None;
@@ -3293,9 +3317,6 @@ impl CleisApp {
         s.refilter();
         if save_cols {
             self.save_columns(cx);
-        }
-        if save_types {
-            self.save_contact_types(cx);
         }
         match after_folder {
             Some(crate::app::FolderStep::Renamed(id, name)) => self.rename_folder_to(id, name, cx),
@@ -3596,7 +3617,7 @@ pub fn picked_bar(
             .relative()
             .child(
                 button(ids("move"), t, BtnKind::Ghost, true)
-                    .when(s.picked_move, |d| d.bg(t.surface_active))
+                    .when(s.picked_move, |d| d.bg(t.accent_soft))
                     .child(icon("folder", 13., t.text_muted))
                     .child(tr("Move to"))
                     .on_click(cx.listener(|this, _, _, cx| {

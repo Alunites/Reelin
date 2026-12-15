@@ -4,14 +4,14 @@
 //! member writing only in their own subfolder, so two computers never write the same file.
 //!
 //! Each app keeps a copy (`replica`) rebuilt from them in a fixed order (time, signing key,
-//! number) through the server's own API (`cleis_server::local`): the same checks of rights, the
-//! same results on every copy. The app talks to it as to a server (`cleis_net::Local`).
+//! number) through the server's own API (`seamline_server::local`): the same checks of rights, the
+//! same results on every copy. The app talks to it as to a server (`seamline_net::Local`).
 
 use crate::folder_store::{LocalStore, Store};
 use cleis_core::MemberId;
-use cleis_crypto::{SigningKeyPair, VerifyingKey, sha256, verify};
-use cleis_net::{Local, LocalApi, Response};
-use cleis_server::local::{Answer, Replay};
+use seamline_crypto::{SigningKeyPair, VerifyingKey, sha256, verify};
+use seamline_net::{Local, LocalApi, Response};
+use seamline_server::local::{Answer, Replay};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -110,7 +110,7 @@ pub struct Engine {
     me: Option<MemberId>,
     device: String,
     signing: SigningKeyPair,
-    app: Option<Arc<cleis_server::App>>,
+    app: Option<Arc<seamline_server::App>>,
     applied: Vec<OpKey>,
     cache: HashMap<String, OpFile>,
 }
@@ -129,7 +129,7 @@ fn answer(status: u16, error: &str, message: &str) -> Answer {
 }
 
 fn hex_key(k: &[u8; 32]) -> String {
-    cleis_crypto::hex(k)
+    seamline_crypto::hex(k)
 }
 
 impl Engine {
@@ -226,8 +226,8 @@ impl Engine {
             return Err(crate::trf!("{} already holds an organization", label));
         }
         let _ = std::fs::remove_dir_all(replica);
-        let code = cleis_server::App::init(replica, org, &[]).map_err(|e| e.to_string())?;
-        let app = cleis_server::App::open(replica).map_err(|e| e.to_string())?;
+        let code = seamline_server::App::init(replica, org, &[]).map_err(|e| e.to_string())?;
+        let app = seamline_server::App::open(replica).map_err(|e| e.to_string())?;
         let inv = cleis_core::org::Invitation::parse(&code).ok_or("no code")?;
         let mut req = cleis_core::org::JoinRequest {
             token: inv.token.to_vec(),
@@ -240,8 +240,8 @@ impl Engine {
             proof: vec![],
         };
         req.signature = signing.sign(cleis_core::org::JOIN_DOMAIN, &req.signed_bytes());
-        let seed: [u8; 32] = cleis_crypto::random_bytes().map_err(|e| e.to_string())?;
-        let a = cleis_server::local::call(
+        let seed: [u8; 32] = seamline_crypto::random_bytes().map_err(|e| e.to_string())?;
+        let a = seamline_server::local::call(
             &app,
             Replay {
                 member: None,
@@ -332,9 +332,9 @@ impl Engine {
             .store
             .read(GENESIS)?
             .ok_or_else(|| crate::trf!("No Cleis organization in {}", self.label))?;
-        std::fs::write(self.replica.join(cleis_server::DB_FILE), genesis)
+        std::fs::write(self.replica.join(seamline_server::DB_FILE), genesis)
             .map_err(|e| e.to_string())?;
-        self.app = Some(cleis_server::App::open(&self.replica).map_err(|e| e.to_string())?);
+        self.app = Some(seamline_server::App::open(&self.replica).map_err(|e| e.to_string())?);
         self.applied.clear();
         Ok(())
     }
@@ -396,7 +396,7 @@ impl Engine {
             .ok()
             .and_then(|s| s.try_into().ok())
             .unwrap_or([0; 32]);
-        cleis_server::local::call(
+        seamline_server::local::call(
             app,
             Replay {
                 member: op.member,
@@ -422,7 +422,7 @@ impl Engine {
             .max()
             .unwrap_or(0)
             + 1;
-        let seed: [u8; 32] = cleis_crypto::random_bytes().unwrap_or([0; 32]);
+        let seed: [u8; 32] = seamline_crypto::random_bytes().unwrap_or([0; 32]);
         // After the last operation applied here (another computer's clock may run ahead), so that
         // it comes after what this computer saw.
         let at = cleis_core::now().max(self.applied.last().map_or(0, |k| k.0 + 1));
@@ -480,8 +480,8 @@ impl Engine {
         let Some(app) = &self.app else {
             return answer(500, "server", "no copy");
         };
-        let seed: [u8; 32] = cleis_crypto::random_bytes().unwrap_or([0; 32]);
-        cleis_server::local::call(
+        let seed: [u8; 32] = seamline_crypto::random_bytes().unwrap_or([0; 32]);
+        seamline_server::local::call(
             app,
             Replay {
                 member: self.me,
@@ -585,10 +585,12 @@ pub fn forget(key: &str) {
 
 /// The invitation's secret parts (D-78): the code stays with the inviting app.
 pub fn new_invite_secret() -> Result<([u8; 10], cleis_core::org::InviteSecret), String> {
-    let token: [u8; 10] = cleis_crypto::random_bytes().map_err(|e| e.to_string())?;
+    let token: [u8; 10] = seamline_crypto::random_bytes().map_err(|e| e.to_string())?;
     let secret = cleis_core::org::InviteSecret {
         token_hash: sha256(&token),
-        proof_key: cleis_server::local::invite_proof(&token).verifying_key().0,
+        proof_key: seamline_server::local::invite_proof(&token)
+            .verifying_key()
+            .0,
     };
     Ok((token, secret))
 }
@@ -614,8 +616,8 @@ pub fn proven_join(
         proof: vec![],
     };
     req.signature = signing.sign(cleis_core::org::JOIN_DOMAIN, &req.signed_bytes());
-    req.proof = cleis_server::local::invite_proof(&inv.token)
-        .sign(cleis_server::local::INVITE_PROOF_DOMAIN, &account_public)
+    req.proof = seamline_server::local::invite_proof(&inv.token)
+        .sign(seamline_server::local::INVITE_PROOF_DOMAIN, &account_public)
         .to_vec();
     Ok(req)
 }
@@ -624,7 +626,7 @@ pub fn proven_join(
 mod tests {
     use super::*;
     use cleis_core::org::*;
-    use cleis_net::{Client, Trust};
+    use seamline_net::{Client, Trust};
 
     fn client(api: LocalApi) -> Client {
         let mut c = Client::new("folder", Trust::Pinned(vec![]));
@@ -641,7 +643,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("SharePoint/Example Studio");
         let lea_sign = SigningKeyPair::generate().unwrap();
-        let lea_acc = cleis_crypto::KeyPair::generate().unwrap();
+        let lea_acc = seamline_crypto::KeyPair::generate().unwrap();
         let (lea_engine, org, lea) = Engine::create(
             &folder,
             &dir.path().join("lea-replica"),
@@ -674,13 +676,13 @@ mod tests {
             )
             .unwrap();
         assert!(reply.code.is_empty(), "the code is never made by a replay");
-        let code = cleis_server::code_for(token, &[0; 32]);
+        let code = seamline_server::code_for(token, &[0; 32]);
         // The operations in the folder hold no code.
         let all: String = walk(&folder.join("ops"));
         assert!(!all.contains(&code));
 
         let hugo_sign = SigningKeyPair::generate().unwrap();
-        let hugo_acc = cleis_crypto::KeyPair::generate().unwrap();
+        let hugo_acc = seamline_crypto::KeyPair::generate().unwrap();
         let hugo_engine = Engine::open(
             &folder,
             &dir.path().join("hugo-replica"),

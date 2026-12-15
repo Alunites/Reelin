@@ -60,6 +60,8 @@ pub struct EntryEditor {
     /// The box where product keys are pasted.
     pub license_add: Option<Entity<TextareaState>>,
     pub license_sub: Option<Subscription>,
+    /// Mockup 81a: the folder list's search box, made when it first opens.
+    pub folder_search: Option<Entity<InputState>>,
     _subs: Vec<Subscription>,
 }
 
@@ -117,6 +119,8 @@ pub enum Menu {
     AddField,
     /// D-113 (mockup 50b): how one signs in, Password or a label.
     SignIn,
+    /// Mockup 81a: the folder line's list (find, move, create).
+    Folder,
 }
 
 /// The text of a box, its price period in the interface language (the parser reads both).
@@ -339,6 +343,7 @@ impl CleisApp {
                 license_shown: false,
                 license_add: None,
                 license_sub: None,
+                folder_search: None,
                 _subs: subs,
             });
         }

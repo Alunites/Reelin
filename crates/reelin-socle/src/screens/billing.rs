@@ -1180,7 +1180,7 @@ pub fn row_of(id: impl Into<SharedString>, t: &Tokens, on: bool) -> Stateful<Div
         .border_b_1()
         .border_color(t.line)
         .cursor_pointer()
-        .when(on, |d| d.bg(t.surface_active))
+        .when(on, |d| d.bg(t.accent_soft))
         .when(!on, |d| d.hover(|d| d.bg(t.surface_hover)))
 }
 

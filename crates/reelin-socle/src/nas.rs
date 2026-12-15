@@ -1,11 +1,11 @@
 //! "Server on the NAS" (D-78, mockup 36f): Cleis signs in to the NAS over SSH, finds what it
-//! runs, puts Cleis Server there and creates the organization.
+//! runs, puts Seamline Server there and creates the organization.
 //!
-//! - QNAP (QTS, QuTS hero): the Cleis Server package (.qpkg) is sent and installed with
-//!   `sh CleisServer.qpkg`; it shows in App Center and QTS starts it with the NAS. The
-//!   organization's data lives on the default volume (`CleisServer.sh data`).
-//! - Another Linux with systemd (Synology, a server): the static `cleis-server` goes to
-//!   `/usr/local/bin`, its service is installed (`cleis-server install`, a system account).
+//! - QNAP (QTS, QuTS hero): the Seamline Server package (.qpkg) is sent and installed with
+//!   `sh SeamlineServer.qpkg`; it shows in App Center and QTS starts it with the NAS. The
+//!   organization's data lives on the default volume (`SeamlineServer.sh data`).
+//! - Another Linux with systemd (Synology, a server): the static `seamline-server` goes to
+//!   `/usr/local/bin`, its service is installed (`seamline-server install`, a system account).
 //! - Otherwise: in the account's home, started now (not at boot): said to the user.
 //!
 //! Nothing is added to the NAS for Cleis (no Docker, no package manager). The password is used
@@ -19,7 +19,7 @@ use russh_sftp::client::SftpSession;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Where Cleis Server is put.
+/// Where Seamline Server is put.
 #[derive(Clone, Debug)]
 pub struct Nas {
     pub host: String,
@@ -263,15 +263,15 @@ impl Found {
     /// File to send: the QNAP package, or the static server.
     pub fn package(&self, version: &str) -> String {
         match self.system {
-            System::Qnap => format!("CleisServer_{version}_{}.qpkg", self.arch),
-            System::Mac => format!("cleis-server-macos-{}", self.arch),
-            System::Windows => "cleis-server.exe".into(),
-            _ => format!("cleis-server-{}", self.arch),
+            System::Qnap => format!("SeamlineServer_{version}_{}.qpkg", self.arch),
+            System::Mac => format!("seamline-server-macos-{}", self.arch),
+            System::Windows => "seamline-server.exe".into(),
+            _ => format!("seamline-server-{}", self.arch),
         }
     }
 }
 
-/// Port Cleis Server listens on (its default).
+/// Port Seamline Server listens on (its default).
 pub const PORT: u16 = 8443;
 
 struct Keep {
@@ -408,7 +408,7 @@ pub fn read_probe(text: &str) -> Result<(System, &'static str, bool), String> {
         "aarch64" | "arm64" => "arm_64",
         other => {
             return Err(format!(
-                "Cleis Server does not run on this processor ({other})"
+                "Seamline Server does not run on this processor ({other})"
             ));
         }
     };
@@ -443,11 +443,11 @@ pub fn probe(nas: &Nas) -> Result<Found, String> {
                         arch: "x86_64",
                         root: true,
                         host_key,
-                        data: format!(r"{}\CleisServer\data", pd.stdout.trim()),
+                        data: format!(r"{}\SeamlineServer\data", pd.stdout.trim()),
                     })
                 }
                 other => Err(format!(
-                    "Cleis Server does not run on this machine ({other})"
+                    "Seamline Server does not run on this machine ({other})"
                 )),
             };
         }
@@ -465,13 +465,13 @@ pub fn probe(nas: &Nas) -> Result<Found, String> {
                     None,
                 )
                 .await?;
-                format!("{}/.cleis-server", v.stdout.trim())
+                format!("{}/.seamline-server", v.stdout.trim())
             }
-            System::Systemd => "/var/lib/cleis-server".into(),
-            System::Mac => "/Library/Application Support/Cleis Server".into(),
+            System::Systemd => "/var/lib/seamline-server".into(),
+            System::Mac => "/Library/Application Support/Seamline Server".into(),
             _ => {
                 let h = exec(&s, "echo $HOME", None).await?;
-                format!("{}/.cleis-server/data", h.stdout.trim())
+                format!("{}/.seamline-server/data", h.stdout.trim())
             }
         };
         Ok(Found {
@@ -484,7 +484,7 @@ pub fn probe(nas: &Nas) -> Result<Found, String> {
     })
 }
 
-/// The first administrator's invitation code, in what `cleis-server init` printed.
+/// The first administrator's invitation code, in what `seamline-server init` printed.
 pub fn code_in(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
@@ -496,7 +496,7 @@ pub fn code_in(text: &str) -> Option<String> {
 /// the server. Returns the first administrator's invitation code; `step` tells the progress.
 ///
 /// D-181: with `copy`, the server file of an organization moved here takes the place of a new
-/// organization (`cleis-server restore`); nothing is printed then (an empty code).
+/// organization (`seamline-server restore`); nothing is printed then (an empty code).
 pub fn install(
     nas: &Nas,
     found: &Found,
@@ -513,13 +513,13 @@ pub fn install(
     let chosen = data.map(quote);
     runtime()?.block_on(async {
         let (s, _) = connect(nas).await?;
-        step("Sending Cleis Server");
+        step("Sending Seamline Server");
         let tmp = "/tmp/cleis-install";
         exec(&s, &format!("mkdir -p {tmp} && chmod 700 {tmp}"), None).await?;
         let file = format!("{tmp}/{}", if found.system == System::Qnap {
-            "CleisServer.qpkg"
+            "SeamlineServer.qpkg"
         } else {
-            "cleis-server"
+            "seamline-server"
         });
         {
             let ch = s.channel_open_session().await.map_err(|e| e.to_string())?;
@@ -559,56 +559,56 @@ pub fn install(
                 "set -e
 # A QPKG ends with status 10, installed or not: its start script tells.
 sh {file} >/dev/null 2>&1 || true
-[ -x /etc/init.d/CleisServer.sh ] || {{ echo 'App Center did not install Cleis Server' >&2; exit 4; }}
+[ -x /etc/init.d/SeamlineServer.sh ] || {{ echo 'App Center did not install Seamline Server' >&2; exit 4; }}
 {qnap_data}
-R=$(/sbin/getcfg CleisServer Install_Path -f /etc/config/qpkg.conf)
+R=$(/sbin/getcfg SeamlineServer Install_Path -f /etc/config/qpkg.conf)
 if [ -f \"$D/server.db\" ]; then echo 'An organization already lives on this NAS' >&2; exit 3; fi
 mkdir -p \"$D\"
-\"$R/cleis-server\" {setup}
-/etc/init.d/CleisServer.sh start
+\"$R/seamline-server\" {setup}
+/etc/init.d/SeamlineServer.sh start
 rm -rf {tmp}",
                 qnap_data = match &chosen {
-                    // Kept where the start script reads it at every start (CleisServer.sh).
+                    // Kept where the start script reads it at every start (SeamlineServer.sh).
                     Some(d) => format!(
-                        "D={d}\n/sbin/setcfg CleisServer Data \"$D\" -f /etc/config/qpkg.conf"
+                        "D={d}\n/sbin/setcfg SeamlineServer Data \"$D\" -f /etc/config/qpkg.conf"
                     ),
-                    None => "D=$(/etc/init.d/CleisServer.sh data)".into(),
+                    None => "D=$(/etc/init.d/SeamlineServer.sh data)".into(),
                 }
             ),
             System::Systemd => format!(
                 "set -e
-install -m 0755 {file} /usr/local/bin/cleis-server
+install -m 0755 {file} /usr/local/bin/seamline-server
 D={d}
 mkdir -p \"$D\"
 if [ -f \"$D/server.db\" ]; then echo 'An organization already lives on this machine' >&2; exit 3; fi
-/usr/local/bin/cleis-server {setup}
-/usr/local/bin/cleis-server install --data \"$D\"
+/usr/local/bin/seamline-server {setup}
+/usr/local/bin/seamline-server install --data \"$D\"
 rm -rf {tmp}",
-                d = chosen.clone().unwrap_or_else(|| "/var/lib/cleis-server".into())
+                d = chosen.clone().unwrap_or_else(|| "/var/lib/seamline-server".into())
             ),
             System::Mac => format!(
                 "set -e
 mkdir -p /usr/local/bin
-install -m 0755 {file} /usr/local/bin/cleis-server
+install -m 0755 {file} /usr/local/bin/seamline-server
 D={d}
 if [ -f \"$D/server.db\" ]; then echo 'An organization already lives on this Mac' >&2; exit 3; fi
 mkdir -p \"$D\"
-/usr/local/bin/cleis-server {setup}
-/usr/local/bin/cleis-server install --data \"$D\"
+/usr/local/bin/seamline-server {setup}
+/usr/local/bin/seamline-server install --data \"$D\"
 rm -rf {tmp}",
                 d = chosen
                     .clone()
-                    .unwrap_or_else(|| "'/Library/Application Support/Cleis Server'".into())
+                    .unwrap_or_else(|| "'/Library/Application Support/Seamline Server'".into())
             ),
             System::Windows => String::new(),
             System::Plain => format!(
                 "set -e
-B=\"${{CLEIS_SERVER_HOME:-$HOME/.cleis-server}}\"; D={d}
+B=\"${{SEAMLINE_SERVER_HOME:-$HOME/.seamline-server}}\"; D={d}
 mkdir -p \"$B\" \"$D\"
-install -m 0755 {file} \"$B/cleis-server\"
+install -m 0755 {file} \"$B/seamline-server\"
 if [ -f \"$D/server.db\" ]; then echo 'An organization already lives on this machine' >&2; exit 3; fi
-\"$B/cleis-server\" {setup}
-nohup \"$B/cleis-server\" run --data \"$D\" >\"$B/cleis-server.log\" 2>&1 </dev/null &
+\"$B/seamline-server\" {setup}
+nohup \"$B/seamline-server\" run --data \"$D\" >\"$B/seamline-server.log\" 2>&1 </dev/null &
 echo $! >\"$B/pid\"
 rm -rf {tmp}",
                 d = chosen.clone().unwrap_or_else(|| "\"$B/data\"".into())
@@ -639,7 +639,7 @@ fn cmd_quote(s: &str) -> String {
     format!("\"{}\"", s.replace(['"', '%', '^', '&', '|', '<', '>'], ""))
 }
 
-/// Windows (mockup 60b): the program sent to `%ProgramData%\\CleisServer` over SFTP, the
+/// Windows (mockup 60b): the program sent to `%ProgramData%\\SeamlineServer` over SFTP, the
 /// organization created there and the service installed (an administrator's account: its SSH
 /// session is elevated).
 fn install_windows(
@@ -652,15 +652,15 @@ fn install_windows(
 ) -> Result<String, String> {
     runtime()?.block_on(async {
         let (s, _) = connect(nas).await?;
-        step("Sending Cleis Server");
-        let base = r"%ProgramData%\CleisServer";
+        step("Sending Seamline Server");
+        let base = r"%ProgramData%\SeamlineServer";
         let mk = exec(&s, &format!(r#"cmd /c if not exist "{base}" mkdir "{base}""#), None).await?;
         if mk.status != 0 {
             return Err(mk.stderr.trim().to_owned());
         }
         let root = exec(&s, "echo %ProgramData%", None).await?;
         let pd = root.stdout.trim().replace('\\', "/");
-        let dir = format!("/{pd}/CleisServer");
+        let dir = format!("/{pd}/SeamlineServer");
         {
             let ch = s.channel_open_session().await.map_err(|e| e.to_string())?;
             ch.request_subsystem(true, "sftp")
@@ -671,9 +671,9 @@ fn install_windows(
                 .map_err(|e| format!("SFTP: {e}"))?;
             use tokio::io::AsyncWriteExt;
             let mut f = sftp
-                .create(format!("{dir}/cleis-server.exe"))
+                .create(format!("{dir}/seamline-server.exe"))
                 .await
-                .map_err(|e| format!("cleis-server.exe: {e}"))?;
+                .map_err(|e| format!("seamline-server.exe: {e}"))?;
             f.write_all(package).await.map_err(|e| e.to_string())?;
             f.shutdown().await.map_err(|e| e.to_string())?;
             if let Some(db) = copy {
@@ -699,7 +699,7 @@ fn install_windows(
             ),
         };
         let script = format!(
-            r#"cmd /c if exist "{data}\server.db" (echo An organization already lives on this machine 1>&2 & exit 3) else ("{base}\cleis-server.exe" {setup} && "{base}\cleis-server.exe" install --data "{data}")"#
+            r#"cmd /c if exist "{data}\server.db" (echo An organization already lives on this machine 1>&2 & exit 3) else ("{base}\seamline-server.exe" {setup} && "{base}\seamline-server.exe" install --data "{data}")"#
         );
         let out = exec(&s, &script, None).await?;
         if out.status != 0 {
@@ -739,8 +739,9 @@ pub fn package_bytes(file: &str) -> Result<Vec<u8>, String> {
     if let Some(p) = local {
         return std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()));
     }
-    let version = env!("CARGO_PKG_VERSION");
-    let base = format!("https://github.com/matv-studio/Cleis/releases/download/v{version}/");
+    // D-257: the server archive of the Seamline version this app was built with.
+    let version = seamline_server::VERSION;
+    let base = format!("{}/download/v{version}/", seamline_server::RELEASES);
     if let Ok(sums) = crate::update::download(&format!("{base}SHA256SUMS")) {
         let sums = String::from_utf8_lossy(&sums);
         let (name, line) = archive_in(&sums, version).ok_or("no server archive in this version")?;
@@ -768,9 +769,9 @@ fn server_dirs(exe_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// The server archive of `version` in a `SHA256SUMS` file (`<hex>  <name>` lines): its name and
-/// its line (D-108: `Cleis-Server-<version>-<commit>.zip`).
+/// its line (D-108: `Seamline-Server-<version>-<commit>.zip`).
 fn archive_in<'a>(sums: &'a str, version: &str) -> Option<(&'a str, &'a str)> {
-    let prefix = format!("Cleis-Server-{version}-");
+    let prefix = format!("Seamline-Server-{version}-");
     sums.lines().find_map(|line| {
         let name = line.split_whitespace().nth(1)?.trim_start_matches('*');
         (name.starts_with(&prefix) && name.ends_with(".zip") && !name.contains('/'))
@@ -780,15 +781,15 @@ fn archive_in<'a>(sums: &'a str, version: &str) -> Option<(&'a str, &'a str)> {
 
 /// Where a file to send (`Found::package`) sits in the server archive, under its top folder.
 fn archive_entry(file: &str) -> Option<String> {
-    if file.starts_with("CleisServer_") && file.ends_with(".qpkg") && !file.contains('/') {
+    if file.starts_with("SeamlineServer_") && file.ends_with(".qpkg") && !file.contains('/') {
         return Some(format!("qnap/{file}"));
     }
     match file {
-        "cleis-server-x86_64" => Some("linux-x64/cleis-server".into()),
-        "cleis-server-arm_64" => Some("linux-arm64/cleis-server".into()),
-        "cleis-server-macos-x86_64" => Some("macos-x64/cleis-server".into()),
-        "cleis-server-macos-arm_64" => Some("macos-arm64/cleis-server".into()),
-        "cleis-server.exe" => Some("windows-x64/cleis-server.exe".into()),
+        "seamline-server-x86_64" => Some("linux-x64/seamline-server".into()),
+        "seamline-server-arm_64" => Some("linux-arm64/seamline-server".into()),
+        "seamline-server-macos-x86_64" => Some("macos-x64/seamline-server".into()),
+        "seamline-server-macos-arm_64" => Some("macos-arm64/seamline-server".into()),
+        "seamline-server.exe" => Some("windows-x64/seamline-server.exe".into()),
         _ => None,
     }
 }
@@ -842,10 +843,10 @@ mod tests {
             host_key: String::new(),
             data: String::new(),
         };
-        assert_eq!(mac.package("0.3.8"), "cleis-server-macos-arm_64");
+        assert_eq!(mac.package("0.3.8"), "seamline-server-macos-arm_64");
         assert_eq!(
             archive_entry(&mac.package("0.3.8")).as_deref(),
-            Some("macos-arm64/cleis-server")
+            Some("macos-arm64/seamline-server")
         );
         let win = Found {
             system: System::Windows,
@@ -853,7 +854,7 @@ mod tests {
         };
         assert_eq!(
             archive_entry(&win.package("0.3.8")).as_deref(),
-            Some("windows-x64/cleis-server.exe")
+            Some("windows-x64/seamline-server.exe")
         );
         assert_eq!(cmd_quote("Studio \"A\" & B"), "\"Studio A  B\"");
     }
@@ -888,13 +889,13 @@ mod tests {
     #[test]
     fn server_archive_is_found_in_the_sums() {
         let sums = "aa11  Cleis-0.2.5-abc1234-windows-x64-setup.exe\n\
-                    bb22  Cleis-Server-0.2.5-abc1234.zip\n\
-                    cc33  Cleis-Server-0.2.6-abc1234.zip\n";
+                    bb22  Seamline-Server-0.2.5-abc1234.zip\n\
+                    cc33  Seamline-Server-0.2.6-abc1234.zip\n";
         let (name, line) = archive_in(sums, "0.2.5").unwrap();
-        assert_eq!(name, "Cleis-Server-0.2.5-abc1234.zip");
+        assert_eq!(name, "Seamline-Server-0.2.5-abc1234.zip");
         assert!(line.starts_with("bb22"));
         assert!(archive_in(sums, "0.2.4").is_none());
-        assert!(archive_in("dd44  ../Cleis-Server-0.2.5-x.zip\n", "0.2.5").is_none());
+        assert!(archive_in("dd44  ../Seamline-Server-0.2.5-x.zip\n", "0.2.5").is_none());
     }
 
     #[test]
@@ -908,44 +909,47 @@ mod tests {
         };
         assert_eq!(
             archive_entry(&q.package("0.2.5")).unwrap(),
-            "qnap/CleisServer_0.2.5_arm_64.qpkg"
+            "qnap/SeamlineServer_0.2.5_arm_64.qpkg"
         );
         assert_eq!(
-            archive_entry("cleis-server-x86_64").unwrap(),
-            "linux-x64/cleis-server"
+            archive_entry("seamline-server-x86_64").unwrap(),
+            "linux-x64/seamline-server"
         );
         assert_eq!(
-            archive_entry("cleis-server-arm_64").unwrap(),
-            "linux-arm64/cleis-server"
+            archive_entry("seamline-server-arm_64").unwrap(),
+            "linux-arm64/seamline-server"
         );
-        assert!(archive_entry("../cleis-server").is_none());
-        assert!(archive_entry("CleisServer_../x.qpkg").is_none());
+        assert!(archive_entry("../seamline-server").is_none());
+        assert!(archive_entry("SeamlineServer_../x.qpkg").is_none());
     }
 
     #[test]
     fn a_file_comes_out_of_the_archive() {
         let zip = archive(&[
-            ("Cleis-Server-0.2.5-abc1234/README.md", b"guide"),
+            ("Seamline-Server-0.2.5-abc1234/README.md", b"guide"),
             (
-                "Cleis-Server-0.2.5-abc1234/linux-x64/cleis-server",
+                "Seamline-Server-0.2.5-abc1234/linux-x64/seamline-server",
                 b"x64 server",
             ),
             (
-                "Cleis-Server-0.2.5-abc1234/qnap/CleisServer_0.2.5_x86_64.qpkg",
+                "Seamline-Server-0.2.5-abc1234/qnap/SeamlineServer_0.2.5_x86_64.qpkg",
                 b"qpkg",
             ),
-            ("elsewhere/deeper/linux-arm64/cleis-server", b"not this one"),
+            (
+                "elsewhere/deeper/linux-arm64/seamline-server",
+                b"not this one",
+            ),
         ]);
         assert_eq!(
-            extract(&zip, "linux-x64/cleis-server").unwrap(),
+            extract(&zip, "linux-x64/seamline-server").unwrap(),
             b"x64 server"
         );
         assert_eq!(
-            extract(&zip, "qnap/CleisServer_0.2.5_x86_64.qpkg").unwrap(),
+            extract(&zip, "qnap/SeamlineServer_0.2.5_x86_64.qpkg").unwrap(),
             b"qpkg"
         );
-        assert!(extract(&zip, "linux-arm64/cleis-server").is_err());
-        assert!(extract(b"not a zip", "linux-x64/cleis-server").is_err());
+        assert!(extract(&zip, "linux-arm64/seamline-server").is_err());
+        assert!(extract(b"not a zip", "linux-x64/seamline-server").is_err());
     }
 
     #[test]
@@ -974,12 +978,12 @@ mod tests {
             host_key: String::new(),
             data: String::new(),
         };
-        assert_eq!(f.package("0.2.2"), "CleisServer_0.2.2_x86_64.qpkg");
+        assert_eq!(f.package("0.2.2"), "SeamlineServer_0.2.2_x86_64.qpkg");
         assert_eq!(quote("L'atelier"), r"'L'\''atelier'");
     }
 
     /// Against a real OpenSSH server on 127.0.0.1 (skipped without one, or without a built
-    /// `cleis-server`): the probe, then the "plain" way, which needs neither root nor systemd.
+    /// `seamline-server`): the probe, then the "plain" way, which needs neither root nor systemd.
     #[test]
     fn openssh_plain_install() {
         use std::process::{Command, Stdio};
@@ -992,7 +996,7 @@ mod tests {
         };
         let sshd = std::path::Path::new("/usr/sbin/sshd");
         let Some(server) = crate::host::server_exe() else {
-            return skip("cleis-server is not built");
+            return skip("seamline-server is not built");
         };
         if !sshd.exists() {
             return skip("no OpenSSH server");
@@ -1019,7 +1023,7 @@ mod tests {
         std::fs::write(
             &cfg,
             format!(
-                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nPidFile {}\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\nSubsystem sftp internal-sftp\nSetEnv CLEIS_SERVER_HOME={}\n",
+                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nPidFile {}\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\nSubsystem sftp internal-sftp\nSetEnv SEAMLINE_SERVER_HOME={}\n",
                 d.join("host").display(),
                 d.join("user.pub").display(),
                 d.join("sshd.pid").display(),

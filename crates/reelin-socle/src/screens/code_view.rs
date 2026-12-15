@@ -382,6 +382,105 @@ impl CleisApp {
     }
 }
 
+impl CleisApp {
+    /// 14/12/2026: the HTML preview windows of the page shown follow their web view: made
+    /// over the window's page part once it is whole in the page (a task, D-222), placed again
+    /// at each drawing, hidden while cut by the scrolling, under a menu, a dialog or the
+    /// viewer, gone with the window. The page's scrolling draws again (`on_scroll`).
+    pub fn ensure_inline_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = crate::theme::tokens(cx).mode == Mode::Dark;
+        let Some(s) = self.session() else { return };
+        let drawn: std::collections::HashMap<_, _> =
+            std::mem::take(&mut *s.library.files.inline_places.borrow_mut());
+        s.library
+            .files
+            .inline_webs
+            .retain(|k, w| drawn.get(k).is_some_and(|(f, _)| *f == w.file));
+        if drawn.is_empty() {
+            return;
+        }
+        let view = s.library.page_scroll.bounds();
+        let covered = super::ctx::menu_open(s)
+            || s.confirm.is_some()
+            || s.library.files.viewer.is_some()
+            || s.library.files.closing.is_some()
+            || s.tab != crate::app::Tab::Library;
+        // A side handle of the window stays Cleis' own (10 px at its left and right).
+        const EDGE: f32 = 10.;
+        for (bid, (file, b)) in drawn {
+            let place = cleis_webview::Place {
+                x: f32::from(b.origin.x) + EDGE,
+                y: f32::from(b.origin.y),
+                w: (f32::from(b.size.width) - 2. * EDGE).max(1.),
+                h: f32::from(b.size.height),
+            };
+            let whole = b.origin.y >= view.origin.y
+                && b.origin.y + b.size.height <= view.origin.y + view.size.height
+                && b.size.height > px(1.);
+            let show = whole && !covered;
+            if let Some(w) = s.library.files.inline_webs.get_mut(&bid) {
+                if w.place != place {
+                    w.place = place;
+                    w.page.place(place);
+                }
+                if w.shown != show {
+                    w.shown = show;
+                    w.page.show(show);
+                    cx.notify();
+                }
+                continue;
+            }
+            if !show || s.library.files.inline_making.contains(&bid) {
+                continue;
+            }
+            let Some(html) = super::lib_files::preview_text(s, file, cx) else {
+                continue;
+            };
+            if html.len() > cleis_webview::MAX_HTML {
+                continue;
+            }
+            let Some(parent) = cleis_webview::Parent::of(window) else {
+                s.library.files.web_failed.set(true);
+                return;
+            };
+            s.library.files.inline_making.insert(bid.clone());
+            cx.spawn(async move |this, cx| {
+                let made = cleis_webview::Page::new(
+                    &parent,
+                    &html,
+                    place,
+                    dark,
+                    cleis_webview::open_in_browser,
+                );
+                this.update(cx, |this, cx| {
+                    let Some(s) = this.session() else { return };
+                    s.library.files.inline_making.remove(&bid);
+                    match made {
+                        Ok(page) => {
+                            s.library.files.inline_webs.insert(
+                                bid,
+                                WebPage {
+                                    file,
+                                    page,
+                                    place,
+                                    shown: true,
+                                },
+                            );
+                        }
+                        Err(e) => {
+                            s.library.files.web_failed.set(true);
+                            s.toast = Some(crate::trf!("Shown without its scripts: {}", e).into());
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+}
+
 /// An HTML page drawn by Cleis itself (no web view: Linux, a page too large, or refused): its
 /// head, styles and scripts left out; with scripts, a line says so and opens it in the
 /// browser.

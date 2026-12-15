@@ -113,6 +113,12 @@ impl CleisApp {
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
+        // 14/12/2026: only the installed app (`Cleis.exe`, `Cleis.app/Contents/MacOS/Cleis`)
+        // registers itself. A test run by the PC's CI runner under the user's account had put
+        // its own program in the login items, so Cleis no longer started with the session.
+        if !installed_program(&exe) {
+            return;
+        }
         if let Err(e) = cleis_autofill::set_open_at_login(on, &exe, &["--background"])
             && let Some(s) = self.session()
         {
@@ -200,5 +206,29 @@ pub fn ns_view_of(window: &Window) -> Option<usize> {
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::AppKit(h)) => Some(h.ns_view.as_ptr() as usize),
         _ => None,
+    }
+}
+
+/// Whether `exe` is the installed app (its program is named `Cleis`), not a build from cargo
+/// (`cleis`) or a test program.
+pub fn installed_program(exe: &std::path::Path) -> bool {
+    exe.file_stem().and_then(|s| s.to_str()) == Some("Cleis")
+}
+
+#[cfg(test)]
+mod login_tests {
+    #[test]
+    fn only_the_installed_app_starts_with_the_session() {
+        use std::path::Path;
+        assert!(super::installed_program(Path::new(
+            "C:/Program Files/Cleis/Cleis.exe"
+        )));
+        assert!(super::installed_program(Path::new(
+            "/Applications/Cleis.app/Contents/MacOS/Cleis"
+        )));
+        assert!(!super::installed_program(Path::new("target/debug/cleis")));
+        assert!(!super::installed_program(Path::new(
+            "C:/actions-runner/_work/Cleis/Cleis/target/debug/build/cleis-app/x/out/e2e-x.exe"
+        )));
     }
 }

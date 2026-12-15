@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn org_key_reads_back_from_its_sheet() {
-        let kp = cleis_crypto::KeyPair::generate().unwrap();
+        let kp = seamline_crypto::KeyPair::generate().unwrap();
         let pdf = org_recovery_sheet(&OrgSheet {
             org: "Example Studio".into(),
             key: crate::org::recovery_text(&kp),

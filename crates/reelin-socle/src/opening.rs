@@ -5,7 +5,7 @@
 //!   kept in that file; only the user, through the prompt, gets the signature;
 //! - nothing: a random key, sealed by DPAPI for the Windows account;
 //! - a PIN (mockups 37e-37h, D-82): Argon2id of the PIN with a secret of this computer sealed by
-//!   DPAPI (`cleis_crypto::derive_pin_key`); after `max_tries` wrong PINs in a row the file is
+//!   DPAPI (`seamline_crypto::derive_pin_key`); after `max_tries` wrong PINs in a row the file is
 //!   removed and the master password (or the recovery key) is needed again.
 
 use cleis_store::{LockedVault, StoreError, Vault};
@@ -50,7 +50,7 @@ struct LocalFile {
     #[serde(default)]
     salt: Vec<u8>,
     #[serde(default)]
-    kdf: Option<cleis_crypto::KdfParams>,
+    kdf: Option<seamline_crypto::KdfParams>,
     #[serde(default)]
     pin_len: usize,
     #[serde(default)]
@@ -193,7 +193,7 @@ pub fn hello_check() -> Result<(), String> {
         }
         return Err(hello_tip(false).into());
     }
-    let challenge: [u8; 32] = cleis_crypto::random_bytes().map_err(|e| e.to_string())?;
+    let challenge: [u8; 32] = seamline_crypto::random_bytes().map_err(|e| e.to_string())?;
     cleis_autofill::unlock::hello_sign("Cleis organization access", &challenge).map(|_| ())
 }
 
@@ -204,12 +204,12 @@ pub fn hello_key(challenge: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
         return f(challenge);
     }
     let sig = Zeroizing::new(cleis_autofill::unlock::hello_sign(HELLO_KEY, challenge)?);
-    Ok(Zeroizing::new(cleis_crypto::sha256(&sig)))
+    Ok(Zeroizing::new(seamline_crypto::sha256(&sig)))
 }
 
 /// A new challenge for Windows Hello.
 pub fn new_challenge() -> Vec<u8> {
-    cleis_crypto::random_bytes::<32>()
+    seamline_crypto::random_bytes::<32>()
         .map(|b| b.to_vec())
         .unwrap_or_default()
 }
@@ -263,7 +263,7 @@ pub fn set_hello(path: &Path, v: &Vault, challenge: Vec<u8>, key: &[u8; 32]) -> 
 /// Nothing to type on this computer from now on.
 pub fn set_nothing(path: &Path, v: &Vault) -> Result<(), String> {
     let key: Zeroizing<[u8; 32]> =
-        Zeroizing::new(cleis_crypto::random_bytes().map_err(|e| e.to_string())?);
+        Zeroizing::new(seamline_crypto::random_bytes().map_err(|e| e.to_string())?);
     let sealed = v.seal_for_device(&key).map_err(|e| e.to_string())?;
     let protected = cleis_autofill::unlock::protect(&*key)?;
     write(
@@ -310,7 +310,7 @@ pub fn keep_start(vault: &Path, v: &Vault, on: bool) -> Result<(), String> {
     let mut f = f.unwrap_or_else(|| LocalFile::empty(Mode::Password));
     if on {
         let key: Zeroizing<[u8; 32]> =
-            Zeroizing::new(cleis_crypto::random_bytes().map_err(|e| e.to_string())?);
+            Zeroizing::new(seamline_crypto::random_bytes().map_err(|e| e.to_string())?);
         f.start_sealed = v.seal_for_device(&key).map_err(|e| e.to_string())?;
         f.start_key = cleis_autofill::unlock::protect(&*key)?;
     } else {
@@ -340,11 +340,11 @@ pub fn open_start(path: &Path) -> Result<Vault, String> {
 }
 
 /// Costs of the PIN's Argon2id: the vault's defaults (about half a second), cheap in tests.
-fn pin_kdf() -> cleis_crypto::KdfParams {
+fn pin_kdf() -> seamline_crypto::KdfParams {
     if cfg!(test) || cfg!(debug_assertions) && std::env::var_os("CLEIS_FAST_KDF").is_some() {
-        cleis_crypto::KdfParams::insecure_for_tests()
+        seamline_crypto::KdfParams::insecure_for_tests()
     } else {
-        cleis_crypto::KdfParams::default()
+        seamline_crypto::KdfParams::default()
     }
 }
 
@@ -352,7 +352,7 @@ fn pin_key(
     pin: &str,
     salt: &[u8],
     protected: &[u8],
-    kdf: cleis_crypto::KdfParams,
+    kdf: seamline_crypto::KdfParams,
 ) -> Result<Zeroizing<[u8; 32]>, String> {
     let salt: [u8; 16] = salt
         .try_into()
@@ -363,7 +363,7 @@ fn pin_key(
             .try_into()
             .map_err(|_| "This computer's key is damaged".to_string())?,
     );
-    cleis_crypto::derive_pin_key(pin, &salt, &secret, kdf).map_err(|e| e.to_string())
+    seamline_crypto::derive_pin_key(pin, &salt, &secret, kdf).map_err(|e| e.to_string())
 }
 
 /// A new PIN, its key made (the slow part, any thread): written by `finish_pin`.
@@ -378,8 +378,8 @@ pub fn prepare_pin(pin: &str, len: usize, max_tries: u8) -> Result<PreparedPin, 
         return Err(format!("The PIN has {len} digits"));
     }
     let secret: Zeroizing<[u8; 32]> =
-        Zeroizing::new(cleis_crypto::random_bytes().map_err(|e| e.to_string())?);
-    let salt: [u8; 16] = cleis_crypto::random_bytes().map_err(|e| e.to_string())?;
+        Zeroizing::new(seamline_crypto::random_bytes().map_err(|e| e.to_string())?);
+    let salt: [u8; 16] = seamline_crypto::random_bytes().map_err(|e| e.to_string())?;
     let protected = cleis_autofill::unlock::protect(&*secret)?;
     let kdf = pin_kdf();
     let key = pin_key(pin, &salt, &protected, kdf)?;
@@ -515,7 +515,12 @@ mod tests {
     fn nothing_opens_and_forget_removes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v.cleis");
-        let v = Vault::create(&path, "pw", cleis_crypto::KdfParams::insecure_for_tests()).unwrap();
+        let v = Vault::create(
+            &path,
+            "pw",
+            seamline_crypto::KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
         let home = v.home_space();
         assert_eq!(mode(&path), Mode::Password);
         let r = set_nothing(&path, &v);
@@ -537,7 +542,12 @@ mod tests {
     fn start_key_opens_and_follows_the_setting() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v.cleis");
-        let v = Vault::create(&path, "pw", cleis_crypto::KdfParams::insecure_for_tests()).unwrap();
+        let v = Vault::create(
+            &path,
+            "pw",
+            seamline_crypto::KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
         let home = v.home_space();
         assert!(!has_start(&path));
         let r = keep_start(&path, &v, true);
@@ -562,7 +572,12 @@ mod tests {
     fn pin_opens_counts_and_locks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v.cleis");
-        let v = Vault::create(&path, "pw", cleis_crypto::KdfParams::insecure_for_tests()).unwrap();
+        let v = Vault::create(
+            &path,
+            "pw",
+            seamline_crypto::KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
         let home = v.home_space();
         assert!(set_pin(&path, &v, "12345", 6, 3).is_err(), "length checked");
         assert!(set_pin(&path, &v, "12a456", 6, 3).is_err(), "digits only");
@@ -590,7 +605,12 @@ mod tests {
     fn hello_needs_its_key() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v.cleis");
-        let v = Vault::create(&path, "pw", cleis_crypto::KdfParams::insecure_for_tests()).unwrap();
+        let v = Vault::create(
+            &path,
+            "pw",
+            seamline_crypto::KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
         // The key Windows Hello would give, as a stand-in.
         let key = [9u8; 32];
         set_hello(&path, &v, new_challenge(), &key).unwrap();

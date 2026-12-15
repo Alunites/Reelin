@@ -99,7 +99,7 @@ pub fn shared_of(s: &Session, key: &str) -> Option<Shared> {
 /// An item's id on the other side: the same bits turned by the shared sync's id, so both sides
 /// find each other's copy without a table (and turning twice gives the id back).
 pub fn pair(id: uuid::Uuid, org: uuid::Uuid) -> uuid::Uuid {
-    let mask = cleis_crypto::sha256(org.as_bytes());
+    let mask = seamline_crypto::sha256(org.as_bytes());
     let mut b = *id.as_bytes();
     for (i, x) in b.iter_mut().enumerate() {
         // The version and variant bits stay.
@@ -990,7 +990,7 @@ fn file_bytes(s: &Session, id: PageId, info: &cleis_core::library::FileInfo) -> 
         let key = s.vault.blob_key(space).ok()?;
         all.extend(key.open(id, n, &sealed).ok()?);
     }
-    let hex = data_encoding::HEXLOWER.encode(&cleis_crypto::sha256(&all));
+    let hex = data_encoding::HEXLOWER.encode(&seamline_crypto::sha256(&all));
     (hex == info.hash).then_some(all)
 }
 

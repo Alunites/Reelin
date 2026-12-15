@@ -502,6 +502,14 @@ impl CleisApp {
                     "Delete",
                 )
             }
+            A::StopMainSync => (
+                tr("Stop syncing your private data here?").to_owned(),
+                crate::trf!(
+                    "This vault stays on this computer; the copy kept in {} is not erased (Settings › Sync & backups erases it). Another computer no longer receives your changes.",
+                    tr(s.sync.provider.name())
+                ),
+                "Stop",
+            ),
             A::ErasePlace => {
                 let key = s.place_to_erase.clone().unwrap_or_default();
                 let (name, github) = if key == "main" {
@@ -583,6 +591,7 @@ impl CleisApp {
                     self.disconnect_account(pv, &acc, cx)
                 }
             }
+            ConfirmAction::StopMainSync => self.disconnect_sync(cx),
             ConfirmAction::ErasePlace => {
                 if let Some(k) = s.place_to_erase.take() {
                     self.erase_place(&k, cx);

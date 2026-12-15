@@ -11,12 +11,12 @@ use crate::app::{CleisApp, Phase, Session};
 use crate::i18n::tr;
 use cleis_core::org::*;
 use cleis_core::{Entry, MemberId, SpaceId};
-use cleis_crypto::{KeyPair, PublicKey, SigningKeyPair, SymmetricKey, hex, wrap_key};
-use cleis_net::{Client, NetError, Trust};
 use cleis_store::{EncryptionMode, SpaceInfo, SpaceKind};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString};
+use seamline_crypto::{KeyPair, PublicKey, SigningKeyPair, SymmetricKey, hex, wrap_key};
+use seamline_net::{Client, NetError, Trust};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -295,7 +295,7 @@ pub fn folder_api(
     f: &FolderSpec,
     device: &str,
     signing: &Zeroizing<[u8; 32]>,
-) -> Result<cleis_net::LocalApi, NetError> {
+) -> Result<seamline_net::LocalApi, NetError> {
     if let Some(api) = crate::folder_org::api_of(&f.key) {
         return Ok(api);
     }
@@ -894,7 +894,7 @@ impl OrgSession {
         let plain = [self.org_key.as_ref(), self.super_key.as_ref()]
             .into_iter()
             .flatten()
-            .find_map(|k| cleis_crypto::open_from(k, DETAIL_CONTEXT, d).ok())?;
+            .find_map(|k| seamline_crypto::open_from(k, DETAIL_CONTEXT, d).ok())?;
         serde_json::from_slice(&plain).ok()
     }
 
@@ -908,13 +908,13 @@ impl OrgSession {
     /// Opens a space key through the organization key (admins, Standard spaces).
     pub fn key_via_org(&self, space: &SpaceView) -> Option<SymmetricKey> {
         let k = self.org_key.as_ref()?;
-        cleis_crypto::unwrap_key(k, space.org_wrapped.as_ref()?, space.id.0.as_bytes()).ok()
+        seamline_crypto::unwrap_key(k, space.org_wrapped.as_ref()?, space.id.0.as_bytes()).ok()
     }
 
     /// D-207: a reserved space without an owner, through the Super Admin key.
     pub fn key_via_escrow(&self, space: &SpaceView) -> Option<SymmetricKey> {
         let k = self.super_key.as_ref()?;
-        cleis_crypto::unwrap_key(
+        seamline_crypto::unwrap_key(
             k,
             space.escrow.as_ref()?,
             &cleis_core::org::escrow_context(space.id),
@@ -1131,7 +1131,7 @@ impl CleisApp {
         let email = self.creator_email(cx);
         let Some(exe) = crate::host::server_exe() else {
             if let Some(s) = self.session() {
-                s.join.error = Some("cleis-server is not beside Cleis".into());
+                s.join.error = Some("seamline-server is not beside Cleis".into());
             }
             cx.notify();
             return;
@@ -1395,8 +1395,8 @@ impl CleisApp {
                 let _ = tx.send_blocking(NasEvent::Step("Looking at the machine"));
                 let found = crate::nas::probe(&nas)?;
                 let _ = tx.send_blocking(NasEvent::Found(found.clone()));
-                let _ = tx.send_blocking(NasEvent::Step("Getting Cleis Server"));
-                let file = found.package(env!("CARGO_PKG_VERSION"));
+                let _ = tx.send_blocking(NasEvent::Step("Getting Seamline Server"));
+                let file = found.package(seamline_server::VERSION);
                 let bytes = crate::nas::package_bytes(&file)?;
                 let code = crate::nas::install(
                     &nas,
@@ -2585,7 +2585,7 @@ impl CleisApp {
             match crate::folder_org::new_invite_secret() {
                 Ok((token, secret)) => {
                     req.secret = Some(secret);
-                    made = Some(cleis_server::code_for(token, &[0; 32]));
+                    made = Some(seamline_server::code_for(token, &[0; 32]));
                 }
                 Err(e) => {
                     self.toast(e, cx);
@@ -2918,7 +2918,7 @@ impl CleisApp {
         let Some(key) = self.active_org_key() else {
             return;
         };
-        let task = cx.background_spawn(async move { cleis_server::new_access_secret(&secret) });
+        let task = cx.background_spawn(async move { seamline_server::new_access_secret(&secret) });
         cx.spawn(async move |this, cx| {
             let digest = task.await;
             this.update(cx, |app, cx| {
@@ -3006,9 +3006,10 @@ impl CleisApp {
             // Shared folder (D-78): the new code is made here.
             let (secret, made) = if address == FOLDER {
                 match crate::folder_org::new_invite_secret() {
-                    Ok((token, secret)) => {
-                        (Some(secret), Some(cleis_server::code_for(token, &[0; 32])))
-                    }
+                    Ok((token, secret)) => (
+                        Some(secret),
+                        Some(seamline_server::code_for(token, &[0; 32])),
+                    ),
                     Err(e) => {
                         self.toast(e, cx);
                         return;
@@ -3242,6 +3243,7 @@ impl CleisApp {
             calendar,
             admin,
             billing,
+            app: None,
         };
         // "Uncategorized" and the calendar are everyone's: the key wrapped for each member
         // right away.
@@ -3551,7 +3553,7 @@ impl CleisApp {
             let Some(k) = sv
                 .recovery_wrapped
                 .as_ref()
-                .and_then(|w| cleis_crypto::unwrap_key(&kp, w, sv.id.0.as_bytes()).ok())
+                .and_then(|w| seamline_crypto::unwrap_key(&kp, w, sv.id.0.as_bytes()).ok())
             else {
                 continue;
             };
@@ -3643,7 +3645,7 @@ impl CleisApp {
                 field: String::new(),
             })
             .ok()?;
-            cleis_crypto::seal_to(&PublicKey(p), DETAIL_CONTEXT, &d).ok()
+            seamline_crypto::seal_to(&PublicKey(p), DETAIL_CONTEXT, &d).ok()
         });
         let req = Report {
             action,
@@ -3705,7 +3707,7 @@ impl CleisApp {
                     field: field.to_owned(),
                 })
                 .ok()?;
-                cleis_crypto::seal_to(&PublicKey(p), DETAIL_CONTEXT, &d).ok()
+                seamline_crypto::seal_to(&PublicKey(p), DETAIL_CONTEXT, &d).ok()
             });
         let req = Report {
             action,
@@ -3868,7 +3870,7 @@ impl CleisApp {
                 .send("GET", "/v1/backup", None)
                 .map_err(|e| e.to_string())?;
             let sealed =
-                cleis_crypto::seal(&key, BACKUP_CONTEXT, &bytes).map_err(|e| e.to_string())?;
+                seamline_crypto::seal(&key, BACKUP_CONTEXT, &bytes).map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let name = format!(
                 "server-{}.cleisorg",
@@ -4021,7 +4023,7 @@ fn backup_key(vault: &cleis_store::Vault) -> Result<SymmetricKey, String> {
 
 fn open_backup(key: &SymmetricKey, path: &Path) -> Result<Vec<u8>, String> {
     let sealed = std::fs::read(path).map_err(|e| e.to_string())?;
-    let bytes = cleis_crypto::open(key, BACKUP_CONTEXT, &sealed)
+    let bytes = seamline_crypto::open(key, BACKUP_CONTEXT, &sealed)
         .map_err(|_| tr("wrong backup key").to_owned())?;
     if !bytes.starts_with(b"SQLite format 3") {
         return Err(tr("not a server file").into());
@@ -4089,7 +4091,7 @@ pub fn server_keys(m: &Membership) -> Vec<String> {
     m.pins
         .iter()
         .filter_map(|p| data_encoding::HEXLOWER.decode(p.as_bytes()).ok())
-        .map(|h| cleis_crypto::fingerprint_of_hash(&h))
+        .map(|h| seamline_crypto::fingerprint_of_hash(&h))
         .collect()
 }
 
@@ -4339,7 +4341,7 @@ impl CleisApp {
                 None => crate::opening::hello_check()
                     .map(|_| true)
                     .map_err(|e| e.to_string()),
-                Some(t) => Ok(secret.is_some_and(|s| cleis_server::access_matches(&s, &t))),
+                Some(t) => Ok(secret.is_some_and(|s| seamline_server::access_matches(&s, &t))),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -4578,7 +4580,7 @@ impl CleisApp {
                     .send("GET", "/v1/backup", None)
                     .map_err(|e| e.to_string())?;
                 let sealed =
-                    cleis_crypto::seal(&k, BACKUP_CONTEXT, &bytes).map_err(|e| e.to_string())?;
+                    seamline_crypto::seal(&k, BACKUP_CONTEXT, &bytes).map_err(|e| e.to_string())?;
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let file = dir.join(format!(
                     "server-{}.cleisorg",

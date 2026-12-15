@@ -179,7 +179,7 @@ pub fn verify(package: &[u8], sums: &str, name: &str) -> Result<(), String> {
         .or(lines.first().filter(|_| lines.len() == 1))
         .map(|w| w[0].to_ascii_lowercase())
         .ok_or("no checksum for this file")?;
-    let got: String = cleis_crypto::sha256(package)
+    let got: String = seamline_crypto::sha256(package)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn checks_the_package() {
         let data = b"package";
-        let hex: String = cleis_crypto::sha256(data)
+        let hex: String = seamline_crypto::sha256(data)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();

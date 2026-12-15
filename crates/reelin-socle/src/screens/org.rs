@@ -504,7 +504,7 @@ pub(crate) fn head(t: &Tokens, title: &str) -> Div {
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(crate::ui::page_heading(crate::i18n::tr_owned(title)).flex_1())
+        .child(crate::ui::page_heading(title).flex_1())
         .text_color(t.text)
 }
 
@@ -581,7 +581,7 @@ pub fn members(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         return div();
     };
     let Some(st) = o.state.as_ref() else {
-        return head(t, tr("Members")).child(chip(t, Tone::Neutral, tr("Not reached yet"), false));
+        return head(t, "Members").child(chip(t, Tone::Neutral, tr("Not reached yet"), false));
     };
     let q =
         o.ui.search
@@ -591,7 +591,7 @@ pub fn members(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let ql = cleis_core::text::fold(q.trim());
     let mut page = div().flex().flex_col().gap(px(16.));
     page = page.child(
-        head(t, tr("Members"))
+        head(t, "Members")
             .when_some(o.ui.search.as_ref(), |d, i| {
                 d.child(
                     div()
@@ -1359,7 +1359,7 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         return div();
     };
     let Some(st) = o.state.as_ref() else {
-        return head(t, tr("Security policy"));
+        return head(t, "Security policy");
     };
     let p = &st.policy;
     let rules = o.can(Perm::Rules);
@@ -1398,11 +1398,13 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .when(ok, |d| d.cursor_pointer())
             .when(!ok, |d| {
                 d.opacity(0.45).tooltip(tip(match m {
-                    Method::Sms => "Set [sms] (an SMS gateway) in the server's cleis-server.toml",
-                    Method::Google => {
-                        "Add a google [[oidc]] provider in the server's cleis-server.toml"
+                    Method::Sms => {
+                        "Set [sms] (an SMS gateway) in the server's seamline-server.toml"
                     }
-                    _ => "Add a microsoft [[oidc]] provider in the server's cleis-server.toml",
+                    Method::Google => {
+                        "Add a google [[oidc]] provider in the server's seamline-server.toml"
+                    }
+                    _ => "Add a microsoft [[oidc]] provider in the server's seamline-server.toml",
                 }))
             })
             .child(crate::ui::tick_box(t, on && ok))
@@ -1778,6 +1780,23 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                     Rc::new(|app, i, cx| app.org_set_policy(|p| p.max_age_days = MAX_AGE[i].0, cx)),
                     cx,
                 )),
+        )
+        // Mockup 77c: the members may compare the organization's passwords with leaks.
+        .child(
+            row(t, false)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(tr("Allow the leak check (Have I Been Pwned)")),
+                )
+                .child(
+                    switch("pol-leaks", t, !p.no_leak_check)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.org_set_policy(|p| p.no_leak_check = !p.no_leak_check, cx)
+                        }))
+                        .test_support(),
+                ),
         );
     let integrity = st.integrity.as_ref();
     let log = section(t)
@@ -1904,7 +1923,7 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Security policy")))
+        .child(head(t, "Security policy"))
         .child(rules_lock("pol-lock-access", rules, access))
         .child(rules_lock("pol-lock-signing", rules, signing))
         .child(passwords)
@@ -1957,7 +1976,7 @@ pub fn encryption(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         return div();
     };
     let Some(st) = o.state.as_ref() else {
-        return head(t, tr("Encryption"));
+        return head(t, "Encryption");
     };
     let cols = |d: Div| d.flex().items_center().gap(px(12.)).px(px(4.));
     let mut table = div().flex().flex_col().child(
@@ -2169,7 +2188,7 @@ pub fn encryption(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Encryption")))
+        .child(head(t, "Encryption"))
         .child(modes)
         .when(can_keys, |d| d.child(recovery))
         .when(!can_keys, |d| {
@@ -2196,7 +2215,7 @@ fn server_keys(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Di
     if !o.can(Perm::Keys) || o.m.in_folder() {
         return None;
     }
-    let fp = cleis_crypto::fingerprint_of_hash(&st.org.cert);
+    let fp = seamline_crypto::fingerprint_of_hash(&st.org.cert);
     let fp_copy = fp.clone();
     let keys = section(t)
         .child(titled(t, tr("Server keys"), None))
@@ -2270,7 +2289,7 @@ pub fn server(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Server")))
+        .child(head(t, "Server"))
         .child(
             section(t)
                 .child(titled(t, &o.m.name, None))
@@ -2375,7 +2394,7 @@ pub fn server(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                             o.m.pins.first().map_or(String::new(), |p| {
                                 data_encoding::HEXLOWER
                                     .decode(p.as_bytes())
-                                    .map(|b| cleis_crypto::fingerprint_of_hash(&b))
+                                    .map(|b| seamline_crypto::fingerprint_of_hash(&b))
                                     .unwrap_or_default()
                             }),
                         )),
@@ -2534,7 +2553,7 @@ pub fn join_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Organization")))
+        .child(head(t, "Organization"))
         .child(create_section(&s.join, t, cx))
         .child(
             section(t)
@@ -2812,8 +2831,8 @@ fn nas_fields(j: &JoinForm, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .test_support();
     if j.elsewhere {
         let cmds = [
-            crate::trf!("cleis-server init --org \"{}\"", org),
-            "cleis-server install".to_owned(),
+            crate::trf!("seamline-server init --org \"{}\"", org),
+            "seamline-server install".to_owned(),
         ];
         let mut d = div().flex().flex_col().gap(px(8.));
         for (n, c) in cmds.into_iter().enumerate() {
@@ -2851,7 +2870,7 @@ fn nas_fields(j: &JoinForm, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let found = n.found.as_ref().map(|f| {
         use crate::nas::System as S;
         let (what, does) = match f.system {
-            S::Qnap => ("QNAP", tr("Cleis Server package, in App Center")),
+            S::Qnap => ("QNAP", tr("Seamline Server package, in App Center")),
             S::Systemd => ("Linux · systemd", tr("A service started with the machine")),
             S::Plain => ("Linux", tr("Started now, not with the machine")),
             S::Mac => (
@@ -3177,7 +3196,7 @@ pub fn sync_page(
         .items_center()
         .gap(px(8.))
         .min_h(px(32.))
-        .child(crate::ui::page_heading(tr("Sync & backups")))
+        .child(crate::ui::page_heading("Sync & backups"))
         .child(
             chip(t, Tone::Neutral, o.m.name.clone(), false)
                 .child(icon("users", 12., t.text_muted))
@@ -5869,6 +5888,49 @@ pub fn demo_dialog(app: &mut CleisApp, m: &str, window: &mut Window, cx: &mut Co
             }
         }
         "people" => app.toggle_picker(window, cx),
+        // Mockup 80a (D-262): a full day of the week, its "+N" and (`cal-plus-open`) its list.
+        "cal-plus" | "cal-plus-open" => {
+            if let Some(s) = app.session() {
+                let day = super::agenda::week_of(s) + 2;
+                if let Some(base) = s.agenda.events.first().cloned() {
+                    for (i, (title, start)) in [
+                        ("Scouting Cartier", None),
+                        ("Example Labs meeting", Some(600u16)),
+                        ("Film / visit", Some(840)),
+                        ("Edit review", Some(960)),
+                        ("Grading session", Some(660)),
+                        ("Sound mix", Some(900)),
+                        ("Anouk off", None),
+                        ("Krystel off", None),
+                        ("Busy", Some(1080)),
+                        ("Client call", Some(570)),
+                        ("Rushes check", Some(750)),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let mut e = base.clone();
+                        e.id = cleis_core::EventId::new();
+                        e.title = title.into();
+                        e.day = day;
+                        e.end_day = day;
+                        e.start = start;
+                        e.end = start.map(|x| x + 60);
+                        e.repeat = Default::default();
+                        e.colour = [
+                            cleis_core::work::Colour::Blue,
+                            cleis_core::work::Colour::Purple,
+                            cleis_core::work::Colour::Orange,
+                            cleis_core::work::Colour::Teal,
+                        ][i % 4];
+                        s.agenda.events.push(e);
+                    }
+                }
+                if m == "cal-plus-open" {
+                    s.agenda.day_list = Some(day);
+                }
+            }
+        }
         // Mockup 66a: no calendar yet (a new vault without an organization), and its menu.
         "cal-none" | "cal-none-connect" => {
             if let Some(s) = app.session() {
@@ -5960,7 +6022,7 @@ pub fn demo_dialog(app: &mut CleisApp, m: &str, window: &mut Window, cx: &mut Co
             }
         }
         "event-form" | "task-form" | "task-range" | "mine-alone" | "task-project"
-        | "task-subtasks" => {
+        | "task-project-on" | "task-subtasks" => {
             use crate::screens::agenda::FormKind;
             if m == "mine-alone" {
                 // Mockup 65b: My calendar shown alone.
@@ -6017,6 +6079,21 @@ pub fn demo_dialog(app: &mut CleisApp, m: &str, window: &mut Window, cx: &mut Co
                 && let Some(f) = app.session().and_then(|s| s.agenda.form.as_mut())
             {
                 f.menu = Some(crate::screens::agenda::FormMenu::Project);
+            }
+            // 14/12/2026: a project chosen, first in the list, its × under the pointer.
+            if m == "task-project-on" {
+                app.load_library();
+            }
+            if m == "task-project-on"
+                && let Some(s) = app.session()
+            {
+                let first = crate::screens::page_blocks::projects(s, "")
+                    .get(2)
+                    .map(|p| p.0);
+                if let Some(f) = s.agenda.form.as_mut() {
+                    f.page = first;
+                    f.menu = Some(crate::screens::agenda::FormMenu::Project);
+                }
             }
             // Mockup 72a: subtasks typed in the form, the next one in its box.
             if m == "task-subtasks"
@@ -6101,7 +6178,7 @@ pub fn demo_dialog(app: &mut CleisApp, m: &str, window: &mut Window, cx: &mut Co
                         arch: "x86_64",
                         root: false,
                         host_key: "SHA256:example".into(),
-                        data: "/share/CACHEDEV1_DATA/.cleis-server".into(),
+                        data: "/share/CACHEDEV1_DATA/.seamline-server".into(),
                     });
                     // Mockup 61a: the disks read with it.
                     n.disks = super::data_place::fake_disks();
@@ -6684,6 +6761,26 @@ pub fn demo_dialog(app: &mut CleisApp, m: &str, window: &mut Window, cx: &mut Co
                 s.contacts_ui.filter = super::contacts::ContactFilter::Org(k);
             }
         }
+        // Mockups 77b, 77c: Health with Where open, a shared password unfolded, the question.
+        "health-where" | "health-open" | "health-leak" => {
+            if let Some(s) = app.session() {
+                s.tab = crate::app::Tab::Health;
+                match m {
+                    "health-where" => s.health.vault_menu = true,
+                    "health-leak" => s.health.leak_ask = true,
+                    _ => {
+                        s.health.only = super::health::IssueKind::Reused;
+                        let first = s
+                            .entries
+                            .iter()
+                            .filter(|e| e.password == "Studio2024")
+                            .map(|e| e.id)
+                            .collect::<Vec<_>>();
+                        s.health.open.extend(first);
+                    }
+                }
+            }
+        }
         // Mockup 43a: Health › Change on the first item whose password is the problem.
         "health-change" => {
             let id = app.session().and_then(|s| {
@@ -6729,16 +6826,6 @@ pub fn demo_dialog(app: &mut CleisApp, m: &str, window: &mut Window, cx: &mut Co
                     s.picked_contacts.extend(ids);
                     s.selected_contact = None;
                 }
-            }
-        }
-        // 10/12/2026: a type is managed in the contact's panel (its menu, with Delete).
-        "contact-type-menu" => {
-            let picked = super::contact_types::demo(app.session().expect("open"));
-            if let Some(s) = app.session() {
-                s.tab = crate::app::Tab::Contacts;
-                s.contacts_ui.picks.types.clear();
-                s.selected_contact = picked;
-                s.contacts_ui.menu = Some(super::contacts::ContactMenu::Type);
             }
         }
         // Audit 01/12/2026: a contact's Linked tab, its events and the pages that name it.
@@ -6924,27 +7011,137 @@ M.;Tom;Durand;Example Legal;Avocat;tom.d@example-legal.com;;+33 1 99 00 31 40;8 
                 s.customize = true;
             }
         }
-        // D-159: contact types, the type of a contact, Add a field.
-        "contact-types" | "contact-type" | "contact-field" | "contact-new-type" => {
+        // 14/12/2026: a contact's own fields and "Add a field" (types retired).
+        "contact-field" | "contact-fields" => {
             if let Some(s) = app.session() {
-                super::contact_types::demo(s);
-                s.contacts_ui.menu = match m {
-                    "contact-type" => Some(super::contacts::ContactMenu::Type),
-                    "contact-field" => Some(super::contacts::ContactMenu::AddField),
-                    _ => None,
-                };
+                s.tab = crate::app::Tab::Contacts;
+                s.selected_contact = super::contact_fields::demo(s);
+                if m == "contact-field" {
+                    s.contacts_ui.menu = Some(super::contacts::ContactMenu::AddField);
+                }
             }
-            // The New type dialog, from the Crew model.
-            if m == "contact-new-type" {
-                app.open_new_type(None, None, window, cx);
-                app.new_type_model(Some("crew"), window, cx);
-                app.new_type_field(
-                    "Union card",
-                    cleis_core::column::ColumnKind::Checkbox,
-                    false,
-                    window,
-                    cx,
+        }
+        // Mockup 79a (D-252): trades in the sidebar, the list filtered by one, its box.
+        "contact-trades" | "contact-trade-menu" => {
+            if let Some(s) = app.session() {
+                s.tab = crate::app::Tab::Contacts;
+                let shown = super::contact_fields::demo(s);
+                let trades = [
+                    ["Editor", "Colorist"],
+                    ["Editor", "Director"],
+                    ["Sound engineer", "Editor"],
+                    ["Actor", "Director"],
+                ];
+                for (k, c) in s
+                    .contacts
+                    .iter_mut()
+                    .filter(|c| c.kind == cleis_core::contact::ContactKind::Person)
+                    .enumerate()
+                {
+                    let pick = trades[k % trades.len()];
+                    if Some(c.id) == shown {
+                        c.trades
+                            .extend(["Editor".to_owned(), "Colorist".to_owned()]);
+                        // Mockup 82a: more than two lines of trades, folded behind "+N".
+                        if m == "contact-trades" {
+                            c.trades.extend(
+                                [
+                                    "Camera operator",
+                                    "Graphic designer",
+                                    "Photographer",
+                                    "Motion designer",
+                                    "Producer",
+                                    "Sound engineer",
+                                ]
+                                .map(str::to_owned),
+                            );
+                        }
+                    } else if k == 1 && m == "contact-trade-menu" {
+                        // Mockup 81b: more trades than the list's eight rows.
+                        c.trades.extend(
+                            [
+                                "Camera operator",
+                                "Graphic designer",
+                                "Photographer",
+                                "Motion designer",
+                                "Producer",
+                                "Printer",
+                                "3D artist",
+                            ]
+                            .map(str::to_owned),
+                        );
+                    } else {
+                        c.trades.extend(pick.iter().map(|x| (*x).to_owned()));
+                    }
+                    let _ = s.vault.put_contact(c);
+                }
+                for (t, colour) in [
+                    ("Editor", "blue"),
+                    ("Colorist", "purple"),
+                    ("Director", "orange"),
+                    ("Sound engineer", "green"),
+                ] {
+                    s.prefs
+                        .contact_label_colors
+                        .insert(super::contact_labels::trade_key(t), colour.to_owned());
+                }
+                s.contacts_ui.filter = super::contacts::ContactFilter::Label(
+                    super::contact_labels::trade_key("Editor"),
                 );
+                s.selected_contact = shown;
+                if m == "contact-trade-menu" {
+                    s.contacts_ui.menu = Some(super::contacts::ContactMenu::AddTrade);
+                }
+                // The contact's bottom: its Trades and Labels.
+                s.scrolls
+                    .handle("contact-body")
+                    .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-2000.)));
+                s.refilter();
+            }
+        }
+        // Mockup 79d (D-259): a weak item ignored, the Ignored section unfolded; a line's menu.
+        "health-ignored" | "health-ignore-menu" => {
+            if let Some(s) = app.session() {
+                s.tab = crate::app::Tab::Health;
+                let (findings, _) = cleis_core::health::scan(
+                    &s.entries,
+                    &cleis_core::health::Policy::default(),
+                    cleis_core::now(),
+                );
+                let weak: Vec<cleis_core::EntryId> = findings
+                    .iter()
+                    .filter(|f| f.issues.contains(&cleis_core::health::Issue::Weak))
+                    .map(|f| f.entry)
+                    .collect();
+                if let Some(first) = weak.first()
+                    && let Some(e) = s.entries.iter().find(|e| e.id == *first)
+                {
+                    s.prefs.health_ignored.insert(
+                        e.id.to_string(),
+                        cleis_core::settings::HealthIgnored {
+                            kinds: vec!["weak".into()],
+                            password_at: e.password_changed,
+                        },
+                    );
+                }
+                if m == "health-ignored" {
+                    s.prefs
+                        .folded_sections
+                        .insert("health-ignored-open".to_owned());
+                } else {
+                    // A weak item on a line of its own (not a shared password).
+                    s.health.line_menu = findings
+                        .iter()
+                        .filter(|f| {
+                            f.issues.contains(&cleis_core::health::Issue::Weak)
+                                && !f
+                                    .issues
+                                    .iter()
+                                    .any(|i| matches!(i, cleis_core::health::Issue::Reused { .. }))
+                        })
+                        .map(|f| f.entry)
+                        .next_back();
+                }
             }
         }
         // Mockups 48e, 48f: a contact's type menu, its birthday's calendar.
@@ -7196,6 +7393,23 @@ M.;Tom;Durand;Example Legal;Avocat;tom.d@example-legal.com;;+33 1 99 00 31 40;8 
         }
         // Mockups 52a–52c (D-119): Dropbox with only the essentials (`inspector-min`), its
         // "Add a field" menu (`add-field`); Adobe's license keys (`license-keys`).
+        // Mockup 81a: an item's folder list, open (`folder-pick`), a name typed (`folder-make`).
+        "folder-pick" | "folder-make" => {
+            if let Some(s) = app.session() {
+                s.tab = crate::app::Tab::Vault;
+                s.selected = s.entries.iter().find(|e| e.name == "Dropbox").map(|e| e.id);
+            }
+            app.ensure_editor(window, cx);
+            app.toggle_folder_pick(window, cx);
+            if m == "folder-make"
+                && let Some(st) = app
+                    .session()
+                    .and_then(|s| s.editor.as_ref())
+                    .and_then(|ed| ed.folder_search.clone())
+            {
+                st.update(cx, |i, cx| i.set_value("Compta", window, cx));
+            }
+        }
         "inspector-min" | "add-field" | "license-keys" => {
             let name = if m == "license-keys" {
                 "Adobe Creative Cloud"
@@ -7435,7 +7649,14 @@ M.;Tom;Durand;Example Legal;Avocat;tom.d@example-legal.com;;+33 1 99 00 31 40;8 
         }
         "health-vault" => {
             if let Some(s) = app.session() {
-                s.health.vault = s.org.as_ref().map(|o| crate::app::Scope::Org(o.m.key()));
+                s.health.places = s
+                    .org
+                    .as_ref()
+                    .map(|o| {
+                        crate::screens::health::WherePick::Vault(crate::app::Scope::Org(o.m.key()))
+                    })
+                    .into_iter()
+                    .collect();
                 s.health.vault_menu = true;
             }
         }
@@ -7598,7 +7819,7 @@ pub fn profile(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Profile")))
+        .child(head(t, "Profile"))
         .children({
             // D-249: Identity beside the account key.
             let mut v = profile_sections(s, t, cx);
@@ -7620,7 +7841,7 @@ pub fn profile_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div 
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, tr("Profile")))
+        .child(head(t, "Profile"))
         .children({
             // D-249: Identity beside the account key.
             let mut v = profile_sections(s, t, cx);
@@ -7642,7 +7863,7 @@ pub fn profile_sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> 
     };
     // 09/12/2026: no role beside a person; the e-mail the others see.
     let role = me.email.clone();
-    let fp = cleis_crypto::fingerprint(&me.verify_key);
+    let fp = seamline_crypto::fingerprint(&me.verify_key);
     let fp_copy = fp.clone();
     let mut identity = section(t)
         .child(titled(
@@ -8134,7 +8355,7 @@ pub fn spaces(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         return div();
     };
     let Some(st) = o.state.as_ref() else {
-        return head(t, tr("Spaces"));
+        return head(t, "Spaces");
     };
     let cols = |d: Div| d.flex().items_center().gap(px(12.)).px(px(16.));
     let mut table = div().flex().flex_col().child(
@@ -8313,7 +8534,7 @@ pub fn spaces(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .flex_col()
         .gap(px(16.))
         .child(
-            head(t, tr("Spaces")).child(
+            head(t, "Spaces").child(
                 button("spaces-new", t, BtnKind::Primary, false)
                     .child(icon("plus", 16., t.primary_ink))
                     .child(tr("New space"))

@@ -48,6 +48,25 @@ fn every_label(m: u32) -> &'static str {
 }
 
 /// The outside calendar an event was read from.
+/// Where an event takes place (mockup 81c-A): typed on its card, or as its account gives it.
+pub fn place_of(e: &Event) -> Option<String> {
+    Some(e.place.clone())
+        .filter(|p| !p.trim().is_empty())
+        .or_else(|| e.outside.as_ref().and_then(|o| o.place.clone()))
+        .filter(|p| !p.trim().is_empty())
+}
+
+/// The place typed on an event's card; an event of an account sends it there too.
+pub fn set_place(e: &mut Event, place: &str) {
+    if place_of(e).as_deref().unwrap_or("") == place {
+        return;
+    }
+    e.place = place.to_owned();
+    if let Some(o) = e.outside.as_mut() {
+        o.place = (!place.is_empty()).then(|| place.to_owned());
+    }
+}
+
 pub fn cal_of<'a>(s: &'a Session, e: &Event) -> Option<&'a OutsideCal> {
     let r = e.outside.as_ref()?;
     s.prefs
@@ -121,12 +140,13 @@ pub(crate) fn read_text(c: &OutsideCal) -> String {
     }
 }
 
-/// A dot in a calendar's colour; a ring for the default (no colour).
+/// A calendar's colour mark (82a: a rounded bar); an outline for the default (no colour).
 fn dot(t: &crate::theme::Tokens, c: Option<Hsla>) -> Div {
-    let d = div().size(px(10.)).flex_none().rounded_full();
     match c {
-        Some(c) => d.bg(c),
-        None => d.border_1().border_color(t.text_muted),
+        Some(c) => crate::ui::colour_mark(c),
+        None => crate::ui::colour_mark(gpui_kit::transparent_black())
+            .border_1()
+            .border_color(t.text_muted),
     }
 }
 
@@ -1098,8 +1118,8 @@ fn colour_button(s: &Session, t: &Tokens, c: &OutsideCal, cx: &mut Context<Cleis
                 .rounded(RADIUS_MD)
                 .cursor_pointer()
                 .hover(|d| d.bg(t.surface_hover))
-                .when(open, |d| d.bg(t.surface_active))
-                .child(dot(t, cal_hue(t, c)).size(px(12.)))
+                .when(open, |d| d.bg(t.accent_soft))
+                .child(dot(t, cal_hue(t, c)))
                 .tooltip(tip(tr("Colour")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -2021,6 +2041,12 @@ fn for_whom(
 }
 
 pub fn org_calendar_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    super::org_contacts::page(s, t, cx)
+}
+
+/// The organization's links for everyone (mockup 59h); under the mailbox's sign-in since
+/// 13/12/2026 (user's request).
+pub fn subscriptions_card(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let org = s.org.as_ref().map(|o| o.m.key()).unwrap_or_default();
     let subs: Vec<&cleis_core::work::OrgSub> = s
         .agenda
@@ -2122,13 +2148,7 @@ pub fn org_calendar_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) ->
                 .test_support(),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(16.))
-        .child(super::org::head(t, tr("Calendar")))
-        .children(super::org_contacts::calendars_card(s, t, cx))
-        .child(card)
+    card
 }
 
 impl CleisApp {

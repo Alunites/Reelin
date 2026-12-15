@@ -296,7 +296,7 @@ pub fn prepare_scoped(
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect = format!("http://127.0.0.1:{port}");
     let verifier = random_b64(32)?;
-    let challenge = B64.encode(&cleis_crypto::sha256(verifier.as_bytes()));
+    let challenge = B64.encode(&seamline_crypto::sha256(verifier.as_bytes()));
     let state = random_b64(16)?;
     let mut url = format!(
         "{}{}response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={challenge}&code_challenge_method=S256&state={state}",

@@ -1,7 +1,7 @@
 //! Settings › Server › Sign-in with a work account (mockup 57, D-187): the identity
 //! providers the organization's server accepts for the second sign-in step, set from Cleis by
 //! whoever holds the Rules right (a Super Admin). The server writes them in its
-//! `cleis-server.toml` and applies them at once; secrets are never read back. E-mail was retired
+//! `seamline-server.toml` and applies them at once; secrets are never read back. E-mail was retired
 //! on 03/12/2026 (D-195); SMS has no card since the same day (`[sms]` still works).
 
 use super::org::org_mut;
@@ -803,7 +803,7 @@ pub fn cards(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<gpui_ki
                 .test_support(),
         );
     }
-    // SMS: the gateway lives in cleis-server.toml; the switch turns it off.
+    // SMS: the gateway lives in seamline-server.toml; the switch turns it off.
     let sms = view.sms.is_some();
     card = card.child(
         row(t, false)
@@ -813,15 +813,15 @@ pub fn cards(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<gpui_ki
             .child(
                 switch("signin-sms", t, sms)
                     .tooltip(tip(tr(if sms {
-                        "Codes sent by SMS through the gateway of cleis-server.toml"
+                        "Codes sent by SMS through the gateway of seamline-server.toml"
                     } else {
-                        "Set the SMS gateway in cleis-server.toml to turn it on"
+                        "Set the SMS gateway in seamline-server.toml to turn it on"
                     })))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if sms {
                             this.save_sending("sms", true, cx);
                         } else {
-                            this.toast(tr("Set the SMS gateway in cleis-server.toml"), cx);
+                            this.toast(tr("Set the SMS gateway in seamline-server.toml"), cx);
                         }
                     }))
                     .test_support(),
@@ -1248,13 +1248,29 @@ fn titled(t: &Tokens, title: &str, info: Option<&'static str>) -> Div {
         })
 }
 
-/// The newest version known: this app's, or a newer one GitHub has (the app's own check).
-pub fn latest_known(app_update: Option<&str>) -> String {
-    let mine = crate::update::current().to_owned();
-    match app_update {
-        Some(v) if crate::update::newer(v, &mine) => v.to_owned(),
-        _ => mine,
+/// The server version offered: the Seamline this app was built with (D-257); a newer app
+/// brings a newer one. `_app_update` (the app's own check) no longer names the server's.
+pub fn latest_known(_app_update: Option<&str>) -> String {
+    SERVER_LATEST
+        .lock()
+        .ok()
+        .and_then(|l| l.clone())
+        .unwrap_or_else(|| seamline_server::VERSION.to_owned())
+}
+
+static SERVER_LATEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Tests: a Seamline version newer than the app's (mockup 60a).
+pub fn set_server_latest(v: Option<String>) {
+    if let Ok(mut l) = SERVER_LATEST.lock() {
+        *l = v;
     }
+}
+
+/// D-257: a server from before Seamline (0.4.x, named Seamline Server) looks for its updates in
+/// Cleis's versions, where Seamline's are not: it is updated by hand once.
+pub fn updates_itself(server: &str) -> bool {
+    !crate::update::newer("0.5.0", server)
 }
 
 /// Mockup 60a: the server's version, and Update when a newer one is known (a Super Admin).
@@ -1314,7 +1330,21 @@ pub fn version_row(
         }
         None => {}
     }
-    if newer {
+    if newer && !updates_itself(&v) {
+        r = r.child(
+            div()
+                .id("server-by-hand")
+                .child(chip(
+                    t,
+                    Tone::Set,
+                    crate::trf!("{} available", latest),
+                    false,
+                ))
+                .tooltip(tip(tr(
+                    "Seamline Server replaces Cleis Server: install it on the server by hand once",
+                ))),
+        );
+    } else if newer {
         let busy = ui
             .updating
             .as_ref()
@@ -1476,10 +1506,18 @@ impl CleisApp {
                 return Err(st.error.unwrap_or_default());
             }
             let mut away = false;
-            // Followed for at most ten minutes (a QNAP package takes its time).
-            for _ in 0..300 {
+            // Followed for ten minutes at most (a QNAP package takes its time), by the clock: a
+            // call that waits for its timeout does not stretch the wait.
+            //
+            // 14/12/2026: nothing here signs in again. The new server has forgotten this
+            // session; signing in again asked for the authenticator code at every turn and
+            // `/v1/hello` was never read (the NAS was already in 0.4.6, the app still waited).
+            // `/v1/hello` needs no session; the update's own status is read with the session
+            // of the old server, and "unauthorized" means a new process answers.
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+            while std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_secs(2));
-                match conn.get::<St>("/v1/server-update") {
+                match conn.client.get::<St>("/v1/server-update") {
                     Ok(st) => {
                         if !st.log.is_empty() {
                             server_log = st.log;
@@ -1489,21 +1527,24 @@ impl CleisApp {
                             return Err(st.error.unwrap_or_default());
                         }
                     }
-                    Err(_) if !away => {
+                    Err(e) if !away => {
                         away = true;
                         // The log stays in English, as the server's (its steps are read from it).
-                        note("the server stopped answering: it restarts");
+                        note(if e.code() == Some("unauthorized") {
+                            "the server forgot this session: a new process answers"
+                        } else {
+                            "the server stopped answering: it restarts"
+                        });
                     }
                     Err(_) => {}
                 }
-                if let Ok(h) = conn.get::<Hello>("/v1/hello") {
+                if let Ok(h) = conn.client.get::<Hello>("/v1/hello") {
                     if h.version.trim_start_matches('v') == target.trim_start_matches('v') {
                         note(&format!("the server answered · version {}", h.version));
                         push(&server_log, &mine.borrow());
                         return Ok(h.version);
                     }
-                    if away {
-                        away = false;
+                    if away && !mine.borrow().iter().any(|l| l.contains("still in version")) {
                         note(&format!(
                             "the server answers, still in version {}",
                             h.version
@@ -1795,10 +1836,10 @@ pub fn update_panel(
 fn demo_log(ui: &mut SendingUi, state: &str) {
     let mut log: Vec<String> = [
         "14:42:07  0.3.6 → v0.4.0, read on GitHub",
-        "14:42:08  downloading Cleis-Server-0.4.0-ce38e51.zip",
-        "14:42:19  Cleis-Server-0.4.0-ce38e51.zip · 18.4 MB",
+        "14:42:08  downloading Seamline-Server-0.4.0-ce38e51.zip",
+        "14:42:19  Seamline-Server-0.4.0-ce38e51.zip · 18.4 MB",
         "14:42:19  matches SHA256SUMS",
-        "14:42:20  qnap/CleisServer_0.4.0_x86_64.qpkg taken out",
+        "14:42:20  qnap/SeamlineServer_0.4.0_x86_64.qpkg taken out",
         "14:42:20  the QNAP package installs (it stops this server)",
     ]
     .iter()
@@ -1808,7 +1849,7 @@ fn demo_log(ui: &mut SendingUi, state: &str) {
     match state {
         "update-done" => {
             log.extend([
-                "14:42:31  [installer] CleisServer 0.4.0 installed".to_owned(),
+                "14:42:31  [installer] SeamlineServer 0.4.0 installed".to_owned(),
                 "14:42:33  the server stopped answering: it restarts".to_owned(),
                 "14:43:19  the server answered · version 0.4.0".to_owned(),
             ]);
@@ -1834,4 +1875,14 @@ fn demo_log(ui: &mut SendingUi, state: &str) {
         }
     }
     ui.log = log;
+}
+
+#[cfg(test)]
+mod seamline_tests {
+    #[test]
+    fn a_server_before_seamline_is_updated_by_hand() {
+        assert!(!super::updates_itself("0.4.6"));
+        assert!(super::updates_itself("0.5.0"));
+        assert!(super::updates_itself("0.6.1"));
+    }
 }

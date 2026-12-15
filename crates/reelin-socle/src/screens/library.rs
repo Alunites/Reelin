@@ -54,6 +54,8 @@ impl Node {
     }
     /// Reads the document again (after a change, a merge, an undo).
     pub fn refresh(&mut self) {
+        // Mockup 82c: what is worked out from every page (projects sharing a number) is redone.
+        super::page_blocks::LIB_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.meta = self.doc.meta_info();
         self.blocks = self.doc.blocks();
         if self.meta.kind == NodeKind::Table {
@@ -300,6 +302,10 @@ pub struct LibraryUi {
     /// Blocks of the open page selected (Ctrl+A twice, a click on handles, Shift / Ctrl
     /// with it): Delete, Ctrl+C, Ctrl+X and a drag act on them all (D-155).
     pub blocks_selected: Vec<String>,
+    /// 13/12/2026 (user's request: a picture cut then pasted came back as a link): the blocks
+    /// copied or cut last, with the text put in the clipboard; pasted while that text is
+    /// still there, they come back as they were (pictures and files included).
+    pub clip: Option<(String, Vec<Block>)>,
     /// The open page was chosen in the tree, and nothing in it touched since (08/12/2026):
     /// Del / Backspace send it to the trash.
     pub tree_aimed: bool,
@@ -980,6 +986,29 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
         // name not changed: the box closes and the making is taken back (the box kept it).
         .capture_action(
             cx.listener(|this, _: &gpui_kit::component::input::Undo, window, cx| {
+                // A value's box opened and not typed in (a row just added): the table's Ctrl+Z.
+                let cell = this.session().and_then(|s| {
+                    let (row, field, input, _) = s.library.table.cell.as_ref()?;
+                    Some((*row, field.clone(), input.clone()))
+                });
+                if let Some((row, field, input)) = cell
+                    && gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
+                {
+                    let now = input.read(cx).value().to_string();
+                    let was = this
+                        .session()
+                        .and_then(|s| super::lib_table::cell_text(s, row, &field));
+                    if was.as_deref() == Some(now.as_str()) {
+                        cx.stop_propagation();
+                        if let Some(s) = this.session() {
+                            s.library.table.cell = None;
+                            let f = s.main_focus.clone();
+                            window.focus(&f, cx);
+                        }
+                        this.lib_undo(false, cx);
+                    }
+                    return;
+                }
                 let Some((what, input)) = this
                     .session()
                     .and_then(|s| s.library.table.rename.as_ref())
@@ -2086,6 +2115,15 @@ fn open_view(s: &Session, id: PageId, n: &Node, t: &Tokens, cx: &mut Context<Cle
             .min_h_0()
             .track_scroll(&s.library.page_scroll)
             .overflow_y_scroll()
+            // 14/12/2026: the web views of HTML files follow the page as it scrolls.
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if this
+                    .session()
+                    .is_some_and(|s| !s.library.files.inline_webs.is_empty())
+                {
+                    cx.notify();
+                }
+            }))
             .pt(px(28.))
             // A click on nothing ends the typing and the selection of blocks, as in Notion
             // (what is clicked inside a block stops the click before it gets here) (D-155).
@@ -2228,18 +2266,34 @@ fn header(
                 .gap(px(8.))
                 .child(icon_el)
                 .child(div().flex_1().min_w_0().map(|d| {
+                    // Mockup 75c: the title follows the page's text size.
+                    let k: f32 = match n.meta.text_size.as_deref() {
+                        Some("s") => 26. / 30.,
+                        Some("l") => 34. / 30.,
+                        _ => 1.,
+                    };
+                    let (big, high): (f32, f32) = if table { (26., 34.) } else { (30., 40.) };
+                    let (big, high): (f32, f32) = ((big * k).round(), (high * k).round());
                     match title {
                         Some(input) => d.child(
                             gpui_kit::component::input::Input::new(&input)
                                 .id("lib-title")
                                 .appearance(false)
-                                .text_size(px(if table { 26. } else { 30. }))
-                                .line_height(px(if table { 34. } else { 40. }))
-                                .font_weight(W_STRONG),
+                                .text_size(px(big))
+                                .line_height(px(high))
+                                .font_weight(W_STRONG)
+                                // Mockup 80c (D-264): a page without a title, the triangle.
+                                .when(input.read(cx).value().trim().is_empty(), |i| {
+                                    i.suffix(crate::ui::needed_icon(
+                                        "lib-title-needed",
+                                        t,
+                                        "Needed: a title for the page",
+                                    ))
+                                }),
                         ),
                         None => d
-                            .text_size(px(30.))
-                            .line_height(px(40.))
+                            .text_size(px(big))
+                            .line_height(px(high))
                             .font_weight(W_STRONG)
                             .child(title_of(ui, id)),
                     }
@@ -4658,8 +4712,28 @@ impl CleisApp {
             s.prefs.library.open.insert(p.to_string());
         }
         save(s, id);
+        // 13/12/2026 (user's request, replacing 03/12): a page made in a page shows in it as
+        // its link, one line (icon and title), after what the page holds; one Ctrl+Z takes
+        // both back.
+        let host = np.parent.filter(|p| {
+            fresh
+                && s.library
+                    .nodes
+                    .get(p)
+                    .is_some_and(|n| n.meta.kind == NodeKind::Page)
+        });
         if fresh {
-            self.lib_edit(id, true, |d| d.set_trashed(None), cx);
+            self.lib_batch(|a| {
+                a.lib_edit(id, true, |d| d.set_trashed(None), cx);
+                if let Some(h) = host {
+                    a.link_in_page(h, id, cx);
+                }
+            });
+            // Its name box is gone: the keys (Ctrl+Z) go to the Library again.
+            if let Some(s) = self.session() {
+                let f = s.main_focus.clone();
+                window.focus(&f, cx);
+            }
         }
         self.make_missing_tables(id, cx);
         let Some(s) = self.session() else { return };
@@ -5244,6 +5318,28 @@ impl CleisApp {
         true
     }
 
+    /// `page`'s link put in `host`, one line, after its last block that holds something (an
+    /// empty last line stays last).
+    pub fn link_in_page(&mut self, host: PageId, page: PageId, cx: &mut Context<Self>) {
+        let mut link = Block::new(BlockKind::Link, "");
+        link.target = Some(cleis_core::library::Target::Page(page).key());
+        self.lib_edit(
+            host,
+            true,
+            |d| {
+                let blocks = d.blocks();
+                let place = match blocks.last() {
+                    Some(l) if l.kind == BlockKind::Text && l.text.is_empty() => {
+                        cleis_core::library::Place::Before(l.id.clone())
+                    }
+                    _ => cleis_core::library::Place::End,
+                };
+                d.insert(place, &link)
+            },
+            cx,
+        );
+    }
+
     /// Steps made by `f` on several pages, taken back by one Ctrl+Z.
     pub fn lib_batch(&mut self, f: impl FnOnce(&mut Self)) {
         if let Some(s) = self.session() {
@@ -5317,6 +5413,9 @@ impl CleisApp {
             return true;
         }
         if self.selected_blocks_key(k, window, cx) {
+            return true;
+        }
+        if self.ticked_rows_key(k, cx) {
             return true;
         }
         let Some(s) = self.session() else {

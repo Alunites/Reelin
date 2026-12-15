@@ -34,10 +34,22 @@ pub enum Detail {
 }
 
 const DETAIL_W: f32 = 380.;
+/// The form's message when Create or Save is tried without a title (D-264).
+const NO_TITLE: &str = "Give it a title";
 
 /// What the Calendar tab keeps while it is open.
 #[derive(Default)]
 pub struct AgendaUi {
+    /// Request of 15/12/2026, 11:40: every overdue task shown, not only those of the last two
+    /// working days (See all).
+    pub all_late: bool,
+    /// How many overdue tasks the last drawing folded (See all's count).
+    pub late_hidden: std::cell::Cell<usize>,
+    /// Mockup 80a (D-262): the day whose whole list is open over the view (its "+N").
+    pub day_list: Option<i64>,
+    /// Mockup 80a: how many cards each day's column of the week holds, measured at the last
+    /// frame (`None`: not measured yet, every card shown).
+    pub rooms: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<i64, usize>>>,
     pub events: Vec<Event>,
     pub tasks: Vec<Task>,
     /// The day the view is on (days since 1970).
@@ -63,6 +75,14 @@ pub struct AgendaUi {
     pub hover_day: std::collections::BTreeSet<(i64, bool)>,
     /// The box adding a subtask to it.
     pub subtask: Option<(Entity<InputState>, Subscription)>,
+    /// Mockup 81c-A: the opened card's boxes (title, notes, place), made by `ensure_detail_boxes`.
+    pub detail_boxes: Option<DetailBoxes>,
+    /// Mockup 81c-A: the calendar line's menu open.
+    pub cal_line_menu: bool,
+    /// Remark of 13:54: the card unfolded to edit (its pen); condensed otherwise.
+    pub card_editing: Option<Detail>,
+    /// Mockup 81c-A: the mouse went down in the card (read by the page's listener).
+    pub down_in_detail: bool,
     pub loaded: bool,
     /// The organizations' calendar spaces (D-149), kept out of the Vault's spaces.
     pub spaces: Vec<cleis_store::SpaceInfo>,
@@ -372,6 +392,28 @@ pub enum FormMenu {
     Project,
 }
 
+/// Mockup 81c-A: a line of the opened card edited in place (the form's own control under it,
+/// the form itself not drawn).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    When,
+    People,
+    Project,
+    Repeat,
+    Calendar,
+}
+
+/// Mockup 81c-A: the title, the notes and (an event) the place of the opened card, typed in
+/// place; for which card, and what they held when last read from it.
+pub struct DetailBoxes {
+    pub of: Detail,
+    pub title: Entity<InputState>,
+    pub notes: Entity<TextareaState>,
+    pub place: Entity<InputState>,
+    pub seen: (String, String, String),
+    _subs: Vec<Subscription>,
+}
+
 /// The Event or Task form (mockup Cal-New): one dialog, its kind switched at the top while new.
 pub struct WorkForm {
     pub kind: FormKind,
@@ -423,6 +465,8 @@ pub struct WorkForm {
     /// Mockup 72a: a task's subtasks, written with it; the box of the next one (Enter adds it).
     pub subtasks: Vec<Subtask>,
     pub sub_box: Entity<InputState>,
+    /// Mockup 81c-A: opened from a line of the card, not drawn as a dialog.
+    pub inline: Option<Line>,
     _subs: Vec<Subscription>,
 }
 
@@ -529,6 +573,15 @@ pub(super) fn card_body(t: &Tokens, c: Option<Hsla>) -> Hsla {
     match c {
         Some(h) => mix(base, h.into(), 0.95).into(),
         None => base.into(),
+    }
+}
+
+/// A card under the pointer: a little more of its colour (request of 15/12/2026, 11:40).
+pub(super) fn card_hover(t: &Tokens, c: Option<Hsla>) -> Hsla {
+    let base = mix(t.bg.into(), t.surface.into(), 0.5);
+    match c {
+        Some(h) => mix(base, h.into(), 0.9).into(),
+        None => mix(base, t.surface_hover.into(), 0.5).into(),
     }
 }
 
@@ -1089,7 +1142,7 @@ pub fn shown_days(s: &Session) -> Vec<i64> {
 
 /// The Monday of the week shown: on a Saturday or a Sunday with the weekends hidden, the coming
 /// week (the one that ended is behind).
-fn week_of(s: &Session) -> i64 {
+pub fn week_of(s: &Session) -> i64 {
     let day = s.agenda.day;
     let start = work::week_start(day);
     if !s.prefs.calendar.weekends && work::weekday(day) >= 5 {
@@ -1286,6 +1339,7 @@ impl CleisApp {
         let mut step = UndoStep::default();
         let mut moved = 0usize;
         let mut failed = None;
+        let mut keep: Option<Detail> = None;
         for (ev, tk) in cards {
             if target_of(s, ev, tk).as_ref() == Some(&to) {
                 continue;
@@ -1327,6 +1381,9 @@ impl CleisApp {
                 if pending {
                     s.agenda.trash_events.push(old.clone());
                 }
+                if s.agenda.detail == Some(Detail::Event(old.id)) {
+                    keep = Some(Detail::Event(e.id));
+                }
                 s.agenda.events.retain(|x| x.id != old.id);
                 s.agenda.events.push(e);
                 moved += 1;
@@ -1352,6 +1409,9 @@ impl CleisApp {
                 if s.agenda.task == Some(old.id) {
                     s.agenda.task = Some(k.id);
                 }
+                if s.agenda.detail == Some(Detail::Task(old.id)) {
+                    keep = Some(Detail::Task(k.id));
+                }
                 s.agenda.tasks.retain(|x| x.id != old.id);
                 s.agenda.tasks.push(k);
                 moved += 1;
@@ -1361,7 +1421,8 @@ impl CleisApp {
             s.agenda.redo.clear();
             s.agenda.undo.push(step);
             s.agenda.several.clear();
-            s.agenda.detail = None;
+            // Mockup 81c-A: the card moved from its own line stays open, on the new one.
+            s.agenda.detail = keep;
             s.agenda.mirror_dirty = true;
         }
         s.toast = Some(match failed {
@@ -1654,11 +1715,17 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
     // D-184: the Team view keeps it (its tasks: mine and the people shown).
     let shared = p.panel;
     let side: Option<AnyElement> = match (shared, s.agenda.detail.is_some()) {
-        (false, true) => detail_panel(s, t, cx),
+        (false, true) => detail_panel(s, t, window, cx),
         // Hidden: it slides out first (01/12/2026).
         (false, false) => crate::ui::leaving(s, "cal-panel").map(|since| {
-            crate::ui::side_out("cal-panel", since, true, panel_w(s), panel(s, t, cx))
-                .into_any_element()
+            crate::ui::side_out(
+                "cal-panel",
+                since,
+                true,
+                panel_w(s),
+                panel(s, t, window, cx),
+            )
+            .into_any_element()
         }),
         (true, card) => Some({
             let open = s.agenda.task.is_some();
@@ -1677,9 +1744,9 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
             } else {
                 s.agenda.moves.track("cal-panel", [w, 0.])
             };
-            let inner: AnyElement = match detail_box(s, t, cx) {
+            let inner: AnyElement = match detail_box(s, t, window, cx) {
                 Some(d) if card => d.into_any_element(),
-                _ => panel(s, t, cx).into_any_element(),
+                _ => panel(s, t, window, cx).into_any_element(),
             };
             let el = crate::ui::move_to(
                 "cal-panel",
@@ -1731,6 +1798,22 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
                 window.focus(&main_focus, cx);
             }
         })
+        // Mockup 81c-A: a click beside the card (not in it, not in its open picker) saves the
+        // line being edited.
+        .on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                let Some(s) = this.session() else { return };
+                if std::mem::take(&mut s.agenda.down_in_detail) {
+                    return;
+                }
+                let editing = s.agenda.cal_line_menu
+                    || s.agenda.form.as_ref().is_some_and(|f| f.inline.is_some());
+                if editing {
+                    this.commit_line(Some(window), cx);
+                }
+            }),
+        )
         .child(
             div()
                 .flex_1()
@@ -2649,6 +2732,125 @@ const LANE_TALL: f32 = TALL_H + 4.;
 /// A thin card (D-129, D-143): no colour unless chosen; then a bar on its left and a hint of it
 /// in the body. `line`: one line (the month, a card over several days). Its edges are handles:
 /// dragged onto another day, the card runs over several days; the card itself moves.
+/// Mockup 80a (D-262): the "+N" of a full day; a click opens the whole day over the view.
+fn plus_chip(
+    s: &Session,
+    t: &Tokens,
+    day: i64,
+    n: usize,
+    cx: &mut Context<CleisApp>,
+) -> impl IntoElement {
+    let open = s.agenda.day_list == Some(day);
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .child(
+            div()
+                .id(SharedString::from(format!("more-{day}")))
+                .h(px(22.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(if open { t.focus } else { t.line_strong })
+                .bg(if open { t.accent_soft } else { t.surface })
+                .text_size(TEXT_XS)
+                .font_weight(W_STRONG)
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(|d| d.bg(t.surface_hover))
+                .child(format!("+{n}"))
+                .tooltip(crate::ui::tip(crate::i18n::plural(
+                    n,
+                    "{} more event",
+                    "{} more events",
+                )))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(s) = this.session() {
+                        s.agenda.day_list = if s.agenda.day_list == Some(day) {
+                            None
+                        } else {
+                            Some(day)
+                        };
+                    }
+                    cx.notify();
+                }))
+                .test_support(),
+        )
+        .when(open, |d| d.child(day_list(s, t, day, cx)))
+}
+
+/// Mockup 80a: the whole day over the view (date, count, every card, scrolling); a click
+/// outside or × closes it, the view stays.
+fn day_list(s: &Session, t: &Tokens, day: i64, cx: &mut Context<CleisApp>) -> impl IntoElement {
+    let sh = drawn(s);
+    let items: Vec<Item> = on_day(&sh, day).into_iter().collect();
+    let (_, m, dd) = work::ymd(day);
+    let wd = work::weekday(day) as usize;
+    let mut list = div()
+        .id("day-list-body")
+        .max_h(px(440.))
+        .overflow_y_scroll()
+        .p(px(8.))
+        .flex()
+        .flex_col()
+        .gap(px(6.));
+    let n = items.len();
+    for it in items {
+        list = list.child(card(s, t, it, day, false, cx));
+    }
+    let pop = menu_box(t)
+        .relative()
+        .w(px(300.))
+        .p_0()
+        .id("day-list")
+        .occlude()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            if let Some(s) = this.session() {
+                s.agenda.day_list = None;
+            }
+            cx.notify();
+        }))
+        .child(
+            div()
+                .h(px(40.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(t.line)
+                .child(div().font_weight(W_STRONG).child(format!(
+                    "{} {dd} {}",
+                    tr(work::WEEKDAYS_LONG[wd]),
+                    tr(month_long(m))
+                )))
+                .child(
+                    div()
+                        .text_size(TEXT_XS)
+                        .text_color(t.text_faint)
+                        .child(crate::i18n::plural(n, "{} event", "{} events")),
+                )
+                .child(div().flex_1())
+                .child(
+                    icon_button("day-list-close", t, "x", true)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(s) = this.session() {
+                                s.agenda.day_list = None;
+                            }
+                            cx.notify();
+                        }))
+                        .test_support(),
+                ),
+        )
+        .child(list)
+        .test_support();
+    crate::ui::popup_below_left(crate::ui::drop_in(pop), px(22.))
+}
+
 fn card(
     s: &Session,
     t: &Tokens,
@@ -2910,8 +3112,29 @@ fn card_sized(
             .test_support()
     };
     let card_target = super::ctx::CtxTarget::Work(event, task);
+    // Request of 15/12/2026, 11:40: under the pointer the card takes its colour, lighter than
+    // when it is open on the right.
+    let (edge, body) = if in_several {
+        (Some(t.accent_text), None)
+    } else if picked {
+        (Some(bar.unwrap_or(t.text)), None)
+    } else {
+        (
+            Some(
+                bar.unwrap_or(t.line_strong)
+                    .opacity(if bar.is_some() { 0.5 } else { 1. }),
+            ),
+            Some(card_hover(t, bar)),
+        )
+    };
     d.cursor_pointer()
-        .hover(|d| d.border_color(t.line_strong))
+        .hover(move |d| {
+            let d = d.border_color(edge.unwrap_or(t.line_strong));
+            match body {
+                Some(b) => d.bg(b),
+                None => d,
+            }
+        })
         .on_drag(drag(Edge::Move), card_ghost)
         .on_mouse_down(
             gpui_kit::MouseButton::Right,
@@ -3373,11 +3596,64 @@ fn week(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement
                     }
                 }),
             );
-        for (rank, it) in on_day(&sh, day)
-            .into_iter()
-            .filter(|i| !i.long())
-            .enumerate()
-        {
+        // Mockup 80a (D-262): as many cards as the column holds (measured at the last frame),
+        // the last place a "+N" when the day has more.
+        let day_items: Vec<Item> = on_day(&sh, day).into_iter().filter(|i| !i.long()).collect();
+        let total = day_items.len();
+        let room = s.agenda.rooms.borrow().get(&day).copied();
+        let shown_n = match room {
+            Some(r) if total > r => r.saturating_sub(1).max(1),
+            _ => total,
+        };
+        let rooms = s.agenda.rooms.clone();
+        let col_h = std::rc::Rc::new(std::cell::Cell::new(0f32));
+        let col_h2 = col_h.clone();
+        // The column's height (a canvas over it), then the cards' (their list).
+        body = body.relative().child(
+            gpui_kit::canvas(
+                move |b, _, _| col_h2.set(f32::from(b.size.height)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+        let mut inner =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .on_children_prepainted(move |b, window, _| {
+                    let cards: Vec<f32> = b
+                        .iter()
+                        .take(shown_n)
+                        .map(|x| f32::from(x.size.height))
+                        .collect();
+                    if cards.is_empty() || col_h.get() <= 0. {
+                        return;
+                    }
+                    // The cards shown, one after the other, while they fit; then as many more of
+                    // their average height as the rest of the column holds.
+                    let room = col_h.get() - 8.;
+                    let (mut used, mut fits) = (0f32, 0usize);
+                    for h in &cards {
+                        if used + h > room {
+                            break;
+                        }
+                        used += h + 4.;
+                        fits += 1;
+                    }
+                    if fits == cards.len() {
+                        let each = cards.iter().sum::<f32>() / cards.len() as f32 + 4.;
+                        fits += ((room - used + 4.) / each).floor().max(0.) as usize;
+                    }
+                    let fits = fits.max(1);
+                    let mut r = rooms.borrow_mut();
+                    if r.get(&day) != Some(&fits) {
+                        r.insert(day, fits);
+                        window.refresh();
+                    }
+                });
+        for (rank, it) in day_items.into_iter().take(shown_n).enumerate() {
             // D-184: a whole-day event is a full card too (the week's days scroll).
             let whole = false;
             // 07/12/2026: every key once (two cards with one key made the column shake).
@@ -3396,12 +3672,16 @@ fn week(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement
             {
                 s.agenda.flip.leave(&key, at);
             }
-            body = body.child(s.agenda.flip.item(
+            inner = inner.child(s.agenda.flip.item(
                 key,
                 format!("{day}-{rank}"),
                 card(s, t, it, day, whole, cx),
             ));
         }
+        if total > shown_n {
+            inner = inner.child(plus_chip(s, t, day, total - shown_n, cx));
+        }
+        body = body.child(inner);
         bodies = bodies.child(body.test_support());
     }
     if hours {
@@ -4128,22 +4408,9 @@ fn month(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElemen
                 }
                 n += 1;
             }
+            // Mockup 80a (D-262): "+N" opens the whole day over the month.
             if total > shown_n {
-                cell = cell.child(
-                    div()
-                        .id(SharedString::from(format!("more-{day}")))
-                        .px(px(4.))
-                        .text_size(TEXT_XS)
-                        .text_color(t.text_muted)
-                        .cursor_pointer()
-                        .hover(|d| d.text_color(t.text))
-                        .child(crate::trf!("+{} more", total - shown_n))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_day(day, cx)
-                        }))
-                        .test_support(),
-                );
+                cell = cell.child(plus_chip(s, t, day, total - shown_n, cx));
             }
             cells = cells.child(cell.test_support());
         }
@@ -4286,7 +4553,14 @@ fn task_groups(s: &Session) -> Vec<TaskGroup<'_>> {
             .filter(|t| t.overdue(now) && seen.insert(t.id))
             .collect();
         late.sort_by_key(|t| (t.day, t.time));
-        if !late.is_empty() {
+        // Request of 15/12/2026, 11:40: the last two working days' only, unless See all.
+        let before = late.len();
+        if !ui.all_late {
+            let from = work::working_days_back(now, 2);
+            late.retain(|t| t.last_day().is_some_and(|d| d >= from));
+        }
+        ui.late_hidden.set(before - late.len());
+        if !late.is_empty() || before > 0 {
             out.push(((tr("Overdue").to_owned(), None), late, None));
         }
     }
@@ -4365,6 +4639,7 @@ fn my_tasks(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoEle
         );
     }
     for ((name, date), tasks, day) in groups {
+        let late_group = day.is_none() && name == tr("Overdue");
         let others = day.map(|d| others_tasks(s, d)).unwrap_or_default();
         let total: u32 = tasks.iter().filter_map(|t| t.duration).sum();
         list = list.child(
@@ -4552,6 +4827,38 @@ fn my_tasks(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoEle
                     .test_support(),
             );
         }
+        // Request of 15/12/2026, 11:40: the older overdue tasks folded; See all shows them.
+        let hidden = s.agenda.late_hidden.get();
+        if late_group && (hidden > 0 || s.agenda.all_late) {
+            let all = s.agenda.all_late;
+            list = list.child(
+                div()
+                    .id("late-see-all")
+                    .h(px(34.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px(px(14.))
+                    .border_b_1()
+                    .border_color(t.line)
+                    .text_size(TEXT_SM)
+                    .text_color(t.accent_text)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(t.surface_hover))
+                    .child(if all {
+                        tr("Show the last two working days").to_owned()
+                    } else {
+                        crate::trf!("See all ({})", hidden)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(s) = this.session() {
+                            s.agenda.all_late = !s.agenda.all_late;
+                        }
+                        cx.notify();
+                    }))
+                    .test_support(),
+            );
+        }
         // 07/12/2026: in the Team view, the tasks of the people and groups shown (from what
         // they publish of their calendar), read only, with their face.
         for (ix, (m, who)) in others.into_iter().enumerate() {
@@ -4648,8 +4955,17 @@ fn task_detail(
     task: &Task,
     in_panel: bool,
     t: &Tokens,
+    window: &Window,
     cx: &mut Context<CleisApp>,
 ) -> impl IntoElement {
+    // Mockup 81c-A: the card shown on the right edits in place (not the one of My Tasks).
+    let boxes = s.agenda.detail_boxes.as_ref().filter(|b| {
+        in_panel
+            && b.of == Detail::Task(task.id)
+            && s.agenda.card_editing == Some(Detail::Task(task.id))
+    });
+    // Remark of 13:54: the card condensed as before; its pen (top right) opens the lines.
+    let edit_button = in_panel.then(|| edit_toggle(s, Detail::Task(task.id), t, cx));
     let id = task.id;
     let done = task.done.is_some();
     let mut meta = vec![];
@@ -4752,13 +5068,14 @@ fn task_detail(
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(
-                            div()
+                        .child(match boxes {
+                            Some(b) => detail_title(t, &b.title),
+                            None => div()
                                 .text_size(TEXT_LG)
                                 .font_weight(W_STRONG)
                                 .when(done, |d| d.line_through().text_color(t.text_muted))
                                 .child(task.title.clone()),
-                        )
+                        })
                         .when(!meta.is_empty(), |d| {
                             d.child(
                                 div()
@@ -4772,6 +5089,7 @@ fn task_detail(
                             )
                         }),
                 )
+                .children(edit_button)
                 .child(
                     icon_button("detail-close", t, "x", true)
                         .tooltip(tip(tr("Close")))
@@ -4789,7 +5107,7 @@ fn task_detail(
                         .test_support(),
                 ),
         )
-        .child(task_props(s, task, t, cx))
+        .child(task_props(s, task, boxes.is_some(), t, window, cx))
         .child(
             div()
                 .flex()
@@ -4826,7 +5144,8 @@ fn task_detail(
                     .child(Input::new(&input).id("sub-input")),
             )
         })
-        .when(!task.notes.is_empty(), |d| {
+        .when_some(boxes, |d, b| d.child(detail_notes(t, &b.notes)))
+        .when(boxes.is_none() && !task.notes.is_empty(), |d| {
             d.child(
                 div()
                     .mt(px(8.))
@@ -4874,13 +5193,83 @@ pub(super) fn prop_row(t: &Tokens, label: &str, value: impl IntoElement) -> Div 
 }
 
 /// A task's assignees, its day, its repeat, its page, who added it (mockup Lib-Task).
-fn task_props(s: &Session, task: &Task, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn task_props(
+    s: &Session,
+    task: &Task,
+    edit: bool,
+    t: &Tokens,
+    window: &Window,
+    cx: &mut Context<CleisApp>,
+) -> Div {
     let mut d = div()
         .py(px(8.))
         .flex()
         .flex_col()
         .border_b_1()
         .border_color(t.line);
+    // Mockup 81c-A: each line opens the form's own control under it.
+    if edit {
+        let mut who = div().flex().flex_wrap().gap(px(6.));
+        for p in &task.assignees {
+            who = who.child(pill(s, t, p, None, cx));
+        }
+        for n in &task.named {
+            who = who.child(named_face(t, n));
+        }
+        if task.assignees.is_empty() && task.named.is_empty() {
+            who = who.child(div().text_color(t.text_faint).child(tr("No one")));
+        }
+        d = d.child(line_row(
+            s,
+            t,
+            Line::People,
+            tr("Assignees"),
+            who,
+            window,
+            cx,
+        ));
+        d = d.child(line_row(
+            s,
+            t,
+            Line::When,
+            tr("When"),
+            task_when(task),
+            window,
+            cx,
+        ));
+        let project = task
+            .page
+            .filter(|p| s.library.nodes.contains_key(p))
+            .map(|p| (super::library::title_of(&s.library, p), p));
+        d = d.child(line_row(
+            s,
+            t,
+            Line::Project,
+            tr("Project"),
+            match project {
+                Some((name, p)) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("file", 13., t.text_muted))
+                    .child(name)
+                    .children(project_no(s, p, t)),
+                None => div().text_color(t.text_faint).child(tr("None")),
+            },
+            window,
+            cx,
+        ));
+        d = d.child(line_row(
+            s,
+            t,
+            Line::Repeat,
+            tr("Repeat"),
+            repeat_value(t, task.repeat),
+            window,
+            cx,
+        ));
+        return task_extra_rows(s, task, d, t, cx);
+    }
     if !task.assignees.is_empty() || !task.named.is_empty() {
         let mut who = div().flex().flex_wrap().gap(px(6.));
         for p in &task.assignees {
@@ -4903,21 +5292,7 @@ fn task_props(s: &Session, task: &Task, t: &Tokens, cx: &mut Context<CleisApp>) 
         }
         d = d.child(prop_row(t, tr("Assignees"), who));
     }
-    let mut when = vec![];
-    match (task.day, task.end_day) {
-        (Some(a), Some(b)) if b > a => when.push(format!("{} → {}", short_date(a), short_date(b))),
-        (Some(a), _) => when.push(short_date(a)),
-        _ => when.push(tr("No date").to_owned()),
-    }
-    when.push(
-        task.time
-            .map(work::clock)
-            .unwrap_or_else(|| tr("Anytime").to_owned()),
-    );
-    if let Some(du) = task.duration {
-        when.push(work::duration(du));
-    }
-    d = d.child(prop_row(t, tr("When"), when.join(" · ")));
+    d = d.child(prop_row(t, tr("When"), task_when(task)));
     if task.repeat != Repeat::Never {
         d = d.child(prop_row(
             t,
@@ -4942,10 +5317,23 @@ fn task_props(s: &Session, task: &Task, t: &Tokens, cx: &mut Context<CleisApp>) 
                 .hover(|d| d.underline())
                 .child(icon("file", 13., t.accent_text))
                 .child(title)
+                // Remark of 13:54: its file number too.
+                .children(project_no(s, page, t))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_page(page, window, cx)))
                 .test_support(),
         ));
     }
+    task_extra_rows(s, task, d, t, cx)
+}
+
+/// Under a task's lines: its activity on the project, who added it.
+fn task_extra_rows(
+    s: &Session,
+    task: &Task,
+    mut d: Div,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
     // Lot 70 (mockup 70f): its activity and what it counts on the project (Billing's members).
     let minutes = task
         .duration
@@ -4984,6 +5372,340 @@ fn task_props(s: &Session, task: &Task, t: &Tokens, cx: &mut Context<CleisApp>) 
     d
 }
 
+/// Mockup 81c-A: an event's lines on its card: When, Calendar, People, Where, Repeat.
+#[allow(clippy::too_many_arguments)]
+fn event_lines(
+    s: &Session,
+    e: &Event,
+    when: &str,
+    place: &Entity<InputState>,
+    t: &Tokens,
+    window: &Window,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let cal = match target_of(s, Some(e.id), None) {
+        Some(to) => move_targets(s, t, true)
+            .into_iter()
+            .find(|(x, ..)| *x == to)
+            .map(|(_, name, _, c)| (name, c)),
+        None => None,
+    };
+    let mut people = div().flex().flex_wrap().gap(px(6.));
+    for p in &e.people {
+        people = people.child(pill(s, t, p, None, cx));
+    }
+    if e.people.is_empty() {
+        people = people.child(div().text_color(t.text_faint).child(tr("No one")));
+    }
+    div()
+        .py(px(8.))
+        .flex()
+        .flex_col()
+        .border_b_1()
+        .border_color(t.line)
+        .child(line_row(
+            s,
+            t,
+            Line::When,
+            tr("When"),
+            when.to_owned(),
+            window,
+            cx,
+        ))
+        .child(line_row(
+            s,
+            t,
+            Line::Calendar,
+            tr("Calendar"),
+            match cal {
+                Some((name, c)) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when_some(c, |d, c| d.child(crate::ui::colour_mark(c)))
+                    .child(name),
+                None => div().text_color(t.text_faint).child(tr("My calendar")),
+            },
+            window,
+            cx,
+        ))
+        .child(line_row(
+            s,
+            t,
+            Line::People,
+            tr("People"),
+            people,
+            window,
+            cx,
+        ))
+        // The place: typed in place, as the title.
+        .child(
+            div()
+                .mx(px(6.))
+                .min_h(px(34.))
+                .px(px(9.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_none()
+                        .text_size(TEXT_SM)
+                        .text_color(t.text_muted)
+                        .child(tr("Where")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(TEXT_SM)
+                        .child(crate::ui::in_place(
+                            "detail-place",
+                            t,
+                            Input::new(place).id("detail-place").text_size(TEXT_SM),
+                        )),
+                ),
+        )
+        .child(line_row(
+            s,
+            t,
+            Line::Repeat,
+            tr("Repeat"),
+            repeat_value(t, e.repeat),
+            window,
+            cx,
+        ))
+}
+
+/// A task's day, time and length, as one line.
+fn task_when(task: &Task) -> String {
+    let mut when = vec![];
+    match (task.day, task.end_day) {
+        (Some(a), Some(b)) if b > a => when.push(format!("{} → {}", short_date(a), short_date(b))),
+        (Some(a), _) => when.push(short_date(a)),
+        _ => when.push(tr("No date").to_owned()),
+    }
+    when.push(
+        task.time
+            .map(work::clock)
+            .unwrap_or_else(|| tr("Anytime").to_owned()),
+    );
+    if let Some(du) = task.duration {
+        when.push(work::duration(du));
+    }
+    when.join(" · ")
+}
+
+fn repeat_value(t: &Tokens, r: Repeat) -> Div {
+    if r == Repeat::Never {
+        div().text_color(t.text_faint).child(tr("Never"))
+    } else {
+        div().child(tr_dynamic_label(r.label()))
+    }
+}
+
+/// A name typed for someone who is not a member (D-184), as on the card.
+fn named_face(t: &Tokens, n: &str) -> Div {
+    div()
+        .h(px(26.))
+        .pl(px(4.))
+        .pr(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded_full()
+        .bg(t.surface_active)
+        .child(avatar(t, &crate::org::initials(n), 18.))
+        .child(n.to_owned())
+}
+
+/// A project's file number beside its name (remark of 13:54), when it has one.
+fn project_no(s: &Session, page: cleis_core::PageId, t: &Tokens) -> Option<Div> {
+    let n = s.library.nodes.get(&page)?;
+    let no = super::page_blocks::number_of(&s.library, n);
+    (!no.is_empty()).then(|| div().text_color(t.text_faint).child(no))
+}
+
+/// Remark of 15/12/2026, 13:54: the pen at the card's top right unfolds its lines to edit
+/// (mockup 81c-A); ✓ saves what is open and folds it back to the condensed card.
+fn edit_toggle(s: &Session, d: Detail, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+    let on = s.agenda.card_editing == Some(d);
+    icon_button(
+        if on {
+            "detail-edit-done"
+        } else {
+            "detail-edit"
+        },
+        t,
+        if on { "check" } else { "pen" },
+        true,
+    )
+    .when(on, |b| b.bg(t.accent_soft))
+    .tooltip(tip(tr(if on { "Done" } else { "Edit" })))
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        if on {
+            this.commit_line(Some(window), cx);
+            this.commit_detail_text(cx);
+            if let Some(s) = this.session() {
+                s.agenda.card_editing = None;
+            }
+        } else if let Some(s) = this.session() {
+            s.agenda.card_editing = Some(d);
+        }
+        cx.notify();
+    }))
+    .test_support()
+    .into_any_element()
+}
+
+/// Mockup 81c-A: the card's title typed in place (the dashed line of 80b).
+fn detail_title(t: &Tokens, title: &Entity<InputState>) -> Div {
+    div()
+        .ml(px(-8.))
+        .text_size(TEXT_LG)
+        .font_weight(W_STRONG)
+        .child(crate::ui::in_place(
+            "detail-title",
+            t,
+            Input::new(title).id("detail-title").text_size(TEXT_LG),
+        ))
+}
+
+/// Mockup 81c-A: the card's notes typed in place.
+fn detail_notes(t: &Tokens, notes: &Entity<TextareaState>) -> Div {
+    div()
+        .mt(px(8.))
+        .p(px(14.))
+        .border_t_1()
+        .border_color(t.line)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_size(TEXT_XS)
+                .font_weight(W_MEDIUM)
+                .text_color(t.text_muted)
+                .child(tr("Notes")),
+        )
+        .child(
+            div()
+                .id("detail-notes-box")
+                .ml(px(-10.))
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(gpui_kit::Hsla::transparent_black())
+                .hover(|d| d.border_color(t.focus))
+                .child(
+                    gpui_kit::component::input::Textarea::new(notes)
+                        .appearance(false)
+                        .text_size(TEXT_SM),
+                )
+                .test_support(),
+        )
+}
+
+/// Mockup 81c-A: a line of the opened card: grey under the pointer with its pen, outlined in
+/// the accent while open, the form's own control under it then.
+#[allow(clippy::too_many_arguments)]
+fn line_row(
+    s: &Session,
+    t: &Tokens,
+    line: Line,
+    label: &str,
+    value: impl IntoElement,
+    window: &Window,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let key = format!("{line:?}").to_lowercase();
+    let group: SharedString = format!("line-{key}").into();
+    let open = s
+        .agenda
+        .form
+        .as_ref()
+        .is_some_and(|f| f.inline == Some(line))
+        || (line == Line::Calendar && s.agenda.cal_line_menu);
+    let row = div()
+        .id(SharedString::from(format!("line-{key}")))
+        .group(group.clone())
+        .min_h(px(34.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(if open {
+            t.focus
+        } else {
+            gpui_kit::Hsla::transparent_black()
+        })
+        .when(open, |d| d.bg(t.accent_soft))
+        .when(!open, |d| d.hover(|d| d.bg(t.surface_hover)))
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(96.))
+                .flex_none()
+                .text_size(TEXT_SM)
+                .text_color(t.text_muted)
+                .child(label.to_owned()),
+        )
+        .child(div().flex_1().min_w_0().text_size(TEXT_SM).child(value))
+        .child(
+            div()
+                .flex_none()
+                .when(!open, |d| d.invisible().group_hover(group, |d| d.visible()))
+                .child(icon("pen", 13., t.text_faint)),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.open_line(line, window, cx)
+        }))
+        .test_support();
+    let under: Option<AnyElement> = match line {
+        Line::Calendar if open => Some(calendar_line_menu(s, t, cx).into_any_element()),
+        _ if open => form_dialog(s, t, window, true, cx),
+        _ => None,
+    };
+    div()
+        .mx(px(6.))
+        .flex()
+        .flex_col()
+        .child(row)
+        .when_some(under, |d, el| {
+            d.child(div().pl(px(114.)).pr(px(8.)).py(px(6.)).child(el))
+        })
+}
+
+/// Mockup 81c-A: the calendar line's choices (those of right-click › Calendar, D-215).
+fn calendar_line_menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let (e, k) = match s.agenda.detail {
+        Some(Detail::Event(id)) => (Some(id), None),
+        Some(Detail::Task(id)) => (None, Some(id)),
+        None => (None, None),
+    };
+    let now = target_of(s, e, k);
+    let mut m = menu_box(t).relative().w(px(260.));
+    for (to, name, _, colour) in move_targets(s, t, e.is_some()) {
+        let on = now.as_ref() == Some(&to);
+        let id = format!("line-cal-{}", to.key());
+        m = m.child(
+            menu_item(id, t, on.then_some("check"), name, false)
+                .when(!on, |d| d.pl(px(30.)))
+                .when_some(colour, |d, c| d.child(crate::ui::colour_mark(c)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.line_calendar(to.clone(), cx)
+                }))
+                .test_support(),
+        );
+    }
+    m
+}
+
 fn tr_dynamic_label(s: &str) -> String {
     crate::i18n::tr_dynamic(s)
 }
@@ -4993,9 +5715,16 @@ fn event_detail(
     s: &Session,
     e: &Event,
     t: &Tokens,
+    window: &Window,
     cx: &mut Context<CleisApp>,
 ) -> impl IntoElement {
     let id = e.id;
+    // Mockup 81c-A: edited in place, unless its account's calendar cannot be written to.
+    let writable = !super::outside::cal_of(s, e).is_some_and(|c| !c.writable());
+    let boxes = s.agenda.detail_boxes.as_ref().filter(|b| {
+        writable && b.of == Detail::Event(id) && s.agenda.card_editing == Some(Detail::Event(id))
+    });
+    let edit_button = writable.then(|| edit_toggle(s, Detail::Event(id), t, cx));
     let mut when = if e.end_day > e.day {
         format!("{} → {}", short_date(e.day), short_date(e.end_day))
     } else {
@@ -5082,19 +5811,23 @@ fn event_detail(
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(
-                            div()
+                        .child(match boxes {
+                            Some(b) => detail_title(t, &b.title),
+                            None => div()
                                 .text_size(TEXT_LG)
                                 .font_weight(W_STRONG)
                                 .child(e.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(TEXT_SM)
-                                .text_color(t.text_muted)
-                                .child(when),
-                        ),
+                        })
+                        .when(boxes.is_none(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(TEXT_SM)
+                                    .text_color(t.text_muted)
+                                    .child(when.clone()),
+                            )
+                        }),
                 )
+                .children(edit_button)
                 .child(
                     icon_button("detail-close", t, "x", true)
                         .tooltip(tip(tr("Close")))
@@ -5107,6 +5840,10 @@ fn event_detail(
                         .test_support(),
                 ),
         )
+        // Mockup 81c-A: its lines, each edited in place.
+        .when_some(boxes, |d, b| {
+            d.child(event_lines(s, e, &when, &b.place, t, window, cx))
+        })
         // Outlook or a link (D-163): Join, where it comes from, my answer.
         .children(super::outside::detail_rows(s, e, t, cx))
         // Its project (D-156): opens its page.
@@ -5132,6 +5869,7 @@ fn event_detail(
                                 .hover(|d| d.underline())
                                 .child(icon("file", 13., t.accent_text))
                                 .child(super::library::title_of(&s.library, page))
+                                .children(project_no(s, page, t))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_page(page, window, cx)
                                 }))
@@ -5175,7 +5913,10 @@ fn event_detail(
             )
             .child(people.pb(px(8.)).border_b_1().border_color(t.line))
         })
-        .when(!e.notes.trim().is_empty(), |d| {
+        .when_some(boxes, |d, b| {
+            d.child(detail_notes(t, &b.notes).mt_0().border_t_0().border_b_1())
+        })
+        .when(boxes.is_none() && !e.notes.trim().is_empty(), |d| {
             d.child(
                 div()
                     .p(px(14.))
@@ -5202,7 +5943,7 @@ fn event_detail(
                 .gap(px(6.))
                 .text_size(TEXT_SM)
                 .text_color(t.text_muted)
-                .when(e.repeat != Repeat::Never, |d| {
+                .when(boxes.is_none() && e.repeat != Repeat::Never, |d| {
                     d.child(
                         div()
                             .flex()
@@ -5237,15 +5978,15 @@ fn event_detail(
 
 /// The panel of the event or task clicked, in place of the panel on the right.
 /// The card shown: its box, without any entrance (the caller animates it).
-fn detail_box(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+fn detail_box(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) -> Option<Div> {
     let body: AnyElement = match s.agenda.detail? {
         Detail::Event(id) => {
             let e = s.agenda.events.iter().find(|e| e.id == id)?;
-            event_detail(s, e, t, cx).into_any_element()
+            event_detail(s, e, t, window, cx).into_any_element()
         }
         Detail::Task(id) => {
             let k = s.agenda.tasks.iter().find(|k| k.id == id)?;
-            task_detail(s, k, true, t, cx).into_any_element()
+            task_detail(s, k, true, t, window, cx).into_any_element()
         }
     };
     Some(
@@ -5255,6 +5996,16 @@ fn detail_box(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
                 .w(px(DETAIL_W))
                 .flex_none()
                 .h_full()
+                // Mockup 81c-A: a click in the card does not save its line (the page's own
+                // listener, called after this one, reads it).
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        if let Some(s) = this.session() {
+                            s.agenda.down_in_detail = true;
+                        }
+                    }),
+                )
                 .map(|d| crate::ui::side_bg(d, "work-detail", s, t))
                 .border_l_1()
                 .border_color(t.line)
@@ -5267,17 +6018,22 @@ fn detail_box(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
 }
 
 /// The card shown when the right panel is hidden: it slides in.
-fn detail_panel(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<AnyElement> {
+fn detail_panel(
+    s: &Session,
+    t: &Tokens,
+    window: &Window,
+    cx: &mut Context<CleisApp>,
+) -> Option<AnyElement> {
     let key = match s.agenda.detail? {
         Detail::Event(id) => format!("detail-{id}"),
         Detail::Task(id) => format!("detail-{id}"),
     };
-    Some(crate::ui::panel_in(key, detail_box(s, t, cx)?).into_any_element())
+    Some(crate::ui::panel_in(key, detail_box(s, t, window, cx)?).into_any_element())
 }
 
 // ---------- right panel ----------
 
-fn panel(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+fn panel(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) -> impl IntoElement {
     let now = today();
     let ui = &s.agenda;
     let mins = now_minutes();
@@ -5607,7 +6363,7 @@ fn panel(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElemen
                             cx.notify();
                         }
                     }))
-                    .child(task_detail(s, task, false, t, cx)),
+                    .child(task_detail(s, task, false, t, window, cx)),
             )
         })
         .test_support()
@@ -5871,9 +6627,14 @@ pub fn form_dialog(
     s: &Session,
     t: &Tokens,
     window: &Window,
+    inline: bool,
     cx: &mut Context<CleisApp>,
-) -> Option<impl IntoElement> {
+) -> Option<AnyElement> {
     let f = s.agenda.form.as_ref()?;
+    // Mockup 81c-A: opened from a line of the card, only that line's control is drawn, there.
+    if f.inline.is_some() != inline {
+        return None;
+    }
     let event = f.kind == FormKind::Event;
     let editing = f.editing();
     // 03/12/2026: an event or a task already made changes into the other (saved as the other,
@@ -5963,13 +6724,13 @@ pub fn form_dialog(
             .font_weight(W_MEDIUM)
             .child(tr(label))
     };
-    let when = if event {
+    // The time boxes after the day (mockup 81c-A: apart from it on a line of the card).
+    let times = if event {
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .child(date_button)
             .when(!f.all_day, |d| {
                 d.child(spin(s, SpinField::Start, window, t, cx))
                     .child(div().text_color(t.text_faint).child("–"))
@@ -5991,7 +6752,6 @@ pub fn form_dialog(
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .child(date_button)
             .map(|d| match f.time {
                 Some(_) => d.child(spin(s, SpinField::Time, window, t, cx)).child(
                     icon_button("form-time-clear", t, "x", true)
@@ -6025,6 +6785,21 @@ pub fn form_dialog(
                     .child(icon("clock", 14., t.text_muted))
                     .child(spin(s, SpinField::Duration, window, t, cx)),
             )
+    };
+    let when_line = f.inline == Some(Line::When);
+    let (when, when_parts) = if when_line {
+        (div(), Some((date_button, times)))
+    } else {
+        (
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(date_button)
+                .child(times),
+            None,
+        )
     };
     let menu_open = f.menu;
     let repeat = div()
@@ -6078,7 +6853,7 @@ pub fn form_dialog(
         let chosen_no = f
             .page
             .and_then(|p| s.library.nodes.get(&p))
-            .map(super::page_blocks::number_of)
+            .map(|n| super::page_blocks::number_of(&s.library, n))
             .unwrap_or_default();
         div()
             .relative()
@@ -6129,43 +6904,84 @@ pub fn form_dialog(
                     t,
                     cx,
                 )));
-                let none_act: crate::ui::NavAct = std::rc::Rc::new(|this, _, cx| {
-                    if let Some(f) = this.session().and_then(|s| s.agenda.form.as_mut()) {
-                        f.page = None;
-                        f.menu = None;
-                    }
-                    cx.notify();
+                let found = super::page_blocks::projects_ranked(s, &q, f.page);
+                let typed = q.trim().to_owned();
+                let exact_found = found.iter().any(|(_, n, _, _)| {
+                    cleis_core::text::fold(n) == cleis_core::text::fold(&typed)
                 });
-                let sel = s.nav.line(Some(k), none_act);
-                k += 1;
-                list = list.child(
-                    menu_item(
-                        "project-none",
-                        t,
-                        f.page.is_none().then_some("check"),
-                        tr("None"),
-                        false,
-                    )
-                    .when(sel, |d| d.bg(t.surface_hover))
-                    .when(f.page.is_some(), |d| d.pl(px(30.)))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                for (i, (pid, name, _table, no)) in found.into_iter().take(40).enumerate() {
+                    let on = f.page == Some(pid);
+                    // 14/12/2026 (user's request): the project chosen, clicked again, is taken
+                    // off (no "None" line any more); under the pointer its tick turns to ×.
+                    let pick = move |this: &mut CleisApp| {
                         if let Some(f) = this.session().and_then(|s| s.agenda.form.as_mut()) {
-                            f.page = None;
+                            f.page = if f.page == Some(pid) { None } else { Some(pid) };
                             f.menu = None;
                         }
-                        cx.notify();
-                    }))
-                    .test_support(),
-                );
-                let found = super::page_blocks::projects(s, &q);
-                // 01/12/2026: a name of one's own: a new project, a row of the project table.
-                let typed = q.trim().to_owned();
-                if !typed.is_empty()
-                    && !found.iter().any(|(_, n, _, _)| {
-                        cleis_core::text::fold(n) == cleis_core::text::fold(&typed)
-                    })
-                    && project_table(s).is_some()
-                {
+                    };
+                    let sel = s.nav.line(
+                        Some(k),
+                        std::rc::Rc::new(move |this, _, cx| {
+                            pick(this);
+                            cx.notify();
+                        }),
+                    );
+                    k += 1;
+                    list = list.child(
+                        // 14/12/2026 (user's remark): the name, cut before the number; the number
+                        // alone at the right edge (no table name).
+                        menu_item(format!("project-{i}"), t, None, "", false)
+                            .group("project-on")
+                            .when(sel, |d| d.bg(t.surface_hover))
+                            .when(!on, |d| d.pl(px(30.)))
+                            .when(on, |d| {
+                                d.child(
+                                    div()
+                                        .relative()
+                                        .size(px(14.))
+                                        .flex_none()
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .child(icon("check", 14., t.text))
+                                                .group_hover("project-on", |s| s.invisible()),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("project-off")
+                                                .absolute()
+                                                .inset_0()
+                                                .invisible()
+                                                .group_hover("project-on", |s| s.visible())
+                                                .child(icon("x", 14., t.text_muted))
+                                                .tooltip(crate::ui::tip(tr("Remove the project")))
+                                                .test_support(),
+                                        ),
+                                )
+                            })
+                            // The empty label's gap taken back: aligned with the other lines.
+                            .child(div().ml(px(-8.)).flex_1().min_w_0().truncate().child(name))
+                            .when(!no.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .pl(px(12.))
+                                        .text_size(TEXT_SM)
+                                        .text_color(t.text_muted)
+                                        .child(no),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                pick(this);
+                                cx.notify();
+                            }))
+                            .test_support(),
+                    );
+                }
+                // 01/12/2026: a name of one's own: a new project, a row of the project table; last
+                // (14/12/2026), after the projects found.
+                if !typed.is_empty() && !exact_found && project_table(s).is_some() {
                     let name = typed.clone();
                     list = list.child(
                         menu_item(
@@ -6192,69 +7008,6 @@ pub fn form_dialog(
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.form_new_project(&name, cx)),
                         )
-                        .test_support(),
-                    );
-                }
-                // The table's name only when there are several project tables.
-                let several = {
-                    let mut t: Vec<&String> = found.iter().map(|x| &x.2).collect();
-                    t.sort();
-                    t.dedup();
-                    t.len() > 1
-                };
-                for (i, (pid, name, table, no)) in found.into_iter().take(40).enumerate() {
-                    let on = f.page == Some(pid);
-                    let bare = no.is_empty();
-                    let sel = s.nav.line(
-                        Some(k),
-                        std::rc::Rc::new(move |this, _, cx| {
-                            if let Some(f) = this.session().and_then(|s| s.agenda.form.as_mut()) {
-                                f.page = Some(pid);
-                                f.menu = None;
-                            }
-                            cx.notify();
-                        }),
-                    );
-                    k += 1;
-                    list = list.child(
-                        menu_item(
-                            format!("project-{i}"),
-                            t,
-                            on.then_some("check"),
-                            name,
-                            false,
-                        )
-                        .when(sel, |d| d.bg(t.surface_hover))
-                        .when(!on, |d| d.pl(px(30.)))
-                        // 10/12/2026: the number at the right edge of the list.
-                        .when(!no.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .ml_auto()
-                                    .pl(px(8.))
-                                    .flex_none()
-                                    .text_size(TEXT_SM)
-                                    .text_color(t.text_muted)
-                                    .child(no),
-                            )
-                        })
-                        .when(several, |d| {
-                            d.child(
-                                div()
-                                    .when(bare, |d| d.ml_auto())
-                                    .pl(px(8.))
-                                    .text_size(TEXT_XS)
-                                    .text_color(t.text_faint)
-                                    .child(table),
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(f) = this.session().and_then(|s| s.agenda.form.as_mut()) {
-                                f.page = Some(pid);
-                                f.menu = None;
-                            }
-                            cx.notify();
-                        }))
                         .test_support(),
                     );
                 }
@@ -6751,6 +7504,39 @@ pub fn form_dialog(
                     ),
             )
     });
+    if let Some(line) = f.inline {
+        let el = match line {
+            // The time first, its ✓, then the day: its calendar opens below, over the
+            // card's other lines, not over the time.
+            Line::When => {
+                let (day, times) = when_parts.expect("the When line");
+                let _ = when;
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(6.))
+                    .child(
+                        div().flex().items_center().gap(px(6.)).child(times).child(
+                            icon_button("line-done", t, "check", true)
+                                .tooltip(tip(tr("Save (Enter)")))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.commit_line(Some(window), cx)
+                                }))
+                                .test_support(),
+                        ),
+                    )
+                    .child(day)
+                    .into_any_element()
+            }
+            Line::People => people.into_any_element(),
+            Line::Project => project.into_any_element(),
+            Line::Repeat => repeat.into_any_element(),
+            Line::Calendar => div().into_any_element(),
+        };
+        return Some(el);
+    }
     let width = FORM_W;
     let card = div()
         .id("work-form")
@@ -6794,7 +7580,17 @@ pub fn form_dialog(
                         .test_support(),
                 ),
         )
-        .child(
+        // Mockups 80b (B), 80c (D-264): the title typed in place, at its own size (20 px,
+        // 14/12 17:03); Create tried without it: the orange triangle.
+        .child({
+            let missing = f.error.as_deref() == Some(tr(NO_TITLE))
+                && f.title.read(cx).value().trim().is_empty();
+            let needed = crate::ui::needed_icon("form-title-needed", t, "Needed: a title");
+            let title = Input::new(&f.title)
+                .id("form-title")
+                .text_size(TEXT_XL)
+                .line_height(px(26.))
+                .when(missing, |i| i.suffix(needed));
             div()
                 .px(px(14.))
                 .pt(px(10.))
@@ -6802,14 +7598,12 @@ pub fn form_dialog(
                 .text_size(TEXT_XL)
                 .line_height(px(26.))
                 .font_weight(W_STRONG)
-                .child(
-                    Input::new(&f.title)
-                        .id("form-title")
-                        .appearance(false)
-                        .text_size(TEXT_XL)
-                        .line_height(px(26.)),
-                ),
-        )
+                .child(crate::ui::needed(
+                    t,
+                    missing,
+                    crate::ui::in_place("form-title", t, title),
+                ))
+        })
         .child(
             div()
                 .px(px(14.))
@@ -6966,7 +7760,8 @@ pub fn form_dialog(
                         .test_support(),
                     ),
                 ),
-            )),
+            ))
+            .into_any_element(),
     )
 }
 
@@ -7041,11 +7836,6 @@ impl CleisApp {
     }
 
     /// A day from the month's "+N more": shown alone.
-    fn open_day(&mut self, day: i64, cx: &mut Context<Self>) {
-        self.go_to(day, cx);
-        self.calendar_prefs_with(|p| p.span = "day".into(), cx);
-    }
-
     /// Previous or next day, week or month.
     pub fn agenda_step(&mut self, step: i64, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
@@ -7162,7 +7952,10 @@ impl CleisApp {
                             && s.agenda.form.as_ref().and_then(|f| f.menu)
                                 == Some(FormMenu::Project)
                         {
-                            let first = super::page_blocks::projects(s, &q).first().map(|x| x.0);
+                            let chosen = s.agenda.form.as_ref().and_then(|f| f.page);
+                            let first = super::page_blocks::projects_ranked(s, &q, chosen)
+                                .first()
+                                .map(|x| x.0);
                             if let Some(f) = s.agenda.form.as_mut() {
                                 if first.is_some() {
                                     f.page = first;
@@ -7323,6 +8116,7 @@ impl CleisApp {
                 private: e.private,
                 subtasks: vec![],
                 sub_box,
+                inline: None,
                 _subs: subs,
             },
             (_, Some(k)) => WorkForm {
@@ -7360,6 +8154,7 @@ impl CleisApp {
                 private: false,
                 subtasks: k.subtasks.clone(),
                 sub_box,
+                inline: None,
                 _subs: subs,
             },
             _ => WorkForm {
@@ -7397,6 +8192,7 @@ impl CleisApp {
                 private: false,
                 subtasks: vec![],
                 sub_box,
+                inline: None,
                 _subs: subs,
             },
         };
@@ -7456,6 +8252,310 @@ impl CleisApp {
             }
         }
         self.show_form(FormKind::Event, Some(e), None, None, window, cx);
+    }
+
+    /// Mockup 81c-A: a line of the opened card clicked: the form's control for it, under the
+    /// line, its picker open; the line saved when it closes (`commit_line`).
+    pub fn open_line(&mut self, line: Line, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let Some(d) = s.agenda.detail else { return };
+        if s.agenda
+            .form
+            .as_ref()
+            .is_some_and(|f| f.inline == Some(line))
+        {
+            self.commit_line(Some(window), cx);
+            return;
+        }
+        if s.agenda.form.as_ref().is_some_and(|f| f.inline.is_some()) {
+            self.commit_line(Some(window), cx);
+        }
+        let Some(s) = self.session() else { return };
+        s.agenda.cal_line_menu = false;
+        s.agenda.card_editing = Some(d);
+        if line == Line::Calendar {
+            s.agenda.cal_line_menu = true;
+            cx.notify();
+            return;
+        }
+        let (kind, e, k) = match d {
+            Detail::Event(id) => match s.agenda.events.iter().find(|e| e.id == id).cloned() {
+                Some(e) => (FormKind::Event, Some(e), None),
+                None => return,
+            },
+            Detail::Task(id) => match s.agenda.tasks.iter().find(|k| k.id == id).cloned() {
+                Some(k) => (FormKind::Task, None, Some(k)),
+                None => return,
+            },
+        };
+        self.show_form(kind, e, k, None, window, cx);
+        let Some(s) = self.session() else { return };
+        let focus = s.main_focus.clone();
+        let Some(f) = s.agenda.form.as_mut() else {
+            return;
+        };
+        f.inline = Some(line);
+        let search = f.search.clone();
+        window.focus(&focus, cx);
+        match line {
+            // The day's button and the time under the line; the day's calendar opens on its
+            // button (opened at once, it covered the time on a card low in the window).
+            Line::When => {}
+            Line::People | Line::Project | Line::Repeat => {
+                let m = match line {
+                    Line::People => FormMenu::People,
+                    Line::Project => FormMenu::Project,
+                    _ => FormMenu::Repeat,
+                };
+                self.form_menu(m, cx);
+                if line != Line::Repeat {
+                    let hint = if line == Line::Project {
+                        tr("Search a project")
+                    } else {
+                        tr("Search")
+                    };
+                    search.update(cx, |i, cx| {
+                        i.set_value("", window, cx);
+                        i.set_placeholder(hint, window, cx);
+                        i.focus(window, cx);
+                    });
+                }
+            }
+            Line::Calendar => {}
+        }
+        cx.notify();
+    }
+
+    /// Mockup 81c-A: the line edited saved (one Ctrl+Z, sent to its account as from the form),
+    /// the card left as it was.
+    pub fn commit_line(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        s.agenda.cal_line_menu = false;
+        if !s.agenda.form.as_ref().is_some_and(|f| f.inline.is_some()) {
+            cx.notify();
+            return;
+        }
+        self.save_form_in(window, cx);
+        // Not saved (a time that ends before it starts…): the line closes unsaved.
+        if let Some(s) = self.session()
+            && s.agenda.form.as_ref().is_some_and(|f| f.inline.is_some())
+        {
+            s.toast = s
+                .agenda
+                .form
+                .as_ref()
+                .and_then(|f| f.error.clone())
+                .or(Some(tr("Not saved").into()));
+            s.agenda.form = None;
+            s.calendar = None;
+        }
+        cx.notify();
+    }
+
+    /// Mockup 81c-A: a line whose menu takes one choice (Repeat, Project) is saved once the
+    /// menu has closed. Called at each drawing.
+    fn follow_line(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.session().and_then(|s| s.agenda.form.as_ref()) else {
+            return;
+        };
+        // Another card opened (or none): the line of the first one is saved.
+        let of = match (&f.event, &f.task) {
+            (Some(e), _) => Some(Detail::Event(e.id)),
+            (_, Some(k)) => Some(Detail::Task(k.id)),
+            _ => None,
+        };
+        let left = f.inline.is_some() && self.session().is_some_and(|s| s.agenda.detail != of);
+        let Some(f) = self.session().and_then(|s| s.agenda.form.as_ref()) else {
+            return;
+        };
+        let closed = left
+            || match f.inline {
+                Some(Line::Repeat) => f.menu != Some(FormMenu::Repeat),
+                Some(Line::Project) => f.menu != Some(FormMenu::Project),
+                _ => false,
+            };
+        if closed {
+            self.commit_line(None, cx);
+        }
+    }
+
+    /// Mockup 81c-A: the boxes of the opened card (title, notes, place), made here (they need
+    /// the window) and kept in step with the card while not typed in.
+    pub fn ensure_detail_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_line(cx);
+        let Some(s) = self.session() else { return };
+        let Some(d) = s
+            .agenda
+            .detail
+            .filter(|_| s.tab == crate::app::Tab::Calendar)
+        else {
+            s.agenda.detail_boxes = None;
+            s.agenda.card_editing = None;
+            return;
+        };
+        if s.agenda.card_editing.is_some_and(|c| c != d) {
+            s.agenda.card_editing = None;
+        }
+        let now = match d {
+            Detail::Event(id) => s.agenda.events.iter().find(|e| e.id == id).map(|e| {
+                (
+                    e.title.clone(),
+                    e.notes.clone(),
+                    super::outside::place_of(e).unwrap_or_default(),
+                )
+            }),
+            Detail::Task(id) => s
+                .agenda
+                .tasks
+                .iter()
+                .find(|k| k.id == id)
+                .map(|k| (k.title.clone(), k.notes.clone(), String::new())),
+        };
+        let Some(now) = now else {
+            s.agenda.detail_boxes = None;
+            return;
+        };
+        if let Some(b) = s.agenda.detail_boxes.as_mut()
+            && b.of == d
+        {
+            if b.seen != now {
+                use gpui_kit::Focusable;
+                let typing = b.title.read(cx).focus_handle(cx).is_focused(window)
+                    || b.notes.read(cx).focus_handle(cx).is_focused(window)
+                    || b.place.read(cx).focus_handle(cx).is_focused(window);
+                if !typing {
+                    let (ti, no, pl) = (b.title.clone(), b.notes.clone(), b.place.clone());
+                    b.seen = now.clone();
+                    ti.update(cx, |i, cx| i.set_value(now.0.clone(), window, cx));
+                    no.update(cx, |i, cx| i.set_value(now.1.clone(), window, cx));
+                    pl.update(cx, |i, cx| i.set_value(now.2.clone(), window, cx));
+                }
+            }
+            return;
+        }
+        let title = cx.new(|cx| InputState::new(window, cx).default_value(now.0.clone()));
+        let notes = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 14)
+                .placeholder(tr("Notes"))
+                .default_value(now.1.clone())
+        });
+        let place = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr("Add a place"))
+                .default_value(now.2.clone())
+        });
+        let on_text = |enter: bool| {
+            move |this: &mut CleisApp,
+                  ev: &InputEvent,
+                  window: &mut Window,
+                  cx: &mut Context<CleisApp>| {
+                let pressed = matches!(ev, InputEvent::PressEnter { .. });
+                if (pressed && enter) || matches!(ev, InputEvent::Blur) {
+                    this.commit_detail_text(cx);
+                    if pressed && let Some(s) = this.session() {
+                        let f = s.main_focus.clone();
+                        window.focus(&f, cx);
+                    }
+                }
+            }
+        };
+        let (a, b, c) = (on_text(true), on_text(false), on_text(true));
+        let subs = vec![
+            cx.subscribe_in(&title, window, move |this, _, ev, w, cx| a(this, ev, w, cx)),
+            cx.subscribe_in(&notes, window, move |this, _, ev, w, cx| b(this, ev, w, cx)),
+            cx.subscribe_in(&place, window, move |this, _, ev, w, cx| c(this, ev, w, cx)),
+        ];
+        if let Some(s) = self.session() {
+            s.agenda.detail_boxes = Some(DetailBoxes {
+                of: d,
+                title,
+                notes,
+                place,
+                seen: now,
+                _subs: subs,
+            });
+        }
+    }
+
+    /// Mockup 81c-A: what was typed in the card's title, notes or place, saved (one Ctrl+Z).
+    /// An empty title is not kept: the old one comes back.
+    pub fn commit_detail_text(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let Some(b) = s.agenda.detail_boxes.as_ref() else {
+            return;
+        };
+        let typed = (
+            b.title.read(cx).value().trim().to_string(),
+            b.notes.read(cx).value().to_string(),
+            b.place.read(cx).value().trim().to_string(),
+        );
+        if typed == b.seen {
+            return;
+        }
+        let (of, seen) = (b.of, b.seen.clone());
+        let title = if typed.0.is_empty() {
+            seen.0.clone()
+        } else {
+            typed.0.clone()
+        };
+        if let Some(b) = s.agenda.detail_boxes.as_mut() {
+            // Read back at the next drawing (an empty title shows the old one again).
+            b.seen.0 = String::from("\u{0}");
+        }
+        match of {
+            Detail::Task(id) => self.save_task(
+                id,
+                |k| {
+                    k.title = title;
+                    k.notes = typed.1;
+                },
+                cx,
+            ),
+            Detail::Event(id) => self.save_event(
+                id,
+                |e| {
+                    e.title = title;
+                    e.notes = typed.1;
+                    super::outside::set_place(e, &typed.2);
+                },
+                cx,
+            ),
+        }
+    }
+
+    /// An event changed in place (mockup 81c-A): one Ctrl+Z, saved, sent to its account at the
+    /// next reading (its fingerprint changed).
+    pub(crate) fn save_event(
+        &mut self,
+        id: EventId,
+        f: impl FnOnce(&mut Event),
+        cx: &mut Context<Self>,
+    ) {
+        self.remember(vec![id], vec![]);
+        let Some(s) = self.session() else { return };
+        let Some(e) = s.agenda.events.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        f(e);
+        e.updated = cleis_core::now();
+        if let Err(x) = s.vault.put_event(e) {
+            s.toast = Some(crate::trf!("Not saved: {}", x).into());
+        }
+        s.agenda.mirror_dirty = true;
+        cx.notify();
+    }
+
+    /// Mockup 81c-A: the calendar line's choice: the event or the task moved there.
+    pub fn line_calendar(&mut self, to: MoveTarget, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        s.agenda.cal_line_menu = false;
+        let (e, k) = match s.agenda.detail {
+            Some(Detail::Event(id)) => (Some(id), None),
+            Some(Detail::Task(id)) => (None, Some(id)),
+            None => return,
+        };
+        self.move_work_to(e, k, to, cx);
     }
 
     pub fn edit_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
@@ -7641,6 +8741,12 @@ impl CleisApp {
     /// organization's calendar when it concerns members or the whole team. An end before the
     /// start is said under the rows, nothing is saved.
     pub fn save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_form_in(Some(window), cx)
+    }
+
+    /// The form saved; `window` gives the keyboard back (none from a click beside a line of the
+    /// card, mockup 81c-A).
+    pub fn save_form_in(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         // Where it goes: the organization of the members chosen (or the one shown, for Team).
         let (shared_org, need) = {
             let Some(s) = self.session() else { return };
@@ -7691,7 +8797,12 @@ impl CleisApp {
         };
         let title = f.title.read(cx).value().trim().to_string();
         if title.is_empty() {
-            f.error = Some(tr("Give it a title").into());
+            f.error = Some(tr(NO_TITLE).into());
+            // D-264: the keyboard goes to the title.
+            let st = f.title.clone();
+            if let Some(w) = window.as_deref_mut() {
+                st.update(cx, |i, cx| i.focus(w, cx));
+            }
             cx.notify();
             return;
         }
@@ -7729,6 +8840,13 @@ impl CleisApp {
             FormKind::Event => f.task.as_ref().map(|k| (None, Some(k.id))),
         };
         let mut saved_task: Option<TaskId> = None;
+        let mut saved_event: Option<EventId> = None;
+        let own = match (&f.event, &f.task) {
+            (Some(e), _) => Some(Detail::Event(e.id)),
+            (_, Some(k)) => Some(Detail::Task(k.id)),
+            _ => None,
+        };
+        let inline_of = own.filter(|_| f.inline.is_some());
         let mut pending_link: Option<(cleis_core::PageId, String, TaskId)> = None;
         let mut step = UndoStep::default();
         match converted {
@@ -7789,6 +8907,7 @@ impl CleisApp {
                     (None, _) => {}
                 }
                 s.vault.put_event(&e).map_err(|x| x.to_string())?;
+                saved_event = Some(e.id);
                 match s.agenda.events.iter_mut().find(|x| x.id == e.id) {
                     Some(x) => *x = e,
                     None => s.agenda.events.push(e),
@@ -7910,7 +9029,23 @@ impl CleisApp {
                 });
                 // The keyboard back to the window: Ctrl+Z, the shortcuts.
                 let focus = s.main_focus.clone();
-                window.focus(&focus, cx);
+                if let Some(w) = window {
+                    w.focus(&focus, cx);
+                }
+                // Mockup 81c-A: a line of the card saved, the card stays on it (a new id when
+                // it changed calendar), with no toast.
+                if let Some(own) = inline_of {
+                    if s.agenda.detail == Some(own) {
+                        if let Some(k) = saved_task {
+                            s.agenda.detail = Some(Detail::Task(k));
+                        }
+                        if let Some(e) = saved_event {
+                            s.agenda.detail = Some(Detail::Event(e));
+                        }
+                        s.agenda.detail_boxes = None;
+                    }
+                    s.toast = None;
+                }
             }
             Err(e) => {
                 if let Some(f) = s.agenda.form.as_mut() {
@@ -8491,6 +9626,16 @@ impl CleisApp {
 
     /// Keys of the Calendar tab while nothing types: E and T in "+ New ▾".
     pub fn agenda_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Mockup 81c-A: Enter saves the line of the card being edited.
+        if key == "enter"
+            && self.session().is_some_and(|s| {
+                s.tab == crate::app::Tab::Calendar
+                    && s.agenda.form.as_ref().is_some_and(|f| f.inline.is_some())
+            })
+        {
+            self.commit_line(Some(window), cx);
+            return true;
+        }
         let open = self
             .session()
             .is_some_and(|s| s.tab == crate::app::Tab::Calendar && s.agenda.new_menu);

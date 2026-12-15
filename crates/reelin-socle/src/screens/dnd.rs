@@ -80,6 +80,26 @@ pub struct DraggedSpace {
     pub ix: usize,
 }
 
+/// A contact's label or trade being dragged onto the other box (mockup 82a): its key
+/// (`trade:<name>` for a trade).
+#[derive(Clone)]
+pub struct DraggedTag {
+    pub key: String,
+}
+
+pub fn tag_ghost(
+    d: &DraggedTag,
+    _: gpui_kit::Point<gpui_kit::Pixels>,
+    _: &mut Window,
+    cx: &mut gpui_kit::App,
+) -> gpui_kit::Entity<Ghost> {
+    let label = SharedString::from(super::contact_labels::name_of(&d.key).to_owned());
+    cx.new(|_| Ghost {
+        letter: None,
+        label,
+    })
+}
+
 /// The edge of a column's heading being dragged.
 #[derive(Clone)]
 pub struct ColResize {
