@@ -9230,8 +9230,10 @@ dependencies = [
 name = "reelin-core"
 version = "0.7.1"
 dependencies = [
+ "data-encoding",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "uuid",
 ]

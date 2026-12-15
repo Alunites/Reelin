@@ -19,6 +19,9 @@ pub struct Ouverture {
     /// L'entreprise imposée (`--reel` : le vrai coffre, pour les essais) ; sinon celle choisie
     /// la dernière fois sur ce poste.
     pub lieu: Option<crate::entreprise::Lieu>,
+    /// Essai de l'export complet (`--exporter FICHIER`) : bac à sable seulement, puis l'app se
+    /// ferme.
+    pub exporter: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +193,8 @@ pub struct ReelinApp {
     pub lieu: crate::entreprise::Lieu,
     /// Les fiches de Reelin lues du coffre ouvert.
     pub charge: bool,
+    /// Essai de l'export complet demandé au lancement (D-57, étape 11).
+    pub exporter: Option<String>,
     /// Pour ne relire les contacts de Cleis que lorsqu'ils changent.
     pub empreinte_contacts: (usize, i64),
     pub onglet: Onglet,
@@ -321,6 +326,7 @@ impl ReelinApp {
             demo: o.demo,
             lieu,
             charge: false,
+            exporter: o.exporter.clone(),
             empreinte_contacts,
             onglet: o
                 .onglet
@@ -818,6 +824,20 @@ impl ReelinApp {
                 self.erreur_store = None;
             }
             Err(e) => self.erreur_store = Some(format!("Coffre : {e}")),
+        }
+        // Essai de l'export complet (bac à sable seulement), puis l'app se ferme.
+        if let Some(chemin) = self.exporter.take() {
+            let compte = match &c.read(cx).phase {
+                reelin_socle::app::Phase::Main(s) if essai => {
+                    crate::archive::essai(s, &self.base, &chemin, maintenant())
+                }
+                _ => Err("Export d'essai : bac à sable seulement.".into()),
+            };
+            let compte = compte.unwrap_or_else(|e| format!("Échec : {e}"));
+            let _ = std::fs::write(format!("{chemin}.txt"), &compte);
+            eprintln!("{compte}");
+            // Essai sans fenêtre : fin immédiate, rien d'autre à enregistrer.
+            std::process::exit(0);
         }
         self.empreinte_contacts = match &c.read(cx).phase {
             reelin_socle::app::Phase::Main(s) => crate::contacts::empreinte(&s.contacts),

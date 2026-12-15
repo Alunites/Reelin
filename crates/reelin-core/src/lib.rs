@@ -2,6 +2,7 @@
 //! métier, sans interface ni stockage. Chaque type est rangé, scellé, sous une sorte `r.…` dans
 //! un espace de l'organisation (D-08, D-31).
 
+pub mod archive;
 pub mod base;
 pub mod catalogue;
 pub mod commandes;

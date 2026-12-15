@@ -16,7 +16,7 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 | 8 | Identifiants de membres | fait | voir ci-dessous |
 | 9 | Numérotation des pièces par le serveur | factures et avoirs faits ; devis et commandes à faire ; essai réel contre un serveur local à faire | `1ae7392` |
 | 10 | Allègement n° 2 (bibliothèque, agenda) | à faire | |
-| 11 | Provenance, `reelin-docs`, export et import complets | à faire | |
+| 11 | Provenance, `reelin-docs`, export et import complets | export complet chiffré fait ; import (avec maquette), provenance et `reelin-docs` à faire | voir ci-dessous |
 
 ## Essais
 
@@ -58,6 +58,13 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 - `reelin_core::Qui::est` compare par identifiant quand les deux côtés en ont un, sinon par prénom : Ma journée, Prospection (« mes pistes »), actions du jour, échanges de la semaine. Un prénom changé ne fait plus perdre ses pistes à quelqu'un dans une organisation.
 - Formats : seules des lignes ajoutées dans `formats-reelin.txt` ; les fiches d'avant sont identiques.
 
+## Étape 11 : export complet
+
+- Moteur : `reelin_core::archive` (archive, `verifier`, `ecarts`, fichiers avec empreinte), 4 essais.
+- App : `reelin_app::archive` (export depuis la session : fiches Reelin, facturation, contacts, lignes de projets, justificatifs d'achat ; chiffrement par mot de passe, Argon2id et AES-256-GCM de Seamline), 1 essai (relue, mauvais mot de passe refusé, octet modifié refusé, rien en clair).
+- Essai de bout en bout sans fenêtre (`reelin --demo --exporter FICHIER`, bac à sable seulement) : 285 fiches de 19 sortes, aucun lien cassé, aucun doublon, archive relue identique (aucun écart), mauvais mot de passe refusé, nom de l'entreprise introuvable dans le fichier. Sept justificatifs signalés manquants : ceux du jeu d'essai n'ont pas de contenu (anomalie 8) ; la lecture d'un vrai justificatif reste donc à vérifier.
+- Pas encore fait : l'import (vers un bac à sable ou une autre entreprise), qui demande une maquette (choix du fichier, mot de passe, compte rendu avant d'écrire), et l'écran de l'export.
+
 ## Garde-fous
 
 - `outils/frontiere.sh` : refuse toute crate d'interface, de stockage, de réseau, de Cleis ou de Seamline dans l'arbre normal de `reelin-core` (22 crates aujourd'hui), puis `cargo check --target wasm32-unknown-unknown`. `uuid` prend l'option `js` pour cette cible seulement.
@@ -67,6 +74,8 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 6. **Captures sous WSL** : Dossiers, Catalogue, Coût des personnes et Pilotage restent noirs dans l'écran virtuel du PC, avant comme après la refactorisation (même échec sur `a376cfb`) ; à reprendre sur une autre machine.
 
 7. **Ordre des clés JSON** : avec l'option `preserve_order` de `serde_json`, tirée par une autre crate quand tout l'espace de travail est compilé ensemble, les rapports écrits avec `to_value` changeaient d'ordre ; les essais écrivent maintenant le JSON clés triées (rapports identiques).
+
+8. **Justificatifs du jeu d'essai** : les achats fictifs citent un fichier (`file`) qui n'existe pas dans le coffre (« Le fichier n'est pas encore arrivé » à l'ouverture).
 
 ## Problèmes rencontrés
 

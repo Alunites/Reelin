@@ -28,7 +28,14 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.emission` | `reelin_core::numerotation::Emission` | Facturation | Émission d'une facture commencée : compteur, plancher, jour, clé de reprise, numéro reçu, orphelins |
 
 
+## Archive d'une entreprise (export complet)
+
+- Contenu (`reelin_core::archive::Archive`, format 1) : `app` (« reelin »), `entreprise`, `cree`, `fiches` (sorte, identifiant, espace d'origine, contenu JSON : toutes les sortes ci-dessus, les fiches `b…`, les contacts sous `contact`, les lignes de projets sous `projet`) et `fichiers` (clé citée par les fiches, nom, taille, SHA-256, contenu en base64).
+- Fichier écrit (`reelin_app::archive`) : en-tête `REELIN-ARCHIVE-1\n`, sel (16 octets), réglages Argon2id (mémoire, passes, voies : trois entiers de 32 bits), puis le JSON scellé en AES-256-GCM avec la clé tirée du mot de passe (12 caractères au moins, choisi à l'export). Jamais écrit en clair ; un mauvais mot de passe ou un octet modifié est refusé.
+- Avant tout import : `verifier` (liens entre fiches, fichiers présents et intacts, doublons) ; après un aller et retour : `ecarts` doit être vide.
+
 ## Journal
 
 - **15/12/2026** : formats figés par les essais (D-57). Nouvelle sorte `r.emission` (numérotation des factures par le compteur du serveur, émission en deux temps).
 - **15/12/2026, soir** : `r.catalog`, `r.costs` et `r.order` passent dans `reelin-core` (même format). Identifiants de membres (D-57, A4) : `responsable_id` et `envoi_id` sur `r.lead`, `auteur_id` sur `r.activity`, `responsable_id` sur `r.dossier` ; écrits seulement quand ils sont connus (organisation), les fiches d'avant restent identiques ; la comparaison se fait par identifiant quand les deux côtés en ont un, sinon par prénom (`reelin_core::Qui`).
+- **15/12/2026, soir** : archive d'une entreprise, format 1.
