@@ -39,3 +39,4 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 - **15/12/2026** : formats figés par les essais (D-57). Nouvelle sorte `r.emission` (numérotation des factures par le compteur du serveur, émission en deux temps).
 - **15/12/2026, soir** : `r.catalog`, `r.costs` et `r.order` passent dans `reelin-core` (même format). Identifiants de membres (D-57, A4) : `responsable_id` et `envoi_id` sur `r.lead`, `auteur_id` sur `r.activity`, `responsable_id` sur `r.dossier` ; écrits seulement quand ils sont connus (organisation), les fiches d'avant restent identiques ; la comparaison se fait par identifiant quand les deux côtés en ont un, sinon par prénom (`reelin_core::Qui`).
 - **15/12/2026, soir** : archive d'une entreprise, format 1.
+- **15/12/2026, soir** : provenance `origine` (`saisie`, `import`, `ia`, `robot`) sur `r.company`, `r.person`, `r.lead`, `r.fact`, écrite seulement pour une fiche importée, proposée par un LLM ou créée par un robot.

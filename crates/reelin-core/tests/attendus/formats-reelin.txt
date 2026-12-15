@@ -46,5 +46,19 @@ r.activity: {"auteur":"Alex","auteur_id":"00000000-0000-0000-0000-000000000007",
 r.activity vide: {"auteur":"","date":"","dossier":null,"id":"","modifie":0,"personne":null,"piste":null,"texte":""}
 r.dossier: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"d9","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"Alex","responsable_id":"00000000-0000-0000-0000-000000000007","signature_visee":null,"societe":null,"titre":""}
 r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l8","marque":"","message":"","modifie":0,"origine":"saisie","personne":"","responsable":"","statut":"a_inviter"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l8","marque":"","message":"","modifie":0,"origine":"import","personne":"","responsable":"","statut":"a_inviter"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l8","marque":"","message":"","modifie":0,"origine":"ia","personne":"","responsable":"","statut":"a_inviter"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l8","marque":"","message":"","modifie":0,"origine":"robot","personne":"","responsable":"","statut":"a_inviter"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.person: {"email":"","id":"p8","linkedin":"","modifie":0,"nom":"","opposee":null,"origine":"ia","poste":"","prenom":"","societe":null,"telephone":""}
+r.person vide: {"email":"","id":"","linkedin":"","modifie":0,"nom":"","opposee":null,"poste":"","prenom":"","societe":null,"telephone":""}
+r.company: {"client":false,"id":"s8","modifie":0,"nom":"","note":"","origine":"import","secteur":"","siren":"","site":"","ville":""}
+r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
+r.fact: {"id":"f8","modifie":0,"origine":"ia","personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
+r.fact vide: {"id":"","modifie":0,"personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
 sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier"]
 pistes chargées: ["l3"]

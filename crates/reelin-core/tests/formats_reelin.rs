@@ -72,6 +72,7 @@ fn rapport() -> String {
             site: "https://example-societe.com".into(),
             note: "Note".into(),
             client: true,
+            origine: None,
             modifie: 2,
         },
     );
@@ -87,6 +88,7 @@ fn rapport() -> String {
             telephone: "+33 9 99 00 00 01".into(),
             linkedin: "https://www.linkedin.com/in/exemple-demo".into(),
             opposee: Some(3),
+            origine: None,
             modifie: 4,
         },
     );
@@ -106,6 +108,7 @@ fn rapport() -> String {
                 echeance: Some("2027-01-15".into()),
                 message: "Bonjour".into(),
                 dossier: Some("d1".into()),
+                origine: None,
                 cree: 5,
                 modifie: 6,
             },
@@ -134,6 +137,7 @@ fn rapport() -> String {
             texte: "Fait".into(),
             source: "https://example-societe.com/presse".into(),
             verifie_par: Some("Alex".into()),
+            origine: None,
             modifie: 8,
         },
     );
@@ -213,6 +217,47 @@ fn rapport() -> String {
             id: "d9".into(),
             responsable: "Alex".into(),
             responsable_id: membre,
+            ..Default::default()
+        },
+    );
+    // Provenance (D-57, ajoutée le 15/12/2026) : écrite seulement pour un import, une IA ou un
+    // robot.
+    for o in [
+        Origine::Saisie,
+        Origine::Import,
+        Origine::Ia,
+        Origine::Robot,
+    ] {
+        ligne(
+            &mut r,
+            &Piste {
+                id: "l8".into(),
+                origine: Some(o),
+                ..Default::default()
+            },
+        );
+    }
+    ligne(
+        &mut r,
+        &Personne {
+            id: "p8".into(),
+            origine: Some(Origine::Ia),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Societe {
+            id: "s8".into(),
+            origine: Some(Origine::Import),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Fait {
+            id: "f8".into(),
+            origine: Some(Origine::Ia),
             ..Default::default()
         },
     );

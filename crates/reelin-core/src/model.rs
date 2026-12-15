@@ -47,6 +47,9 @@ pub struct Societe {
     pub note: String,
     /// Client : au moins un devis signé (passe alors dans Outlook, D-04).
     pub client: bool,
+    /// D'où vient la fiche (D-57) ; absent : saisie dans l'app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origine: Option<Origine>,
     pub modifie: i64,
 }
 fiche!(Societe, "r.company");
@@ -65,6 +68,9 @@ pub struct Personne {
     pub linkedin: String,
     /// « Ne plus contacter » : définitif (RGPD), jamais retiré.
     pub opposee: Option<i64>,
+    /// D'où vient la fiche (D-57) ; absent : saisie dans l'app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origine: Option<Origine>,
     pub modifie: i64,
 }
 fiche!(Personne, "r.person");
@@ -158,6 +164,9 @@ pub struct Piste {
     /// Message préparé (invitation, message 2…), relu par un humain avant envoi.
     pub message: String,
     pub dossier: Option<String>,
+    /// D'où vient la piste (D-57) ; absent : saisie dans l'app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origine: Option<Origine>,
     pub cree: i64,
     pub modifie: i64,
 }
@@ -190,6 +199,9 @@ pub struct Fait {
     pub texte: String,
     pub source: String,
     pub verifie_par: Option<String>,
+    /// D'où vient le fait (D-57) ; absent : saisie dans l'app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origine: Option<Origine>,
     pub modifie: i64,
 }
 fiche!(Fait, "r.fact");
@@ -318,4 +330,21 @@ impl Qui<'_> {
             _ => self.nom == nom,
         }
     }
+}
+
+/// D'où vient une fiche (D-57, préparation de l'IA, des imports et du robot). Une fiche venue
+/// d'une IA ou d'un robot est relue par un humain avant d'entrer (règle du projet) ; l'origine
+/// reste notée pour la suite.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origine {
+    /// Saisie dans l'app.
+    #[default]
+    Saisie,
+    /// Fichier importé (Excel, CSV, archive).
+    Import,
+    /// Proposition d'un LLM, collée puis validée.
+    Ia,
+    /// Tâche de fond.
+    Robot,
 }

@@ -1,7 +1,7 @@
 //! Ce qui entre de l'extérieur : un bloc préparé par un LLM (propositions à valider une par une)
 //! et les fichiers Excel ou CSV de prospection. Rien n'entre sans être relu (règle du projet).
 
-use reelin_core::{Base, Personne, Piste, Refus, Societe, Statut, rules};
+use reelin_core::{Base, Origine, Personne, Piste, Refus, Societe, Statut, rules};
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,6 +15,8 @@ pub struct Proposition {
     pub note: String,
     /// Une ligne refusée par les règles avant même d'être relue.
     pub refus: Option<String>,
+    /// Bloc collé (proposition d'un LLM) ou fichier importé (D-57).
+    pub origine: Origine,
 }
 
 /// Lit un bloc collé : une ligne par personne, champs séparés par `|`, `;` ou des tabulations
@@ -45,6 +47,7 @@ pub fn lire_bloc(texte: &str) -> Vec<Proposition> {
             let mut p = Proposition {
                 prenom,
                 nom,
+                origine: Origine::Ia,
                 ..Default::default()
             };
             for c in champs.iter().skip(1) {
@@ -92,6 +95,7 @@ fn depuis_json(v: &serde_json::Value) -> Option<Proposition> {
         email: g(&["email", "e-mail", "courriel"]),
         note: g(&["note", "message", "accroche"]),
         refus: None,
+        origine: Origine::Ia,
     })
 }
 
@@ -177,6 +181,7 @@ pub fn valider(
         Some(base.enregistrer_societe(
             Societe {
                 nom: p.societe.clone(),
+                origine: Some(p.origine),
                 ..Default::default()
             },
             quand,
@@ -192,6 +197,7 @@ pub fn valider(
                 societe,
                 email: p.email.clone(),
                 linkedin: p.linkedin.clone(),
+                origine: Some(p.origine),
                 ..Default::default()
             },
             quand,
@@ -203,10 +209,13 @@ pub fn valider(
             marque: marque.to_owned(),
             statut: Statut::AInviter,
             responsable: responsable.to_owned(),
+            responsable_id: base.moi_id.clone(),
             envoi: responsable.to_owned(),
+            envoi_id: base.moi_id.clone(),
             action: "Inviter".into(),
             echeance: Some(aujourdhui.to_owned()),
             message: p.note.clone(),
+            origine: Some(p.origine),
             ..Default::default()
         },
         quand,
@@ -319,6 +328,7 @@ pub fn depuis_tableau(lignes: &[Vec<String>]) -> Vec<Proposition> {
                 societe: get(l, c_societe),
                 linkedin: get(l, c_lien),
                 email: get(l, c_mail),
+                origine: Origine::Import,
                 ..Default::default()
             })
         })
@@ -390,5 +400,25 @@ mod tests {
         assert!(props[0].refus.as_deref().unwrap().contains("déjà suivie"));
         controler(&b, &m, &mut props);
         assert!(props[0].refus.is_some());
+    }
+
+    #[test]
+    fn provenance_notee() {
+        let props = lire_bloc(
+            "Claire EXEMPLE | Responsable | Société Exemple | https://www.linkedin.com/in/exemple-demo",
+        );
+        assert_eq!(props[0].origine, Origine::Ia);
+        let mut base = Base {
+            moi: "Alex".into(),
+            moi_id: Some("m-7".into()),
+            ..Default::default()
+        };
+        let id = valider(&mut base, &props[0], "m1", "Alex", "2027-01-04", 1).unwrap();
+        let l = &base.pistes[&id];
+        assert_eq!(
+            (l.origine, l.responsable_id.as_deref()),
+            (Some(Origine::Ia), Some("m-7"))
+        );
+        assert_eq!(base.personnes[&l.personne].origine, Some(Origine::Ia));
     }
 }

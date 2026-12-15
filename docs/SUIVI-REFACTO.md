@@ -16,7 +16,7 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 | 8 | Identifiants de membres | fait | voir ci-dessous |
 | 9 | Numérotation des pièces par le serveur | factures et avoirs faits ; devis et commandes à faire ; essai réel contre un serveur local à faire | `1ae7392` |
 | 10 | Allègement n° 2 (bibliothèque, agenda) | à faire | |
-| 11 | Provenance, `reelin-docs`, export et import complets | export complet chiffré fait ; import (avec maquette), provenance et `reelin-docs` à faire | voir ci-dessous |
+| 11 | Provenance, `reelin-docs`, export et import complets | export complet chiffré et provenance faits ; import (avec maquette) et `reelin-docs` à faire | voir ci-dessous |
 
 ## Essais
 
@@ -64,6 +64,10 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 - App : `reelin_app::archive` (export depuis la session : fiches Reelin, facturation, contacts, lignes de projets, justificatifs d'achat ; chiffrement par mot de passe, Argon2id et AES-256-GCM de Seamline), 1 essai (relue, mauvais mot de passe refusé, octet modifié refusé, rien en clair).
 - Essai de bout en bout sans fenêtre (`reelin --demo --exporter FICHIER`, bac à sable seulement) : 285 fiches de 19 sortes, aucun lien cassé, aucun doublon, archive relue identique (aucun écart), mauvais mot de passe refusé, nom de l'entreprise introuvable dans le fichier. Sept justificatifs signalés manquants : ceux du jeu d'essai n'ont pas de contenu (anomalie 8) ; la lecture d'un vrai justificatif reste donc à vérifier.
 - Pas encore fait : l'import (vers un bac à sable ou une autre entreprise), qui demande une maquette (choix du fichier, mot de passe, compte rendu avant d'écrire), et l'écran de l'export.
+
+## Provenance (étape 11)
+
+- `reelin_core::Origine` (saisie, import, IA, robot) sur sociétés, personnes, pistes et faits ; une proposition collée (bloc d'un LLM) est notée `ia`, une ligne de fichier `import`, et la piste reçoit aussi l'identifiant de membre de qui la valide. Écrite seulement quand ce n'est pas une saisie : les fiches d'avant restent identiques. Essai : `import::tests::provenance_notee`.
 
 ## Garde-fous
 
