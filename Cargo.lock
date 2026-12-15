@@ -9204,7 +9204,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-app"
-version = "0.6.2"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "calamine",
@@ -9225,8 +9225,9 @@ dependencies = [
 
 [[package]]
 name = "reelin-core"
-version = "0.6.2"
+version = "0.7.1"
 dependencies = [
+ "cleis-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -9235,7 +9236,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-socle"
-version = "0.6.2"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "async-channel",

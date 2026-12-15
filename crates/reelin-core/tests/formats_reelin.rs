@@ -1,0 +1,209 @@
+//! Formats des fiches `r.…` (décision D-57, A5) : ce que Reelin écrit sur le serveur ne doit pas
+//! changer sans le vouloir. Chaque fiche, remplie de valeurs fictives, est écrite en JSON et
+//! comparée à `attendus/formats-reelin.txt` ; elle doit se relire à l'identique, et une fiche vide
+//! ou ancienne doit se lire avec ses valeurs par défaut.
+//!
+//! Régénérer (seulement quand un format change volontairement, noté dans
+//! `docs/FORMATS-REELIN.md`) : `REELIN_FIGER=1 cargo test -p reelin-core --test formats_reelin`.
+
+use reelin_core::*;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::fmt::Write as _;
+
+fn ligne<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug + Fiche>(
+    r: &mut String,
+    f: &T,
+) {
+    let v = serde_json::to_value(f).unwrap();
+    writeln!(r, "{}: {v}", T::SORTE).unwrap();
+    let relue: T = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(&relue, f, "{} relue autrement", T::SORTE);
+    let vide: T = serde_json::from_str("{}").unwrap();
+    writeln!(
+        r,
+        "{} vide: {}",
+        T::SORTE,
+        serde_json::to_value(&vide).unwrap()
+    )
+    .unwrap();
+}
+
+fn rapport() -> String {
+    let mut r = String::new();
+    ligne(
+        &mut r,
+        &Marque {
+            id: "m1".into(),
+            nom: "Marque Exemple".into(),
+            site: "https://example-marque.com".into(),
+            couleur: "#153229".into(),
+            modifie: 1,
+        },
+    );
+    ligne(
+        &mut r,
+        &Societe {
+            id: "s1".into(),
+            nom: "Société Exemple".into(),
+            siren: "900990001".into(),
+            ville: "Lyon".into(),
+            secteur: "Banque".into(),
+            site: "https://example-societe.com".into(),
+            note: "Note".into(),
+            client: true,
+            modifie: 2,
+        },
+    );
+    ligne(
+        &mut r,
+        &Personne {
+            id: "p1".into(),
+            prenom: "Claire".into(),
+            nom: "EXEMPLE".into(),
+            poste: "Responsable".into(),
+            societe: Some("s1".into()),
+            email: "claire@example-societe.com".into(),
+            telephone: "+33 9 99 00 00 01".into(),
+            linkedin: "https://www.linkedin.com/in/exemple-demo".into(),
+            opposee: Some(3),
+            modifie: 4,
+        },
+    );
+    for statut in Statut::TOUS {
+        ligne(
+            &mut r,
+            &Piste {
+                id: "l1".into(),
+                personne: "p1".into(),
+                marque: "m1".into(),
+                statut,
+                responsable: "Alex".into(),
+                envoi: "Camille".into(),
+                action: "Relancer".into(),
+                echeance: Some("2027-01-15".into()),
+                message: "Bonjour".into(),
+                dossier: Some("d1".into()),
+                cree: 5,
+                modifie: 6,
+            },
+        );
+    }
+    ligne(
+        &mut r,
+        &Echange {
+            id: "e1".into(),
+            piste: Some("l1".into()),
+            personne: Some("p1".into()),
+            dossier: None,
+            date: "2027-01-10".into(),
+            texte: "Appel".into(),
+            auteur: "Alex".into(),
+            modifie: 7,
+        },
+    );
+    ligne(
+        &mut r,
+        &Fait {
+            id: "f1".into(),
+            personne: Some("p1".into()),
+            societe: None,
+            texte: "Fait".into(),
+            source: "https://example-societe.com/presse".into(),
+            verifie_par: Some("Alex".into()),
+            modifie: 8,
+        },
+    );
+    for etape in [
+        Etape::AvantVente,
+        Etape::AppelOffres,
+        Etape::Signe,
+        Etape::Production,
+        Etape::Facture,
+        Etape::Paye,
+        Etape::Perdu,
+    ] {
+        ligne(
+            &mut r,
+            &Dossier {
+                id: "d1".into(),
+                numero: 6001,
+                titre: "Film de marque".into(),
+                societe: Some("s1".into()),
+                contact: Some("p1".into()),
+                marque: Some("m1".into()),
+                etape,
+                responsable: "Alex".into(),
+                probabilite: 50,
+                signature_visee: Some("2027-02-01".into()),
+                action: "Envoyer le devis".into(),
+                echeance: Some("2027-01-20".into()),
+                cree: 9,
+                modifie: 10,
+            },
+        );
+    }
+    ligne(
+        &mut r,
+        &Reglages {
+            id: "reglages".into(),
+            premier_dossier: 6000,
+            dormant_jours: 365,
+            entreprise: "Exemple Studio".into(),
+            siren: "900990042".into(),
+            tva_intra: "FR34900990042".into(),
+            adresse: "8 rue de l'Exemple, 69002 Lyon".into(),
+            iban: "FR76 9999".into(),
+            debut_exercice: 11,
+            objectifs: [("2026-27/1".to_string(), 1_000_000)].into_iter().collect(),
+            jour_essai: "2027-01-01".into(),
+            modifie: 11,
+        },
+    );
+    writeln!(r, "sortes chargées: {:?}", Base::SORTES).unwrap();
+    // Une fiche inconnue ou mal formée n'empêche pas de charger les autres.
+    let mut b = Base::default();
+    b.charger(
+        "r.lead",
+        serde_json::json!({"id": "l2", "statut": "inconnu"}),
+    );
+    b.charger(
+        "r.lead",
+        serde_json::json!({"id": "l3", "statut": "invitee", "champ_futur": 1}),
+    );
+    b.charger("r.inconnue", serde_json::json!({"id": "x"}));
+    writeln!(
+        r,
+        "pistes chargées: {:?}",
+        b.pistes.keys().collect::<Vec<_>>()
+    )
+    .unwrap();
+    r
+}
+
+#[test]
+fn les_fiches_gardent_leur_format() {
+    let chemin =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/attendus/formats-reelin.txt");
+    let obtenu = rapport();
+    if std::env::var_os("REELIN_FIGER").is_some() {
+        std::fs::create_dir_all(chemin.parent().unwrap()).unwrap();
+        std::fs::write(&chemin, &obtenu).unwrap();
+        return;
+    }
+    let attendu = std::fs::read_to_string(&chemin).expect("fichier attendu présent");
+    assert!(
+        obtenu == attendu,
+        "un format de fiche a changé :\n{}",
+        diff(&obtenu, &attendu)
+    );
+}
+
+fn diff(a: &str, b: &str) -> String {
+    a.lines()
+        .zip(b.lines())
+        .enumerate()
+        .find(|(_, (x, y))| x != y)
+        .map(|(i, (x, y))| format!("ligne {} :\n  obtenu  {x}\n  attendu {y}", i + 1))
+        .unwrap_or_else(|| format!("longueurs {} et {}", a.len(), b.len()))
+}

@@ -28,6 +28,18 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 - **Serveur** : `seamline-server` de l'organisation (sur le NAS du bureau). Reelin n'a pas de serveur à lui ; une organisation par serveur pour l'instant.
 - **Tâches de fond** : un robot Reelin sans fenêtre, plus tard.
 
+## Architecture du moteur (décision privée D-57, 15/12)
+
+Reelin reste en Rust, GPUI et Seamline, mais son moteur métier doit pouvoir servir plus tard une API, un robot, un serveur MCP, une IA ou un client web, sans dépendre de Cleis, de GPUI ni de Seamline. On ne construit rien de tout cela maintenant, et pas d'abstraction avant le besoin.
+
+- **Trois couches** : `reelin-core` (moteur : prospection, facturation, catalogue, coûts, commandes, pilotage) ; un adaptateur Seamline unique dans l'app (charger, appliquer les changements, tirer les numéros, fournir le jour et l'acteur) ; l'interface GPUI (app et socle). Le moteur reçoit des données et rend un résultat ou un refus ; l'adaptateur fait les effets.
+- **Frontière vérifiée en CI** : `reelin-core` compile pour `wasm32-unknown-unknown` et ne dépend d'aucune crate d'interface, de stockage, de Cleis ni de Seamline (`outils/frontiere.sh`). Ni fichier, ni réseau, ni horloge, ni état global dans le moteur : le jour, l'heure et les identifiants viennent de l'appelant.
+- **La facturation appartient à Reelin** : types et calculs dans `reelin-core`, formats des sortes `b…` inchangés. Montants en centimes (`i64`), quantités en millièmes, TVA en points de base, arrondis à un seul endroit.
+- **Le dossier appartient à Reelin** (fiche `r.dossier`, numéro = clé partagée avec Cleis) ; l'équipe est désignée par identifiant de membre ; les formats `r.…` sont décrits et versionnés dans `docs/FORMATS-REELIN.md`.
+- **Numérotation des factures** : séquence chronologique et continue, sans trou ni doublon (CGI). Numéros tirés du compteur du serveur, émission notée avant l'appel et reprise après une coupure ; une facture au numéro réservé ne se supprime pas.
+- **Opérations métier explicites** : entrée sérialisable, résultat ou refus typé, `Acteur` passé en paramètre. Provenance des fiches créées (saisie, import, IA, robot).
+- Suivi du chantier : `docs/SUIVI-REFACTO.md` (branche `refacto/independance`).
+
 ## Règles
 
 - **Commits** : auteur `Alunites <191973627+Alunites@users.noreply.github.com>`, jamais une adresse réelle. Messages en français : `feat:`, `fix:`, `docs:`, `chore:`… Terminer par les lignes `Co-Authored-By` et `Claude-Session`.

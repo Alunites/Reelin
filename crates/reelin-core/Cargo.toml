@@ -15,3 +15,7 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+# Essais de caractérisation seulement (D-57) : comparer à la facturation reprise de Cleis.
+[dev-dependencies]
+cleis-core.workspace = true

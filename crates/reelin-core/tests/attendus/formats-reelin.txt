@@ -1,0 +1,44 @@
+r.brand: {"couleur":"#153229","id":"m1","modifie":1,"nom":"Marque Exemple","site":"https://example-marque.com"}
+r.brand vide: {"couleur":"","id":"","modifie":0,"nom":"","site":""}
+r.company: {"client":true,"id":"s1","modifie":2,"nom":"Société Exemple","note":"Note","secteur":"Banque","siren":"900990001","site":"https://example-societe.com","ville":"Lyon"}
+r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
+r.person: {"email":"claire@example-societe.com","id":"p1","linkedin":"https://www.linkedin.com/in/exemple-demo","modifie":4,"nom":"EXEMPLE","opposee":3,"poste":"Responsable","prenom":"Claire","societe":"s1","telephone":"+33 9 99 00 00 01"}
+r.person vide: {"email":"","id":"","linkedin":"","modifie":0,"nom":"","opposee":null,"poste":"","prenom":"","societe":null,"telephone":""}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"a_inviter"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"invitee"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"connectee"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"en_discussion"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"devis"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"gagnee"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"perdue"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.lead: {"action":"Relancer","cree":5,"dossier":"d1","echeance":"2027-01-15","envoi":"Camille","id":"l1","marque":"m1","message":"Bonjour","modifie":6,"personne":"p1","responsable":"Alex","statut":"sans_suite"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.activity: {"auteur":"Alex","date":"2027-01-10","dossier":null,"id":"e1","modifie":7,"personne":"p1","piste":"l1","texte":"Appel"}
+r.activity vide: {"auteur":"","date":"","dossier":null,"id":"","modifie":0,"personne":null,"piste":null,"texte":""}
+r.fact: {"id":"f1","modifie":8,"personne":"p1","societe":null,"source":"https://example-societe.com/presse","texte":"Fait","verifie_par":"Alex"}
+r.fact vide: {"id":"","modifie":0,"personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"avant_vente","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"appel_offres","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"signe","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"production","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"facture","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"paye","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027-01-20","etape":"perdu","id":"d1","marque":"m1","modifie":10,"numero":6001,"probabilite":50,"responsable":"Alex","signature_visee":"2027-02-01","societe":"s1","titre":"Film de marque"}
+r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
+r.settings: {"adresse":"8 rue de l'Exemple, 69002 Lyon","debut_exercice":11,"dormant_jours":365,"entreprise":"Exemple Studio","iban":"FR76 9999","id":"reglages","jour_essai":"2027-01-01","modifie":11,"objectifs":{"2026-27/1":1000000},"premier_dossier":6000,"siren":"900990042","tva_intra":"FR34900990042"}
+r.settings vide: {"adresse":"","debut_exercice":11,"dormant_jours":365,"entreprise":"Alunites","iban":"","id":"reglages","jour_essai":"","modifie":0,"objectifs":{},"premier_dossier":6000,"siren":"","tva_intra":""}
+sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier"]
+pistes chargées: ["l3"]
