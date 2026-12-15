@@ -24,9 +24,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
+      # Le moteur seul : l'app et le socle demandent la copie de Cleis, hors de git.
+      - run: sed -i 's|^members = .*|members = ["crates/reelin-core"]|' Cargo.toml
       # Frontière du moteur : ni interface, ni stockage, ni Cleis, ni Seamline ; WebAssembly.
       - run: outils/frontiere.sh
       - run: |
-          sed -i 's|^members = .*|members = ["crates/reelin-core"]|' Cargo.toml
           cargo clippy -p reelin-core --all-targets
           cargo test -p reelin-core
