@@ -24,8 +24,6 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
-      # Cleis figé (essais de caractérisation de la facturation, D-57).
-      - run: outils/preparer-cleis.sh
       # Frontière du moteur : ni interface, ni stockage, ni Cleis, ni Seamline ; WebAssembly.
       - run: outils/frontiere.sh
       - run: |

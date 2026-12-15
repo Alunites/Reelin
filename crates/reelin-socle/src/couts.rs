@@ -7,8 +7,9 @@
 
 use crate::app::Session;
 use crate::billing as b;
+use crate::billing::VersCleis;
 use cleis_core::SpaceId;
-use cleis_core::billing::{CostKind, Costs};
+use reelin_core::facturation::{CostKind, Costs};
 use serde::{Deserialize, Serialize};
 
 /// Le statut d'une personne, qui donne la base saisie et son coefficient.
@@ -182,7 +183,7 @@ pub fn enregistrer(s: &mut Session, c: CoutsPersonnes, quoi: &str) -> Result<(),
     b::save_all(
         s,
         |s, ws| {
-            ws.push(b::was::<Costs>(s, "main", costs.space));
+            ws.push(b::was::<Costs>(s, "main", costs.space.c()));
             b::write(s, costs)?;
             ws.push(b::was::<CoutsPersonnes>(s, "main", c.space));
             b::write(s, c)
@@ -268,7 +269,7 @@ pub fn commit_coef(s: &mut Session, rang: usize, v: &str) -> Result<(), String> 
 /// Jeu d'essai : des statuts et des bases pour les personnes fictives de la démonstration.
 pub fn demo(costs: &mut Costs) -> CoutsPersonnes {
     let mut c = CoutsPersonnes {
-        space: costs.space,
+        space: costs.space.c(),
         jours_par_an: 210,
         ..Default::default()
     };

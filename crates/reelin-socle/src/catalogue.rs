@@ -7,8 +7,9 @@
 
 use crate::app::Session;
 use crate::billing as b;
+use crate::billing::VersCleis;
 use cleis_core::SpaceId;
-use cleis_core::billing::{Activity, Rates, Unit};
+use reelin_core::facturation::{Activity, Rates, Unit};
 
 type Timestamp = i64;
 use serde::{Deserialize, Serialize};
@@ -202,8 +203,9 @@ pub fn montrees<'a>(
 /// Nombre d'activités non archivées d'un dossier et de ses sous-dossiers.
 /// L'activité est-elle employée par une pièce (devis, facture, achat) ou une personne ?
 pub fn utilisee(s: &Session, id: &str) -> bool {
-    use cleis_core::billing::LineKind;
-    let dans = |l: &cleis_core::billing::Line| matches!(&l.kind, LineKind::Activity(a) if a == id);
+    use reelin_core::facturation::LineKind;
+    let dans =
+        |l: &reelin_core::facturation::Line| matches!(&l.kind, LineKind::Activity(a) if a == id);
     b::quotes(s).iter().any(|q| q.lines.iter().any(dans))
         || b::invoices(s).iter().any(|i| i.lines.iter().any(dans))
         || b::purchases(s)
@@ -219,7 +221,7 @@ pub fn utilisee(s: &Session, id: &str) -> bool {
 /// Les devis encore ouverts (brouillon ou envoyés) qui contiennent l'activité : ils gardent
 /// le prix du jour où la ligne a été ajoutée.
 pub fn devis_en_cours(s: &Session, id: &str) -> usize {
-    use cleis_core::billing::{LineKind, QuoteStatus};
+    use reelin_core::facturation::{LineKind, QuoteStatus};
     b::quotes(s)
         .into_iter()
         .filter(|q| matches!(q.status, QuoteStatus::Draft | QuoteStatus::Sent))
@@ -279,7 +281,7 @@ pub fn changer_prix(
     b::save_all(
         s,
         |s, ws| {
-            ws.push(b::was::<Rates>(s, "main", r.space));
+            ws.push(b::was::<Rates>(s, "main", r.space.c()));
             b::write(s, r)?;
             ws.push(b::was::<Catalogue>(s, "main", c.space));
             b::write(s, c)
@@ -319,7 +321,7 @@ pub fn ajuster(s: &mut Session, ids: &[String], pct: i64) -> Result<(), String> 
     b::save_all(
         s,
         |s, ws| {
-            ws.push(b::was::<Rates>(s, "main", r.space));
+            ws.push(b::was::<Rates>(s, "main", r.space.c()));
             b::write(s, r)?;
             ws.push(b::was::<Catalogue>(s, "main", c.space));
             b::write(s, c)
@@ -475,7 +477,7 @@ pub fn demo(mut r: Rates) -> (Rates, Catalogue) {
         ("frais", "Frais refacturés", None),
     ];
     let mut c = Catalogue {
-        space: sp,
+        space: sp.c(),
         dossiers: dossiers
             .iter()
             .map(|(id, nom, p)| DossierCat {

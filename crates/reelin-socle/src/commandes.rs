@@ -5,9 +5,10 @@
 
 use crate::app::{CleisApp, Session};
 use crate::billing as b;
-use cleis_core::billing::DocId;
+use crate::billing::{VersCleis, VersReelin};
 use cleis_core::contact::Contact;
 use cleis_core::{ContactId, PageId};
+use reelin_core::facturation::DocId;
 use serde::{Deserialize, Serialize};
 
 pub const SORTE: &str = "r.order";
@@ -228,8 +229,8 @@ impl CleisApp {
             return Err("Commande introuvable".into());
         };
         let deja: Vec<DocId> = s.billing.orders.iter().filter_map(|o| o.achat).collect();
-        let meme = |p: &cleis_core::billing::Purchase| match (c.fournisseur, p.supplier) {
-            (Some(a), Some(b)) => a == b,
+        let meme = |p: &reelin_core::facturation::Purchase| match (c.fournisseur, p.supplier) {
+            (Some(a), Some(b)) => a == b.c(),
             _ => {
                 cleis_core::text::fold(&p.supplier_name)
                     == cleis_core::text::fold(&c.fournisseur_nom)
@@ -237,7 +238,7 @@ impl CleisApp {
         };
         let achat = b::purchases(s)
             .into_iter()
-            .filter(|p| p.project == c.projet && !deja.contains(&p.id) && meme(p))
+            .filter(|p| p.project == c.projet.r() && !deja.contains(&p.id) && meme(p))
             .min_by_key(|p| (p.excl - c.ht).abs())
             .map(|p| (p.id, p.number.clone()))
             .ok_or("Aucune facture d'achat de ce fournisseur dans le dossier")?;

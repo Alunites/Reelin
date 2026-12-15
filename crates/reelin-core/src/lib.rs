@@ -4,6 +4,9 @@
 
 pub mod base;
 pub mod demo;
+pub mod facturation;
+pub mod ids;
+pub mod jours;
 pub mod model;
 pub mod money;
 pub mod rules;

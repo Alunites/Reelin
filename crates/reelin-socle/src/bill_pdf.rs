@@ -2,7 +2,7 @@
 //! totals by VAT rate, the mentions; an invoice carries its Factur-X XML (EN 16931) in a PDF/A-3.
 
 use crate::page_pdf::{Attachment, Sheet};
-use cleis_core::billing::*;
+use reelin_core::facturation::*;
 
 const LEFT: f32 = 50.;
 const RIGHT: f32 = Sheet::W - 50.;
@@ -268,7 +268,7 @@ pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec
     let attachment = attach.map(|(inv, s, deposit_credited)| Attachment {
         name: "factur-x.xml".into(),
         mime: "text/xml".into(),
-        data: cleis_core::billing::cii_xml_of(inv, s, deposit_credited).into_bytes(),
+        data: reelin_core::facturation::cii_xml_of(inv, s, deposit_credited).into_bytes(),
         xmp: xmp(&p.title, p.number),
     });
     d.finish(attachment)

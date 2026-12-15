@@ -5,10 +5,10 @@
 
 use crate::app::{CleisApp, Session, Tab};
 use crate::billing as b;
+use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
-use cleis_core::billing::*;
 use cleis_core::{ContactId, PageId};
 use gpui_kit::Focusable;
 use gpui_kit::TestSupportExt;
@@ -18,6 +18,7 @@ use gpui_kit::{
     AnyElement, Context, Div, Entity, Hsla, SharedString, Stateful, Subscription, Window, deferred,
     div, px,
 };
+use reelin_core::facturation::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -74,14 +75,14 @@ pub enum Liste {
 }
 
 impl Liste {
-    pub fn garde_devis(self, q: &cleis_core::billing::Quote) -> bool {
+    pub fn garde_devis(self, q: &reelin_core::facturation::Quote) -> bool {
         match self {
-            Liste::ARelancer => q.status == cleis_core::billing::QuoteStatus::Sent,
+            Liste::ARelancer => q.status == reelin_core::facturation::QuoteStatus::Sent,
             _ => true,
         }
     }
-    pub fn garde_facture(self, i: &cleis_core::billing::Invoice, today: i64) -> bool {
-        use cleis_core::billing::InvoiceState as S;
+    pub fn garde_facture(self, i: &reelin_core::facturation::Invoice, today: i64) -> bool {
+        use reelin_core::facturation::InvoiceState as S;
         let st = i.state();
         match self {
             Liste::AEmettre => st == S::Draft,
@@ -91,7 +92,7 @@ impl Liste {
             _ => true,
         }
     }
-    pub fn garde_achat(self, p: &cleis_core::billing::Purchase) -> bool {
+    pub fn garde_achat(self, p: &reelin_core::facturation::Purchase) -> bool {
         match self {
             Liste::ARefacturer => p.rebill && p.rebilled_on.is_none(),
             _ => true,
@@ -658,7 +659,7 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
         return Ok(());
     };
     let mut st = b::settings(s);
-    st.space = sp;
+    st.space = sp.r();
     let v = v.trim().to_owned();
     match f {
         "legal_name" => st.legal_name = v,
@@ -1423,7 +1424,7 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
                         id.to_string(),
                         b::contact_name(s, Some(id)),
                         Some("user"),
-                        Some(id) == cur,
+                        Some(id) == cur.c(),
                     )
                 })
                 .collect()
@@ -1678,7 +1679,7 @@ impl CleisApp {
             |k: &str| -> Option<ContactId> { serde_json::from_str(&format!("\"{k}\"")).ok() };
         let r: Result<(), String> = match f {
             Field::PurchaseProject(id) => b::purchase(s, id).cloned().map_or(Ok(()), |mut p| {
-                p.project = page(&k);
+                p.project = (page(&k)).r();
                 let w = p.supplier_name.clone();
                 b::save(s, p, &w)
             }),
@@ -1693,17 +1694,17 @@ impl CleisApp {
                 b::save(s, p, &w)
             }),
             Field::PurchaseSupplier(id) => b::purchase(s, id).cloned().map_or(Ok(()), |mut p| {
-                p.supplier = contact(&k);
-                p.supplier_name = b::contact_name(s, p.supplier);
+                p.supplier = (contact(&k)).r();
+                p.supplier_name = b::contact_name(s, p.supplier.c());
                 let w = p.supplier_name.clone();
                 b::save(s, p, &w)
             }),
             Field::QuoteProject(id) => b::quote(s, id).cloned().map_or(Ok(()), |mut q| {
-                q.project = page(&k);
+                q.project = (page(&k)).r();
                 if q.client.contact.is_none()
                     && let Some(c) = b::projects(s)
                         .into_iter()
-                        .find(|p| Some(p.page) == q.project)
+                        .find(|p| Some(p.page) == q.project.c())
                         .and_then(|p| p.client)
                 {
                     q.client = b::party_of(s, Some(c));
@@ -1800,15 +1801,15 @@ impl CleisApp {
                             p.member = serde_json::from_str(&format!("\"{m}\"")).ok();
                             p.contact = None;
                             p.kind = CostKind::Staff;
-                            p.name = p.member.map(|m| b::member(s, m).0).unwrap_or_default();
+                            p.name = p.member.map(|m| b::member(s, m.c()).0).unwrap_or_default();
                         } else if let Some(c2) = k.strip_prefix("c:") {
-                            p.contact = contact(c2);
+                            p.contact = (contact(c2)).r();
                             p.member = None;
                             p.kind = CostKind::Freelancer;
-                            p.name = b::contact_name(s, p.contact);
+                            p.name = b::contact_name(s, p.contact.c());
                             let rate = p
                                 .contact
-                                .and_then(|c| s.contacts.iter().find(|x| x.id == c))
+                                .and_then(|c| s.contacts.iter().find(|x| x.id == c.c()))
                                 .and_then(|c| c.billing.clone());
                             if let Some(r) = rate {
                                 p.per_day = r.rate_day.or(p.per_day);
@@ -1827,8 +1828,8 @@ impl CleisApp {
             Field::ProjectLead(pg) => {
                 let sp = b::space(s).unwrap_or_default();
                 let mut pb = b::project_bill(s, pg).cloned().unwrap_or(ProjectBill {
-                    page: pg,
-                    space: sp,
+                    page: pg.r(),
+                    space: sp.r(),
                     ..Default::default()
                 });
                 pb.lead = serde_json::from_str(&format!("\"{k}\"")).ok();
@@ -2103,7 +2104,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
             .filter(|i| l.garde_facture(i, today))
             .count()
     };
-    let np = |f: &dyn Fn(&cleis_core::billing::Purchase) -> bool| {
+    let np = |f: &dyn Fn(&reelin_core::facturation::Purchase) -> bool| {
         b::purchases(s).into_iter().filter(|p| f(p)).count()
     };
     let go = |view: View, l: Liste, bt: Option<Bought>| {
@@ -3298,12 +3299,12 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<CleisApp>) ->
             let np = projects.iter().filter(|p| p.client == Some(id)).count();
             let inv: i64 = all_inv
                 .iter()
-                .filter(|i| i.counts() && i.client.contact == Some(id))
+                .filter(|i| i.counts() && i.client.contact == Some(id.r()))
                 .map(|i| i.totals().excl)
                 .sum();
             let due: i64 = all_inv
                 .iter()
-                .filter(|i| i.client.contact == Some(id))
+                .filter(|i| i.client.contact == Some(id.r()))
                 .map(|i| i.to_collect())
                 .sum();
             row = row
@@ -3328,12 +3329,12 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<CleisApp>) ->
                 .unwrap_or_else(|| "—".into());
             let spent: i64 = all_pu
                 .iter()
-                .filter(|p| p.supplier == Some(id) && p.counts())
+                .filter(|p| p.supplier == Some(id.r()) && p.counts())
                 .map(|p| p.excl)
                 .sum();
             let acts = costs
                 .as_ref()
-                .and_then(|c| c.people.iter().find(|p| p.contact == Some(id)))
+                .and_then(|c| c.people.iter().find(|p| p.contact == Some(id.r())))
                 .map(|p| {
                     p.activities
                         .iter()

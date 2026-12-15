@@ -4,14 +4,15 @@
 use super::billing::*;
 use crate::app::{CleisApp, Session};
 use crate::billing as b;
+use crate::billing::VersReelin;
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::Contact;
-use cleis_core::billing::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, div, px};
+use reelin_core::facturation::*;
 
 // ------------------------------------------------------------------ Rates & costs (70i)
 
@@ -514,7 +515,7 @@ impl CleisApp {
         self.billing_do(cx, |s| {
             let Some(sp) = b::space(s) else { return Ok(()) };
             let mut st = b::settings(s);
-            st.space = sp;
+            st.space = sp.r();
             match key {
                 "standard" => st.regime = Regime::Standard,
                 "franchise" => st.regime = Regime::Franchise,
@@ -550,7 +551,7 @@ impl CleisApp {
                     let today = super::agenda::today();
                     let inv = Invoice {
                         id: doc_id(),
-                        space: sp,
+                        space: sp.r(),
                         date: today,
                         due: today + i64::from(st.payment_days),
                         vat_on_debits: st.vat_on_debits,
@@ -1027,7 +1028,7 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisA
             .count();
         let inv: Vec<&Invoice> = b::invoices(s)
             .into_iter()
-            .filter(|i| i.client.contact == Some(id))
+            .filter(|i| i.client.contact == Some(id.r()))
             .collect();
         let invoiced: i64 = inv
             .iter()
@@ -1038,7 +1039,7 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisA
         let late = inv.iter().filter(|i| i.late(today).is_some()).count();
         let bought: i64 = b::purchases(s)
             .iter()
-            .filter(|p| p.supplier == Some(id) && p.counts())
+            .filter(|p| p.supplier == Some(id.r()) && p.counts())
             .map(|p| p.excl)
             .sum();
         d = d

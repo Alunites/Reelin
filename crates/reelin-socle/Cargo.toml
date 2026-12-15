@@ -15,6 +15,7 @@ path = "src/lib.rs"
 # An organization in a shared folder runs the server's API in the app (D-78).
 seamline-server.workspace = true
 cleis-core.workspace = true
+reelin-core.workspace = true
 seamline-crypto.workspace = true
 cleis-store.workspace = true
 cleis-autofill.workspace = true

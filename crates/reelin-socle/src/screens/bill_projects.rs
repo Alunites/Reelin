@@ -4,14 +4,15 @@
 use super::billing::*;
 use crate::app::{CleisApp, Session};
 use crate::billing as b;
+use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::PageId;
-use cleis_core::billing::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, div, px};
+use reelin_core::facturation::*;
 
 /// The columns of the projects' table that can be hidden.
 pub const COLUMNS: [(&str, &str); 10] = [
@@ -42,7 +43,7 @@ fn in_period(s: &Session, p: &b::Project, f: &Figures) -> bool {
     days.extend(
         b::invoices(s)
             .iter()
-            .filter(|i| i.project == Some(p.page))
+            .filter(|i| i.project == Some(p.page.r()))
             .map(|i| i.date),
     );
     days.extend(p.due);
@@ -975,7 +976,7 @@ fn overview(
     let cats: Vec<String> = {
         let mut v: Vec<String> = b::purchases(s)
             .iter()
-            .filter(|x| x.project == Some(page) && x.counts())
+            .filter(|x| x.project == Some(page.r()) && x.counts())
             .map(|x| crate::i18n::tr_owned(&x.category).to_lowercase())
             .filter(|x| !x.is_empty())
             .collect();
@@ -1104,7 +1105,7 @@ fn overview(
         tcost += l.cost;
         let who: AnyElement = match (l.members.first(), l.names.first()) {
             (Some(m), _) => {
-                let (n, ini) = b::member(s, *m);
+                let (n, ini) = b::member(s, m.c());
                 div()
                     .flex()
                     .items_center()
@@ -1346,7 +1347,7 @@ fn overview(
         let who = l
             .members
             .first()
-            .map(|m| b::member(s, *m).1)
+            .map(|m| b::member(s, m.c()).1)
             .or(l.names.first().map(|n| crate::org::initials(n)))
             .unwrap_or_default();
         over_card = over_card.child(
@@ -1419,7 +1420,7 @@ fn overview(
     let mut inv_card = card(t).child(card_head("pj-inv", t, "receipt", "Invoicing", None));
     let invs: Vec<&Invoice> = b::invoices(s)
         .into_iter()
-        .filter(|i| i.project == Some(page))
+        .filter(|i| i.project == Some(page.r()))
         .collect();
     let today = super::agenda::today();
     for i in &invs {
@@ -1562,7 +1563,7 @@ fn quotes_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) 
     ));
     let mut qs: Vec<&Quote> = b::quotes(s)
         .into_iter()
-        .filter(|q| q.project == Some(page))
+        .filter(|q| q.project == Some(page.r()))
         .collect();
     qs.sort_by_key(|q| std::cmp::Reverse(q.created));
     for q in qs {
@@ -1619,27 +1620,27 @@ fn time_of(s: &Session, work: &[Work], t: &Tokens, cx: &mut Context<CleisApp>) -
     v.sort_by_key(|w| std::cmp::Reverse(w.day));
     for (i, w) in v.iter().enumerate() {
         if let Some(m) = w.member
-            && !b::sees_time_of(s, m)
-            && b::me(s) != Some(m)
+            && !b::sees_time_of(s, m.c())
+            && b::me(s) != Some(m.c())
         {
             continue;
         }
         let who = w
             .member
-            .map(|m| b::member(s, m).0)
+            .map(|m| b::member(s, m.c()).0)
             .unwrap_or_else(|| w.name.clone());
         let what = w
             .task
-            .and_then(|id| s.agenda.tasks.iter().find(|x| x.id == id))
+            .and_then(|id| s.agenda.tasks.iter().find(|x| x.id == id.c()))
             .map(|x| x.title.clone())
             .or_else(|| {
                 w.event
-                    .and_then(|id| s.agenda.events.iter().find(|x| x.id == id))
+                    .and_then(|id| s.agenda.events.iter().find(|x| x.id == id.c()))
                     .map(|x| x.title.clone())
             })
             .unwrap_or_default();
-        let task = w.task;
-        let event = w.event;
+        let task = w.task.map(VersCleis::c);
+        let event = w.event.map(VersCleis::c);
         list = list.child(
             row_of(format!("pj-time-{i}"), t, false)
                 .child(cell(
@@ -1700,7 +1701,7 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp
     ));
     for p in b::purchases(s)
         .into_iter()
-        .filter(|p| p.project == Some(page))
+        .filter(|p| p.project == Some(page.r()))
     {
         let id = p.id;
         list = list.child(
@@ -2029,7 +2030,7 @@ fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
     ));
     for i in b::invoices(s)
         .into_iter()
-        .filter(|i| i.project == Some(page))
+        .filter(|i| i.project == Some(page.r()))
     {
         let id = i.id;
         list = list.child(
@@ -2086,7 +2087,10 @@ fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
 fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let mut list = div().flex().flex_col();
     let mut n = 0;
-    for q in b::quotes(s).into_iter().filter(|q| q.project == Some(page)) {
+    for q in b::quotes(s)
+        .into_iter()
+        .filter(|q| q.project == Some(page.r()))
+    {
         let id = q.id;
         n += 1;
         list = list.child(
@@ -2102,7 +2106,7 @@ fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -
     }
     for i in b::invoices(s)
         .into_iter()
-        .filter(|i| i.project == Some(page) && i.issued())
+        .filter(|i| i.project == Some(page.r()) && i.issued())
     {
         let id = i.id;
         n += 1;
@@ -2119,7 +2123,7 @@ fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -
     }
     for p in b::purchases(s)
         .into_iter()
-        .filter(|p| p.project == Some(page))
+        .filter(|p| p.project == Some(page.r()))
     {
         if let Some((_, name)) = &p.file {
             let id = p.id;
@@ -2156,8 +2160,8 @@ impl CleisApp {
         self.billing_do(cx, |s| {
             let sp = b::space(s).unwrap_or_default();
             let mut pb = b::project_bill(s, page).cloned().unwrap_or(ProjectBill {
-                page,
-                space: sp,
+                page: page.r(),
+                space: sp.r(),
                 ..Default::default()
             });
             pb.carried = k;
@@ -2172,7 +2176,7 @@ impl CleisApp {
         let r = b::rates(s);
         let st = b::settings(s);
         let mad = st.minutes_a_day();
-        let lines: Vec<cleis_core::billing::Line> = f
+        let lines: Vec<reelin_core::facturation::Line> = f
             .lines
             .iter()
             .filter(|l| l.over() > 0)
@@ -2183,7 +2187,7 @@ impl CleisApp {
                     (None, Some(h)) => (Unit::Hour, l.over() * 1000 / 60, h),
                     _ => return None,
                 };
-                Some(cleis_core::billing::Line {
+                Some(reelin_core::facturation::Line {
                     id: uid(),
                     kind: LineKind::Activity(a.id.clone()),
                     description: crate::trf!("{} (overrun)", a.name),
@@ -2537,13 +2541,13 @@ pub fn time_view(s: &Session, days: &[i64], t: &Tokens, cx: &mut Context<CleisAp
                 continue;
             }
             if let Some(m) = w.member
-                && !b::sees_time_of(s, m)
+                && !b::sees_time_of(s, m.c())
             {
                 continue;
             }
             let who = match w.member {
                 Some(m) => {
-                    let n = b::member(s, m).0;
+                    let n = b::member(s, m.c()).0;
                     names.insert(m.to_string(), n);
                     m.to_string()
                 }

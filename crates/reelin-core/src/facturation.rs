@@ -1,0 +1,1809 @@
+//! Facturation (décision D-57, A2) : catalogue d'activités et coût des personnes, réglages de
+//! l'entreprise, devis, factures et avoirs, achats, chiffres d'un dossier, contrôles des mentions,
+//! XML Factur-X (EN 16931). Reprise de `cleis_core::billing` (Cleis 0.4.8, lot 70, D-245 de Cleis),
+//! formats des fiches `b…` inchangés. Le temps passé arrive déjà converti en [`Work`] : la lecture
+//! de l'agenda reste dans l'app.
+//!
+//! Billing (lot 70, D-245): the activity catalog and each person's cost (70i), the company's
+//! billing settings (70h), quotes (70c), invoices and credit notes (70d), purchases (70e), and
+//! what a project earns: quoted, invoiced, purchases, time spent from the Calendar, gross and net
+//! margins, overruns (70a, 70b, 70j). Amounts in cents, quantities in thousandths, rates in basis
+//! points (2000 = 20 %). No I/O: the app stores these records in the organization's Billing space
+//! (costs in its admins' space) and lays out the documents.
+
+use crate::ids::{ContactId, EventId, MemberId, PageId, SpaceId, TaskId, Timestamp};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+// ------------------------------------------------------------------ catalog and costs (70i)
+
+/// How an activity is sold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    #[default]
+    Day,
+    Hour,
+    Flat,
+}
+
+impl Unit {
+    pub const ALL: [Unit; 3] = [Unit::Day, Unit::Hour, Unit::Flat];
+    pub fn label(self) -> &'static str {
+        match self {
+            Unit::Day => "Day",
+            Unit::Hour => "Hour",
+            Unit::Flat => "Flat",
+        }
+    }
+}
+
+/// An activity of the catalog: its sale prices and its section on a quote.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Activity {
+    pub id: String,
+    pub name: String,
+    /// An icon of the app (`camera`, `film`…); `None`: the tag.
+    pub icon: Option<String>,
+    pub unit: Unit,
+    /// Sale price per day, per hour, flat (cents).
+    pub day: Option<i64>,
+    pub hour: Option<i64>,
+    pub flat: Option<i64>,
+    /// The heading it goes under on a quote (Shooting, Post-production…).
+    pub section: String,
+}
+
+impl Activity {
+    /// The price for its unit.
+    pub fn price(&self) -> i64 {
+        match self.unit {
+            Unit::Day => self.day.or(self.hour.map(|h| h * 7)).unwrap_or(0),
+            Unit::Hour => self.hour.unwrap_or(0),
+            Unit::Flat => self.flat.or(self.day).unwrap_or(0),
+        }
+    }
+    /// The sale value of a number of minutes of work on it (an overrun), at `minutes_a_day`.
+    pub fn value_of_minutes(&self, minutes: i64, minutes_a_day: i64) -> i64 {
+        match (self.day, self.hour) {
+            (Some(d), _) => d * minutes / minutes_a_day.max(1),
+            (None, Some(h)) => h * minutes / 60,
+            _ => 0,
+        }
+    }
+}
+
+/// Staff (cost from salary and charges) or freelancer (their rate).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CostKind {
+    #[default]
+    Staff,
+    Freelancer,
+}
+
+/// A person's cost (kept in the admins' space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersonCost {
+    pub id: String,
+    /// A member of the organization, or a contact (a freelancer).
+    pub member: Option<MemberId>,
+    pub contact: Option<ContactId>,
+    pub name: String,
+    pub kind: CostKind,
+    pub per_day: Option<i64>,
+    pub per_hour: Option<i64>,
+    /// Activity ids.
+    pub activities: Vec<String>,
+}
+
+impl PersonCost {
+    /// The cost of a number of minutes.
+    pub fn cost_of(&self, minutes: i64, minutes_a_day: i64) -> i64 {
+        match (self.per_day, self.per_hour) {
+            (Some(d), _) => d * minutes / minutes_a_day.max(1),
+            (None, Some(h)) => h * minutes / 60,
+            _ => 0,
+        }
+    }
+}
+
+/// Who sees something (70i): admins only, admins and a narrower circle (project leads, or the
+/// person themselves), everyone who opens Billing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Who {
+    #[default]
+    Admins,
+    Some,
+    Everyone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visibility {
+    /// Day costs: admins, leads too, everyone.
+    pub day_costs: Who,
+    /// Time per person: admins, the person too, everyone.
+    pub time: Who,
+    /// Project margins: admins, leads too, everyone.
+    pub margins: Who,
+    /// Count time from the tasks marked done only (else every planned task).
+    pub done_only: bool,
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self {
+            day_costs: Who::Admins,
+            time: Who::Some,
+            margins: Who::Some,
+            done_only: false,
+        }
+    }
+}
+
+/// The activity catalog and who sees what (record `brates`, Billing space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rates {
+    pub space: SpaceId,
+    pub activities: Vec<Activity>,
+    pub visibility: Visibility,
+    pub updated: Timestamp,
+}
+
+impl Rates {
+    pub fn activity(&self, id: &str) -> Option<&Activity> {
+        self.activities.iter().find(|a| a.id == id)
+    }
+}
+
+/// Each person's cost (record `bcosts`, admins' space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Costs {
+    /// The organization's admins' space it is kept in.
+    pub space: SpaceId,
+    pub people: Vec<PersonCost>,
+    pub updated: Timestamp,
+}
+
+impl Costs {
+    pub fn of_member(&self, m: MemberId) -> Option<&PersonCost> {
+        self.people.iter().find(|p| p.member == Some(m))
+    }
+}
+
+/// Kept in the organization's calendar space (everyone's): which space is its Billing space,
+/// so that a member without its key knows it exists (record `bspace`, id `main`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marker {
+    /// The calendar space it is kept in.
+    pub space: SpaceId,
+    pub billing: SpaceId,
+    pub updated: Timestamp,
+}
+
+impl Who {
+    pub fn label(self, middle: &'static str) -> &'static str {
+        match self {
+            Who::Admins => "Admins",
+            Who::Some => middle,
+            Who::Everyone => "Everyone",
+        }
+    }
+}
+
+// ------------------------------------------------------------------ settings (70h)
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Regime {
+    #[default]
+    Standard,
+    /// Franchise en base (art. 293 B of the CGI): no VAT charged.
+    Franchise,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Operation {
+    Goods,
+    #[default]
+    Services,
+    Both,
+}
+
+impl Operation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Operation::Goods => "Goods",
+            Operation::Services => "Services",
+            Operation::Both => "Both",
+        }
+    }
+}
+
+/// The company's billing settings (record `bset`, Billing space).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub space: SpaceId,
+    pub legal_name: String,
+    pub siren: String,
+    pub siret: String,
+    pub vat_number: String,
+    pub address: String,
+    /// IBAN and BIC, printed on invoices (shown masked in Cleis).
+    pub iban: String,
+    pub bic: String,
+    pub regime: Regime,
+    pub vat_on_debits: bool,
+    /// Basis points (2000 = 20 %).
+    pub vat_rate: u32,
+    pub payment_days: u32,
+    pub payment_terms: String,
+    pub penalties: String,
+    pub quote_pattern: String,
+    pub invoice_pattern: String,
+    pub credit_pattern: String,
+    /// Hours in a working day (a day sold or spent).
+    pub hours_a_day: u32,
+    pub currency: String,
+    pub quote_valid_days: u32,
+    /// Deposit asked on signature (percent).
+    pub deposit: u32,
+    /// The language of quotes, invoices and their e-mails (`fr`, `en`), whatever the interface's:
+    /// an invoice is written in French (11/12/2026, D-245).
+    pub doc_language: String,
+    pub updated: Timestamp,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            space: SpaceId::default(),
+            legal_name: String::new(),
+            siren: String::new(),
+            siret: String::new(),
+            vat_number: String::new(),
+            address: String::new(),
+            iban: String::new(),
+            bic: String::new(),
+            regime: Regime::Standard,
+            vat_on_debits: false,
+            vat_rate: 2000,
+            payment_days: 30,
+            payment_terms: "30 days, transfer".into(),
+            penalties: "3 × legal rate + €40 flat fee".into(),
+            quote_pattern: "D-{YYYY}-{###}".into(),
+            invoice_pattern: "F-{YYYY}-{####}".into(),
+            credit_pattern: "A-{YYYY}-{###}".into(),
+            hours_a_day: 7,
+            currency: "EUR".into(),
+            quote_valid_days: 30,
+            deposit: 30,
+            doc_language: "fr".into(),
+            updated: 0,
+        }
+    }
+}
+
+impl Settings {
+    pub fn minutes_a_day(&self) -> i64 {
+        i64::from(self.hours_a_day.max(1)) * 60
+    }
+    /// The VAT rate to charge (none under the franchise).
+    pub fn charged_rate(&self) -> u32 {
+        match self.regime {
+            Regime::Standard => self.vat_rate,
+            Regime::Franchise => 0,
+        }
+    }
+}
+
+/// `D-{YYYY}-{###}` with 2027 and 41 → `D-2027-041` (`{YY}` two digits, as many `#` as digits).
+pub fn number(pattern: &str, year: i32, n: u32) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let Some(j) = rest[i..].find('}') else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        let tag = &rest[i + 1..i + j];
+        match tag {
+            "YYYY" => out.push_str(&year.to_string()),
+            "YY" => out.push_str(&format!("{:02}", year.rem_euclid(100))),
+            "MM" => {}
+            t if !t.is_empty() && t.chars().all(|c| c == '#') => {
+                out.push_str(&format!("{n:0w$}", w = t.len()))
+            }
+            t => {
+                out.push('{');
+                out.push_str(t);
+                out.push('}');
+            }
+        }
+        rest = &rest[i + j + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The counter of a number made by `pattern` this year (`D-2027-041` → 41).
+pub fn counter_of(pattern: &str, year: i32, s: &str) -> Option<u32> {
+    // The pattern with the counter marked, the rest filled.
+    let mut marked = String::new();
+    let mut rest = pattern;
+    let mut found = false;
+    while let Some(i) = rest.find('{') {
+        marked.push_str(&rest[..i]);
+        let Some(j) = rest[i..].find('}') else { break };
+        let tag = &rest[i + 1..i + j];
+        if !found && !tag.is_empty() && tag.chars().all(|c| c == '#') {
+            marked.push('\u{1}');
+            found = true;
+        } else {
+            marked.push_str(&number(&rest[i..i + j + 1], year, 0));
+        }
+        rest = &rest[i + j + 1..];
+    }
+    marked.push_str(rest);
+    let (pre, post) = marked.split_once('\u{1}')?;
+    let mid = s.strip_prefix(pre)?.strip_suffix(post)?;
+    (!mid.is_empty() && mid.chars().all(|c| c.is_ascii_digit()))
+        .then(|| mid.parse().ok())
+        .flatten()
+}
+
+/// The next number after those taken this year: one more than the highest, so numbers follow
+/// without gaps.
+pub fn next_number<'a>(
+    pattern: &str,
+    year: i32,
+    taken: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let top = taken
+        .into_iter()
+        .filter_map(|t| counter_of(pattern, year, t))
+        .max()
+        .unwrap_or(0);
+    number(pattern, year, top + 1)
+}
+
+// ------------------------------------------------------------------ lines and documents
+
+/// What a line of a quote or an invoice is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", tag = "t", content = "v")]
+pub enum LineKind {
+    /// A heading (Shooting…): no amount.
+    Section,
+    /// An activity of the catalog (its id).
+    Activity(String),
+    /// A purchase rebilled (its id, if it is one of the purchases).
+    Purchase(Option<DocId>),
+    /// Free text with an amount.
+    #[default]
+    Text,
+    /// A note without amount.
+    Note,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub id: String,
+    pub kind: LineKind,
+    pub description: String,
+    pub unit: Unit,
+    /// Thousandths (3 days = 3000).
+    pub qty: i64,
+    pub price: i64,
+    /// Basis points.
+    pub discount: u32,
+    /// Basis points; the document's rate when it was made.
+    pub vat: u32,
+}
+
+impl Line {
+    pub fn amount(&self) -> i64 {
+        if matches!(self.kind, LineKind::Section | LineKind::Note) {
+            return 0;
+        }
+        let gross = (self.price as i128 * self.qty as i128 + 500) / 1000;
+        let net = gross * (10_000 - self.discount.min(10_000) as i128) / 10_000;
+        net as i64
+    }
+    /// Days this line sells (an hour line counts its share of a day).
+    pub fn minutes(&self, minutes_a_day: i64) -> i64 {
+        match (&self.kind, self.unit) {
+            (LineKind::Activity(_), Unit::Day) => self.qty * minutes_a_day / 1000,
+            (LineKind::Activity(_), Unit::Hour) => self.qty * 60 / 1000,
+            _ => 0,
+        }
+    }
+}
+
+/// A document's totals: excluding VAT, VAT per rate, including VAT.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub excl: i64,
+    pub vat: Vec<(u32, i64, i64)>,
+    pub incl: i64,
+}
+
+impl Totals {
+    pub fn vat_total(&self) -> i64 {
+        self.vat.iter().map(|(_, _, v)| v).sum()
+    }
+}
+
+pub fn totals(lines: &[Line]) -> Totals {
+    let mut by_rate: BTreeMap<u32, i64> = BTreeMap::new();
+    for l in lines {
+        let a = l.amount();
+        if a != 0 || matches!(l.kind, LineKind::Activity(_) | LineKind::Text) {
+            *by_rate.entry(l.vat).or_default() += a;
+        }
+    }
+    let excl = by_rate.values().sum();
+    let vat: Vec<(u32, i64, i64)> = by_rate
+        .into_iter()
+        .filter(|(_, base)| *base != 0)
+        .map(|(r, base)| {
+            (
+                r,
+                base,
+                (base as i128 * r as i128 + 5_000).div_euclid(10_000) as i64,
+            )
+        })
+        .collect();
+    let incl = excl + vat.iter().map(|(_, _, v)| v).sum::<i64>();
+    Totals { excl, vat, incl }
+}
+
+/// The client as a document prints it, kept when it is issued.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Party {
+    pub contact: Option<ContactId>,
+    pub name: String,
+    pub legal_name: String,
+    pub siren: String,
+    pub vat_number: String,
+    pub address: String,
+    pub delivery: String,
+    pub email: String,
+    /// The person the document is for (`Sofia Rossi · Brand manager`).
+    pub person: String,
+    pub person_email: String,
+    pub purchase_order: String,
+}
+
+impl Party {
+    pub fn shown_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.legal_name
+        } else {
+            &self.name
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuoteStatus {
+    #[default]
+    Draft,
+    Sent,
+    Signed,
+    Refused,
+}
+
+impl QuoteStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            QuoteStatus::Draft => "Draft",
+            QuoteStatus::Sent => "Sent",
+            QuoteStatus::Signed => "Signed",
+            QuoteStatus::Refused => "Refused",
+        }
+    }
+}
+
+/// A document's id.
+pub type DocId = uuid::Uuid;
+
+/// A new document id.
+pub fn doc_id() -> DocId {
+    uuid::Uuid::now_v7()
+}
+
+/// A quote (record `bquote`, Billing space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Quote {
+    pub id: DocId,
+    pub space: SpaceId,
+    pub number: String,
+    pub title: String,
+    pub project: Option<PageId>,
+    pub client: Party,
+    /// Days since 1970.
+    pub date: i64,
+    pub valid_days: u32,
+    pub lines: Vec<Line>,
+    pub status: QuoteStatus,
+    pub sent: Option<Timestamp>,
+    pub signed: Option<i64>,
+    pub deposit: u32,
+    pub operation: Operation,
+    pub vat_on_debits: bool,
+    pub payment: String,
+    pub notes: String,
+    /// The invoices made from it.
+    pub invoices: Vec<DocId>,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+}
+
+impl Quote {
+    pub fn totals(&self) -> Totals {
+        totals(&self.lines)
+    }
+    /// Minutes sold per activity.
+    pub fn sold(&self, minutes_a_day: i64) -> BTreeMap<String, i64> {
+        let mut m = BTreeMap::new();
+        for l in &self.lines {
+            if let LineKind::Activity(a) = &l.kind {
+                *m.entry(a.clone()).or_default() += l.minutes(minutes_a_day);
+            }
+        }
+        m
+    }
+}
+
+/// What an invoice bills.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", tag = "t", content = "v")]
+pub enum InvoiceKind {
+    #[default]
+    Full,
+    /// A share of a quote (percent).
+    Deposit(u32),
+    /// A step between deposit and balance (percent).
+    Step(u32),
+    /// What remains of the quote.
+    Balance,
+    /// Corrects an invoice (its id): amounts negative.
+    Credit(DocId),
+}
+
+/// An invoice's state (in-house: the client's answers are recorded by hand).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InvoiceState {
+    #[default]
+    Draft,
+    /// Numbered and locked.
+    Issued,
+    /// Sent by e-mail.
+    Sent,
+    Approved,
+    Disputed,
+    Rejected,
+    /// Paid in full.
+    Cashed,
+}
+
+impl InvoiceState {
+    pub fn label(self) -> &'static str {
+        match self {
+            InvoiceState::Draft => "Draft",
+            InvoiceState::Issued => "Issued",
+            InvoiceState::Sent => "Sent",
+            InvoiceState::Approved => "Approved",
+            InvoiceState::Disputed => "Disputed",
+            InvoiceState::Rejected => "Rejected",
+            InvoiceState::Cashed => "Cashed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Step {
+    pub state: InvoiceState,
+    pub at: Timestamp,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Payment {
+    pub day: i64,
+    pub cents: i64,
+    pub note: String,
+}
+
+/// An invoice or a credit note (record `binvoice`, Billing space). Never deleted once issued.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Invoice {
+    pub id: DocId,
+    pub space: SpaceId,
+    pub number: String,
+    pub kind: InvoiceKind,
+    pub title: String,
+    pub quote: Option<DocId>,
+    pub project: Option<PageId>,
+    pub client: Party,
+    pub date: i64,
+    pub due: i64,
+    pub lines: Vec<Line>,
+    pub operation: Operation,
+    pub vat_on_debits: bool,
+    pub steps: Vec<Step>,
+    pub payments: Vec<Payment>,
+    pub sent_to: String,
+    pub notes: String,
+    /// Purchases rebilled on it.
+    pub rebilled: Vec<DocId>,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+}
+
+impl Invoice {
+    pub fn state(&self) -> InvoiceState {
+        self.steps.last().map_or(InvoiceState::Draft, |s| s.state)
+    }
+    pub fn totals(&self) -> Totals {
+        totals(&self.lines)
+    }
+    pub fn is_credit(&self) -> bool {
+        matches!(self.kind, InvoiceKind::Credit(_))
+    }
+    pub fn issued(&self) -> bool {
+        self.state() != InvoiceState::Draft
+    }
+    pub fn paid(&self) -> i64 {
+        self.payments.iter().map(|p| p.cents).sum()
+    }
+    /// Issued and standing: not a draft, not rejected (a rejected invoice is corrected by a
+    /// credit note and issued again).
+    pub fn counts(&self) -> bool {
+        self.issued() && self.state() != InvoiceState::Rejected
+    }
+    /// What is still to be paid (0 for a credit note, a draft, a rejected invoice).
+    pub fn to_collect(&self) -> i64 {
+        if !self.counts() || self.is_credit() || self.state() == InvoiceState::Cashed {
+            return 0;
+        }
+        (self.totals().incl - self.paid()).max(0)
+    }
+    /// Days late (`today` after the due date, not paid), else `None`.
+    pub fn late(&self, today: i64) -> Option<i64> {
+        (self.to_collect() > 0 && today > self.due).then(|| today - self.due)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PurchaseStatus {
+    #[default]
+    Received,
+    Approved,
+    Disputed,
+    Paid,
+}
+
+impl PurchaseStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            PurchaseStatus::Received => "Received",
+            PurchaseStatus::Approved => "Approved",
+            PurchaseStatus::Disputed => "Disputed",
+            PurchaseStatus::Paid => "Paid",
+        }
+    }
+}
+
+/// The categories offered for a purchase (others may be typed).
+pub const CATEGORIES: [&str; 7] = [
+    "Freelance",
+    "Subcontracting",
+    "Equipment",
+    "Travel",
+    "Software",
+    "Supplies",
+    "Overheads",
+];
+
+/// A supplier's or freelancer's invoice (record `bpurchase`, Billing space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Purchase {
+    pub id: DocId,
+    pub space: SpaceId,
+    pub supplier: Option<ContactId>,
+    pub supplier_name: String,
+    pub number: String,
+    pub date: i64,
+    pub excl: i64,
+    pub vat: i64,
+    pub description: String,
+    /// A mention printed on it (`VAT not applicable, art. 293 B of the CGI`).
+    pub mention: String,
+    /// `None`: overheads.
+    pub project: Option<PageId>,
+    pub activity: Option<String>,
+    /// The person it pays for (a freelancer's days), when known.
+    pub person: Option<ContactId>,
+    pub category: String,
+    pub status: PurchaseStatus,
+    pub rebill: bool,
+    /// The invoice it was rebilled on.
+    pub rebilled_on: Option<DocId>,
+    /// Its file, kept as a sealed blob of the Billing space (`blob id`, file name).
+    pub file: Option<(String, String)>,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+}
+
+impl Purchase {
+    /// A cost of the project (a disputed one is not counted).
+    pub fn counts(&self) -> bool {
+        self.status != PurchaseStatus::Disputed
+    }
+}
+
+/// Who carries a project's overrun (70b).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Carried {
+    #[default]
+    Agency,
+    Project,
+    Client,
+}
+
+/// What Billing keeps of a project of the Library (record `bproj`, Billing space).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectBill {
+    /// The project's page.
+    pub page: PageId,
+    pub space: SpaceId,
+    pub carried: Carried,
+    /// Its lead (the first person of the project when not set).
+    pub lead: Option<MemberId>,
+    pub updated: Timestamp,
+}
+
+/// What an admin's Cleis computes for the others (record `bshared`, Billing space): each
+/// project's internal cost and net margin, and the people's costs when Who sees what lets
+/// others see them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shared {
+    pub space: SpaceId,
+    /// Page → (internal cost, minutes by person cost, cost per activity).
+    pub projects: BTreeMap<String, SharedProject>,
+    pub costs: Option<Costs>,
+    pub updated: Timestamp,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharedProject {
+    pub internal_cost: i64,
+    /// Activity → cost of its internal time.
+    pub by_activity: BTreeMap<String, i64>,
+}
+
+// ------------------------------------------------------------------ time spent (70f)
+
+/// A piece of work counted on a project: who, on which activity, how long.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Work {
+    pub project: PageId,
+    pub activity: Option<String>,
+    pub member: Option<MemberId>,
+    /// A freelancer or someone named, not a member.
+    pub name: String,
+    pub minutes: i64,
+    pub day: i64,
+    pub task: Option<TaskId>,
+    pub event: Option<EventId>,
+}
+
+// ------------------------------------------------------------------ a project's figures
+
+/// One line of a project's "By activity" (70b).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ActivityLine {
+    pub activity: Option<String>,
+    pub sold: i64,
+    pub spent: i64,
+    pub sale: i64,
+    pub cost: i64,
+    /// Who did it: members, names.
+    pub members: Vec<MemberId>,
+    pub names: Vec<String>,
+}
+
+impl ActivityLine {
+    /// Days spent beyond those sold (an activity of the catalog only: time without activity is
+    /// not sold, so never over).
+    pub fn over(&self) -> i64 {
+        if self.activity.is_none() {
+            return 0;
+        }
+        (self.spent - self.sold).max(0)
+    }
+}
+
+/// What a project earns (70a, 70b).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Figures {
+    pub quote: Option<DocId>,
+    pub quote_status: Option<QuoteStatus>,
+    pub quoted: i64,
+    pub invoiced: i64,
+    pub to_invoice: i64,
+    pub purchases: i64,
+    /// Internal time: minutes, and their cost (`None` when the costs are not known here).
+    pub internal: i64,
+    pub internal_cost: Option<i64>,
+    pub sold: i64,
+    pub spent: i64,
+    pub lines: Vec<ActivityLine>,
+    /// Purchases without activity, each (description, supplier, amount).
+    pub other_purchases: Vec<(String, String, i64)>,
+    pub overdue: bool,
+    pub cashed: i64,
+}
+
+impl Figures {
+    pub fn gross(&self) -> Option<i64> {
+        (self.quoted > 0).then(|| self.quoted - self.purchases)
+    }
+    pub fn net(&self) -> Option<i64> {
+        Some(self.gross()? - self.internal_cost?)
+    }
+    pub fn over(&self) -> i64 {
+        self.lines.iter().map(ActivityLine::over).sum()
+    }
+    /// Percent of the quote, rounded.
+    pub fn pct(&self, v: i64) -> Option<i64> {
+        (self.quoted > 0).then(|| (v * 100 + self.quoted / 2).div_euclid(self.quoted))
+    }
+}
+
+/// A project's billing status (70a), from its quotes and invoices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProjectStatus {
+    NoQuote,
+    QuoteDraft,
+    QuoteSent,
+    InProduction,
+    ToInvoice,
+    Overdue,
+    Paid,
+}
+
+impl ProjectStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProjectStatus::NoQuote => "No quote",
+            ProjectStatus::QuoteDraft => "Quote draft",
+            ProjectStatus::QuoteSent => "Quote sent",
+            ProjectStatus::InProduction => "In production",
+            ProjectStatus::ToInvoice => "To invoice",
+            ProjectStatus::Overdue => "Overdue",
+            ProjectStatus::Paid => "Paid",
+        }
+    }
+}
+
+/// The quote that stands for a project: the signed one, else the newest not refused.
+pub fn main_quote<'a>(quotes: &[&'a Quote]) -> Option<&'a Quote> {
+    quotes
+        .iter()
+        .filter(|q| q.status == QuoteStatus::Signed)
+        .max_by_key(|q| (q.signed, q.created))
+        .or_else(|| {
+            quotes
+                .iter()
+                .filter(|q| q.status != QuoteStatus::Refused)
+                .max_by_key(|q| q.created)
+        })
+        .copied()
+}
+
+/// Inputs of a project's figures.
+pub struct Inputs<'a> {
+    pub quotes: Vec<&'a Quote>,
+    pub invoices: Vec<&'a Invoice>,
+    pub purchases: Vec<&'a Purchase>,
+    pub work: Vec<Work>,
+    pub rates: &'a Rates,
+    pub settings: &'a Settings,
+    /// Known only to who may see the costs.
+    pub costs: Option<&'a Costs>,
+    /// The internal cost computed by an admin (`bshared`), for the others.
+    pub shared: Option<&'a SharedProject>,
+    pub today: i64,
+}
+
+pub fn figures(i: &Inputs) -> Figures {
+    let mad = i.settings.minutes_a_day();
+    let mut f = Figures::default();
+    let quote = main_quote(&i.quotes);
+    if let Some(q) = quote {
+        f.quote = Some(q.id);
+        f.quote_status = Some(q.status);
+        f.quoted = q.totals().excl;
+    }
+    for inv in i.invoices.iter().filter(|v| v.counts()) {
+        let t = inv.totals();
+        f.invoiced += t.excl;
+        if inv.state() == InvoiceState::Cashed {
+            f.cashed += t.excl;
+        }
+        if inv.late(i.today).is_some() {
+            f.overdue = true;
+        }
+    }
+    f.to_invoice = (f.quoted - f.invoiced).max(0);
+    let sold = quote.map(|q| q.sold(mad)).unwrap_or_default();
+    let mut lines: BTreeMap<Option<String>, ActivityLine> = BTreeMap::new();
+    for (a, m) in &sold {
+        let l = lines.entry(Some(a.clone())).or_default();
+        l.activity = Some(a.clone());
+        l.sold += m;
+    }
+    if let Some(q) = quote {
+        for ql in &q.lines {
+            if let LineKind::Activity(a) = &ql.kind {
+                lines.entry(Some(a.clone())).or_default().sale += ql.amount();
+            }
+        }
+    }
+    let mut internal_cost = i.costs.map(|_| 0i64);
+    for w in &i.work {
+        let l = lines.entry(w.activity.clone()).or_default();
+        l.activity = w.activity.clone();
+        l.spent += w.minutes;
+        match w.member {
+            Some(m) => {
+                if !l.members.contains(&m) {
+                    l.members.push(m);
+                }
+                if let Some(c) = i.costs.and_then(|c| c.of_member(m)) {
+                    // A freelancer's time is paid through their purchases.
+                    if c.kind == CostKind::Staff {
+                        let cost = c.cost_of(w.minutes, mad);
+                        l.cost += cost;
+                        if let Some(t) = internal_cost.as_mut() {
+                            *t += cost;
+                        }
+                        f.internal += w.minutes;
+                    }
+                } else {
+                    f.internal += w.minutes;
+                }
+            }
+            None => {
+                if !w.name.is_empty() && !l.names.contains(&w.name) {
+                    l.names.push(w.name.clone());
+                }
+            }
+        }
+    }
+    if internal_cost.is_none()
+        && let Some(sh) = i.shared
+    {
+        internal_cost = Some(sh.internal_cost);
+        for (a, c) in &sh.by_activity {
+            if let Some(l) = lines.get_mut(&Some(a.clone())) {
+                l.cost += c;
+            }
+        }
+    }
+    for p in i.purchases.iter().filter(|p| p.counts()) {
+        f.purchases += p.excl;
+        match &p.activity {
+            Some(a) => {
+                let l = lines.entry(Some(a.clone())).or_default();
+                l.activity = Some(a.clone());
+                l.cost += p.excl;
+                if !p.supplier_name.is_empty() && !l.names.contains(&p.supplier_name) {
+                    l.names.push(p.supplier_name.clone());
+                }
+            }
+            None => f.other_purchases.push((
+                if p.description.is_empty() {
+                    p.category.clone()
+                } else {
+                    p.description.clone()
+                },
+                p.supplier_name.clone(),
+                p.excl,
+            )),
+        }
+    }
+    f.internal_cost = internal_cost;
+    f.sold = lines.values().map(|l| l.sold).sum();
+    f.spent = lines.values().map(|l| l.spent).sum();
+    let order: Vec<&str> = i.rates.activities.iter().map(|a| a.id.as_str()).collect();
+    let mut v: Vec<ActivityLine> = lines.into_values().collect();
+    v.sort_by_key(|l| {
+        l.activity
+            .as_deref()
+            .and_then(|a| order.iter().position(|x| *x == a))
+            .unwrap_or(usize::MAX)
+    });
+    f.lines = v;
+    f
+}
+
+/// The project's status from its figures and its quotes.
+pub fn status(f: &Figures, done: bool) -> ProjectStatus {
+    if f.overdue {
+        return ProjectStatus::Overdue;
+    }
+    match f.quote_status {
+        None => {
+            if f.invoiced > 0 {
+                ProjectStatus::Paid
+            } else {
+                ProjectStatus::NoQuote
+            }
+        }
+        Some(QuoteStatus::Draft) => ProjectStatus::QuoteDraft,
+        Some(QuoteStatus::Sent) | Some(QuoteStatus::Refused) => ProjectStatus::QuoteSent,
+        Some(QuoteStatus::Signed) => {
+            if f.quoted > 0 && f.invoiced >= f.quoted && f.cashed >= f.invoiced {
+                ProjectStatus::Paid
+            } else if done || (f.quoted > 0 && f.invoiced >= f.quoted) {
+                ProjectStatus::ToInvoice
+            } else {
+                ProjectStatus::InProduction
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ invoices from a quote
+
+/// The deposit invoice of a quote: one line, the share of its total.
+pub fn deposit_lines(q: &Quote, pct: u32, label: &str) -> Vec<Line> {
+    let t = q.totals();
+    let mut out = vec![];
+    for (rate, base, _) in &t.vat {
+        out.push(Line {
+            id: uid(),
+            kind: LineKind::Text,
+            description: label.to_owned(),
+            unit: Unit::Flat,
+            qty: 1000,
+            price: (*base as i128 * pct as i128 / 100) as i64,
+            discount: 0,
+            vat: *rate,
+        });
+    }
+    out
+}
+
+/// The balance of a quote: its lines, less what was already invoiced on it (one line per rate).
+pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> {
+    let mut out: Vec<Line> = q
+        .lines
+        .iter()
+        .cloned()
+        .map(|mut l| {
+            l.id = uid();
+            l
+        })
+        .collect();
+    let mut by_rate: BTreeMap<u32, i64> = BTreeMap::new();
+    for inv in invoiced.iter().filter(|v| v.counts() && !v.is_credit()) {
+        for (r, base, _) in inv.totals().vat {
+            *by_rate.entry(r).or_default() += base;
+        }
+    }
+    for (rate, base) in by_rate {
+        if base > 0 {
+            out.push(Line {
+                id: uid(),
+                kind: LineKind::Text,
+                description: less.to_owned(),
+                unit: Unit::Flat,
+                qty: 1000,
+                price: -base,
+                discount: 0,
+                vat: rate,
+            });
+        }
+    }
+    out
+}
+
+/// A credit note's lines: the invoice's, negated.
+pub fn credit_lines(inv: &Invoice) -> Vec<Line> {
+    inv.lines
+        .iter()
+        .cloned()
+        .map(|mut l| {
+            l.id = uid();
+            l.price = -l.price;
+            l
+        })
+        .collect()
+}
+
+/// A short random id.
+pub fn uid() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
+}
+
+// ------------------------------------------------------------------ checks before sending (70d)
+
+/// A mention checked before an invoice leaves (70d), and whether it is fine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub label: &'static str,
+    pub value: String,
+    pub ok: bool,
+    /// What to do when it is not.
+    pub fix: &'static str,
+}
+
+/// The mentions an invoice must carry (French rules, e-invoicing 2026-2027): the company's
+/// identity, the client's SIREN (a company in France), the operation, the VAT on debits
+/// option, the delivery address for goods, the number in sequence.
+pub fn checks(inv: &Invoice, s: &Settings, in_sequence: bool) -> Vec<Check> {
+    let digits = |v: &str| v.chars().filter(char::is_ascii_digit).count();
+    let mut out = vec![
+        Check {
+            label: "Company",
+            value: s.legal_name.clone(),
+            ok: !s.legal_name.trim().is_empty() && digits(&s.siren) == 9,
+            fix: "Fill the company's name and SIREN in Settings › Billing",
+        },
+        Check {
+            label: "Client SIREN",
+            value: inv.client.siren.clone(),
+            ok: digits(&inv.client.siren) == 9
+                || inv.client.siren.trim().is_empty()
+                    && inv.client.vat_number.trim().is_empty()
+                    && inv.client.legal_name.trim().is_empty(),
+            fix: "Add the client's SIREN to its contact (Billing tab)",
+        },
+        Check {
+            label: "Operation",
+            value: inv.operation.label().into(),
+            ok: true,
+            fix: "",
+        },
+        Check {
+            label: "VAT on debits",
+            value: if inv.vat_on_debits { "Yes" } else { "No" }.into(),
+            ok: true,
+            fix: "",
+        },
+        Check {
+            label: "Delivery address",
+            value: match (inv.operation, inv.client.delivery.trim().is_empty()) {
+                (Operation::Services, _) => "Not needed".into(),
+                (_, true) => "Same as billing".into(),
+                (_, false) => inv.client.delivery.clone(),
+            },
+            ok: inv.operation == Operation::Services || !inv.client.address.trim().is_empty(),
+            fix: "Add the client's billing or delivery address",
+        },
+        Check {
+            label: "Number",
+            value: if in_sequence {
+                "In sequence"
+            } else {
+                "Out of sequence"
+            }
+            .into(),
+            ok: in_sequence,
+            fix: "Issue the invoices in order",
+        },
+        Check {
+            label: "Format",
+            value: "Factur-X (EN 16931)".into(),
+            ok: true,
+            fix: "",
+        },
+    ];
+    // A company client needs its SIREN; a private person (no legal name, no VAT number) not.
+    if !inv.client.legal_name.trim().is_empty() || !inv.client.vat_number.trim().is_empty() {
+        out[1].ok = digits(&inv.client.siren) == 9;
+    }
+    out
+}
+
+// ------------------------------------------------------------------ Factur-X (EN 16931)
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn amount(c: i64) -> String {
+    let sign = if c < 0 { "-" } else { "" };
+    format!("{sign}{}.{:02}", c.abs() / 100, c.abs() % 100)
+}
+
+fn rate(bp: u32) -> String {
+    format!("{}.{:02}", bp / 100, bp % 100)
+}
+
+/// `20270108`.
+pub fn ymd_compact(day: i64) -> String {
+    let (y, m, d) = crate::jours::ymd(day);
+    format!("{y:04}{m:02}{d:02}")
+}
+
+/// The invoice as UN/CEFACT Cross Industry Invoice XML, EN 16931 profile (Factur-X 1.0): the XML
+/// a Factur-X PDF carries as `factur-x.xml`.
+pub fn cii_xml(inv: &Invoice, s: &Settings) -> String {
+    cii_xml_of(inv, s, false)
+}
+
+/// BT-3, the document's type (UNTDID 1001): 380 an invoice, 386 a deposit invoice, 381 a credit
+/// note, 503 a credit note on a deposit invoice.
+pub fn type_code(inv: &Invoice, deposit_credited: bool) -> &'static str {
+    match inv.kind {
+        InvoiceKind::Deposit(_) => "386",
+        InvoiceKind::Credit(_) if deposit_credited => "503",
+        InvoiceKind::Credit(_) => "381",
+        _ => "380",
+    }
+}
+
+/// BT-23, the French invoicing frame ("cadre de facturation", 11/12/2026): its letter is the
+/// operation (B goods, S services, M both), its digit 4 for the final invoice after a deposit,
+/// else 1.
+pub fn business_process(inv: &Invoice) -> String {
+    let letter = match inv.operation {
+        Operation::Goods => 'B',
+        Operation::Services => 'S',
+        Operation::Both => 'M',
+    };
+    let digit = if matches!(inv.kind, InvoiceKind::Balance) {
+        '4'
+    } else {
+        '1'
+    };
+    format!("{letter}{digit}")
+}
+
+/// [`cii_xml`], knowing whether the invoice a credit note corrects was a deposit invoice.
+pub fn cii_xml_of(inv: &Invoice, s: &Settings, deposit_credited: bool) -> String {
+    let t = inv.totals();
+    let type_code = type_code(inv, deposit_credited);
+    let process = business_process(inv);
+    let mut x = String::new();
+    x.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:qdt="urn:un:unece:uncefact:data:standard:QualifiedDataType:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
+"#);
+    x.push_str(&format!(
+        "<rsm:ExchangedDocumentContext><ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>{process}</ram:ID></ram:BusinessProcessSpecifiedDocumentContextParameter><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>\n"
+    ));
+    x.push_str(&format!(
+        "<rsm:ExchangedDocument><ram:ID>{}</ram:ID><ram:TypeCode>{type_code}</ram:TypeCode><ram:IssueDateTime><udt:DateTimeString format=\"102\">{}</udt:DateTimeString></ram:IssueDateTime>",
+        xml_escape(&inv.number),
+        ymd_compact(inv.date)
+    ));
+    for note in [
+        (!s.penalties.is_empty()).then(|| format!("Late penalties: {}", s.penalties)),
+        (s.regime == Regime::Franchise)
+            .then(|| "VAT not applicable, art. 293 B of the CGI".to_owned()),
+        inv.vat_on_debits.then(|| "VAT on debits".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        x.push_str(&format!(
+            "<ram:IncludedNote><ram:Content>{}</ram:Content></ram:IncludedNote>",
+            xml_escape(&note)
+        ));
+    }
+    x.push_str("</rsm:ExchangedDocument>\n<rsm:SupplyChainTradeTransaction>\n");
+    let mut n = 0;
+    for l in inv
+        .lines
+        .iter()
+        .filter(|l| !matches!(l.kind, LineKind::Section | LineKind::Note))
+    {
+        n += 1;
+        let net_price = l.price as i128 * (10_000 - l.discount.min(10_000) as i128) / 10_000;
+        let cat = if l.vat == 0 {
+            if s.regime == Regime::Franchise {
+                "E"
+            } else {
+                "Z"
+            }
+        } else {
+            "S"
+        };
+        x.push_str(&format!(
+            "<ram:IncludedSupplyChainTradeLineItem><ram:AssociatedDocumentLineDocument><ram:LineID>{n}</ram:LineID></ram:AssociatedDocumentLineDocument><ram:SpecifiedTradeProduct><ram:Name>{}</ram:Name></ram:SpecifiedTradeProduct><ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement><ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"{}\">{}.{:03}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery><ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>{cat}</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax><ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>\n",
+            xml_escape(if l.description.is_empty() { "-" } else { &l.description }),
+            amount(net_price as i64),
+            match l.unit {
+                Unit::Day => "DAY",
+                Unit::Hour => "HUR",
+                Unit::Flat => "C62",
+            },
+            l.qty.abs() / 1000 * l.qty.signum(),
+            l.qty.abs() % 1000,
+            rate(l.vat),
+            amount(l.amount())
+        ));
+    }
+    let party = |role: &str, name: &str, siren: &str, vat: &str, address: &str, email: &str| {
+        let mut p = format!("<ram:{role}><ram:Name>{}</ram:Name>", xml_escape(name));
+        let siren: String = siren.chars().filter(char::is_ascii_digit).collect();
+        if !siren.is_empty() {
+            p.push_str(&format!(
+                "<ram:SpecifiedLegalOrganization><ram:ID schemeID=\"0002\">{siren}</ram:ID></ram:SpecifiedLegalOrganization>"
+            ));
+        }
+        let (line, post, city) = split_address(address);
+        p.push_str(&format!(
+            "<ram:PostalTradeAddress><ram:PostcodeCode>{}</ram:PostcodeCode><ram:LineOne>{}</ram:LineOne><ram:CityName>{}</ram:CityName><ram:CountryID>FR</ram:CountryID></ram:PostalTradeAddress>",
+            xml_escape(&post),
+            xml_escape(&line),
+            xml_escape(&city)
+        ));
+        if !email.is_empty() {
+            p.push_str(&format!(
+                "<ram:URIUniversalCommunication><ram:URIID schemeID=\"EM\">{}</ram:URIID></ram:URIUniversalCommunication>",
+                xml_escape(email)
+            ));
+        }
+        let vat: String = vat.chars().filter(|c| !c.is_whitespace()).collect();
+        if !vat.is_empty() {
+            p.push_str(&format!(
+                "<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"VA\">{}</ram:ID></ram:SpecifiedTaxRegistration>",
+                xml_escape(&vat)
+            ));
+        }
+        p.push_str(&format!("</ram:{role}>"));
+        p
+    };
+    x.push_str("<ram:ApplicableHeaderTradeAgreement>");
+    if !inv.client.purchase_order.is_empty() {
+        x.push_str(&format!(
+            "<ram:BuyerReference>{}</ram:BuyerReference>",
+            xml_escape(&inv.client.purchase_order)
+        ));
+    }
+    x.push_str(&party(
+        "SellerTradeParty",
+        &s.legal_name,
+        &s.siren,
+        &s.vat_number,
+        &s.address,
+        "",
+    ));
+    x.push_str(&party(
+        "BuyerTradeParty",
+        if inv.client.legal_name.is_empty() {
+            &inv.client.name
+        } else {
+            &inv.client.legal_name
+        },
+        &inv.client.siren,
+        &inv.client.vat_number,
+        &inv.client.address,
+        &inv.client.email,
+    ));
+    x.push_str("</ram:ApplicableHeaderTradeAgreement>\n<ram:ApplicableHeaderTradeDelivery/>\n");
+    x.push_str(&format!(
+        "<ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>{}</ram:InvoiceCurrencyCode>",
+        xml_escape(&s.currency)
+    ));
+    if !s.iban.trim().is_empty() {
+        x.push_str(&format!(
+            "<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode><ram:PayeePartyCreditorFinancialAccount><ram:IBANID>{}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount></ram:SpecifiedTradeSettlementPaymentMeans>",
+            xml_escape(&s.iban.replace(' ', ""))
+        ));
+    }
+    for (r, base, vat) in &t.vat {
+        let cat = if *r == 0 {
+            if s.regime == Regime::Franchise {
+                "E"
+            } else {
+                "Z"
+            }
+        } else {
+            "S"
+        };
+        x.push_str(&format!(
+            "<ram:ApplicableTradeTax><ram:CalculatedAmount>{}</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode>{}<ram:BasisAmount>{}</ram:BasisAmount><ram:CategoryCode>{cat}</ram:CategoryCode>{}<ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax>",
+            amount(*vat),
+            if cat == "E" {
+                "<ram:ExemptionReason>TVA non applicable, art. 293 B du CGI</ram:ExemptionReason>"
+            } else {
+                ""
+            },
+            amount(*base),
+            if inv.vat_on_debits && cat == "S" {
+                "<ram:DueDateTypeCode>5</ram:DueDateTypeCode>"
+            } else if cat == "S" {
+                "<ram:DueDateTypeCode>72</ram:DueDateTypeCode>"
+            } else {
+                ""
+            },
+            rate(*r)
+        ));
+    }
+    x.push_str(&format!(
+        "<ram:SpecifiedTradePaymentTerms><ram:Description>{}</ram:Description><ram:DueDateDateTime><udt:DateTimeString format=\"102\">{}</udt:DateTimeString></ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>",
+        xml_escape(&s.payment_terms),
+        ymd_compact(inv.due)
+    ));
+    let paid = inv.paid();
+    x.push_str(&format!(
+        "<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount><ram:TaxBasisTotalAmount>{}</ram:TaxBasisTotalAmount><ram:TaxTotalAmount currencyID=\"{}\">{}</ram:TaxTotalAmount><ram:GrandTotalAmount>{}</ram:GrandTotalAmount><ram:TotalPrepaidAmount>{}</ram:TotalPrepaidAmount><ram:DuePayableAmount>{}</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>",
+        amount(t.excl),
+        amount(t.excl),
+        xml_escape(&s.currency),
+        amount(t.vat_total()),
+        amount(t.incl),
+        amount(paid),
+        amount(t.incl - paid)
+    ));
+    x.push_str("</ram:ApplicableHeaderTradeSettlement>\n</rsm:SupplyChainTradeTransaction>\n</rsm:CrossIndustryInvoice>\n");
+    x
+}
+
+/// `8 rue de l'Exemple, 69002 Lyon` → (street, postcode, city).
+pub fn split_address(a: &str) -> (String, String, String) {
+    let flat = a.replace('\n', ", ");
+    let parts: Vec<&str> = flat
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    for (i, p) in parts.iter().enumerate().rev() {
+        let mut w = p.splitn(2, ' ');
+        let first = w.next().unwrap_or("");
+        if first.len() == 5 && first.chars().all(|c| c.is_ascii_digit()) {
+            let street = parts[..i].join(", ");
+            return (street, first.into(), w.next().unwrap_or("").trim().into());
+        }
+    }
+    (flat.trim().to_owned(), String::new(), String::new())
+}
+
+/// A received Factur-X (or CII) XML read into a purchase: supplier, number, date, amounts.
+pub fn purchase_from_cii(xml: &str) -> Option<Purchase> {
+    let tag = |hay: &str, name: &str| -> Option<String> {
+        let open = format!("<ram:{name}");
+        let i = hay.find(&open)?;
+        let start = hay[i..].find('>')? + i + 1;
+        let end = hay[start..].find(&format!("</ram:{name}>"))? + start;
+        Some(unescape(hay[start..end].trim()))
+    };
+    let within = |hay: &str, name: &str| -> Option<String> {
+        let open = format!("<ram:{name}");
+        let i = hay.find(&open)?;
+        let end = hay[i..].find(&format!("</ram:{name}>"))? + i;
+        Some(hay[i..end].to_owned())
+    };
+    let doc = xml
+        .find("ExchangedDocument>")
+        .map(|i| &xml[i..])
+        .unwrap_or(xml);
+    let number = tag(doc, "ID")?;
+    let date = xml
+        .find("IssueDateTime")
+        .and_then(|i| xml[i..].find('>').map(|j| i + j + 1))
+        .and_then(|i| {
+            let s = &xml[i..];
+            let a = s.find('>')? + 1;
+            s.get(a..a + 8).map(str::to_owned)
+        })
+        .and_then(|d| {
+            let y = d[..4].parse().ok()?;
+            let m = d[4..6].parse().ok()?;
+            let dd = d[6..8].parse().ok()?;
+            crate::jours::days_from_ymd(y, m, dd)
+        })
+        .unwrap_or(0);
+    let seller = within(xml, "SellerTradeParty").unwrap_or_default();
+    let name = tag(&seller, "Name").unwrap_or_default();
+    let sum = within(xml, "SpecifiedTradeSettlementHeaderMonetarySummation").unwrap_or_default();
+    let cents = |v: Option<String>| -> i64 {
+        v.and_then(|s| {
+            let s = s.replace(',', ".");
+            let (a, b) = s.split_once('.').unwrap_or((&s, "0"));
+            let b = format!("{:0<2}", &b[..b.len().min(2)]);
+            Some(
+                a.parse::<i64>().ok()? * 100
+                    + b.parse::<i64>().ok()? * if a.starts_with('-') { -1 } else { 1 },
+            )
+        })
+        .unwrap_or(0)
+    };
+    let excl = cents(tag(&sum, "TaxBasisTotalAmount"));
+    let vat = cents(tag(&sum, "TaxTotalAmount"));
+    let mention = if xml.contains("293 B") {
+        "VAT not applicable, art. 293 B of the CGI".to_owned()
+    } else {
+        String::new()
+    };
+    let description = within(xml, "IncludedSupplyChainTradeLineItem")
+        .and_then(|l| tag(&l, "Name"))
+        .unwrap_or_default();
+    Some(Purchase {
+        id: doc_id(),
+        supplier_name: name,
+        number,
+        date,
+        excl,
+        vat,
+        description,
+        mention,
+        ..Default::default()
+    })
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+// ------------------------------------------------------------------ the company's details on a contact (70g)
+
+/// What an invoice needs of a company, kept on its contact (70g); a freelancer's rate too.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContactBilling {
+    pub legal_name: String,
+    pub siren: String,
+    pub siret: String,
+    pub vat_number: String,
+    pub head_office: String,
+    pub billing_address: String,
+    /// Empty: same as billing.
+    pub delivery_address: String,
+    pub payment_terms: String,
+    /// Where its invoices are sent (else the contact's first e-mail).
+    pub invoice_email: String,
+    /// Basis points; `None`: the company's default.
+    pub vat_rate: Option<u32>,
+    pub operation: Operation,
+    pub purchase_order: bool,
+    /// A freelancer's purchase rate.
+    pub rate_day: Option<i64>,
+    pub rate_hour: Option<i64>,
+}
+
+impl ContactBilling {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(kind: LineKind, qty: i64, price: i64, vat: u32) -> Line {
+        Line {
+            id: uid(),
+            kind,
+            description: "x".into(),
+            unit: Unit::Day,
+            qty,
+            price,
+            discount: 0,
+            vat,
+        }
+    }
+
+    #[test]
+    fn numbers_follow_without_gaps() {
+        assert_eq!(number("D-{YYYY}-{###}", 2027, 41), "D-2027-041");
+        assert_eq!(number("F-{YY}{####}", 2027, 7), "F-270007");
+        assert_eq!(
+            next_number("F-{YYYY}-{####}", 2027, ["F-2027-0001", "F-2027-0002"]),
+            "F-2027-0003"
+        );
+        // After the highest, whatever came before (an earlier tool's numbers).
+        assert_eq!(
+            next_number("F-{YYYY}-{####}", 2027, ["F-2027-0012", "F-2026-0040"]),
+            "F-2027-0013"
+        );
+        assert_eq!(counter_of("D-{YY}{###}", 2027, "D-27041"), Some(41));
+    }
+
+    #[test]
+    fn quote_totals_and_sold_days() {
+        let q = Quote {
+            lines: vec![
+                Line {
+                    kind: LineKind::Section,
+                    ..Default::default()
+                },
+                line(LineKind::Activity("cam".into()), 3000, 65_000, 2000),
+                line(LineKind::Activity("edit".into()), 3000, 55_000, 2000),
+                line(LineKind::Activity("pm".into()), 2000, 60_000, 2000),
+            ],
+            ..Default::default()
+        };
+        let t = q.totals();
+        assert_eq!(t.excl, 480_000);
+        assert_eq!(t.vat_total(), 96_000);
+        assert_eq!(t.incl, 576_000);
+        assert_eq!(q.sold(420)["cam"], 3 * 420);
+        let dep = deposit_lines(&q, 30, "Deposit 30 %");
+        assert_eq!(totals(&dep).incl, 172_800);
+    }
+
+    #[test]
+    fn a_project_earns() {
+        let settings = Settings::default();
+        let rates = Rates {
+            activities: vec![
+                Activity {
+                    id: "cam".into(),
+                    name: "Camera operator".into(),
+                    day: Some(65_000),
+                    ..Default::default()
+                },
+                Activity {
+                    id: "edit".into(),
+                    name: "Editing".into(),
+                    day: Some(55_000),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let hugo = MemberId::new();
+        let costs = Costs {
+            people: vec![PersonCost {
+                id: "h".into(),
+                member: Some(hugo),
+                kind: CostKind::Staff,
+                per_day: Some(32_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let page = PageId::new();
+        let q = Quote {
+            id: doc_id(),
+            status: QuoteStatus::Signed,
+            project: Some(page),
+            lines: vec![
+                line(LineKind::Activity("cam".into()), 3000, 65_000, 2000),
+                line(LineKind::Activity("edit".into()), 3000, 55_000, 2000),
+            ],
+            ..Default::default()
+        };
+        let p = Purchase {
+            excl: 120_000,
+            activity: Some("cam".into()),
+            supplier_name: "Nadia Petit".into(),
+            ..Default::default()
+        };
+        let work = vec![Work {
+            project: page,
+            activity: Some("edit".into()),
+            member: Some(hugo),
+            name: String::new(),
+            minutes: 4 * 420 + 210,
+            day: 0,
+            task: None,
+            event: None,
+        }];
+        let f = figures(&Inputs {
+            quotes: vec![&q],
+            invoices: vec![],
+            purchases: vec![&p],
+            work,
+            rates: &rates,
+            settings: &settings,
+            costs: Some(&costs),
+            shared: None,
+            today: 0,
+        });
+        assert_eq!(f.quoted, 360_000);
+        assert_eq!(f.gross(), Some(240_000));
+        assert_eq!(f.internal_cost, Some(144_000));
+        assert_eq!(f.net(), Some(96_000));
+        let edit = f
+            .lines
+            .iter()
+            .find(|l| l.activity.as_deref() == Some("edit"))
+            .unwrap();
+        assert_eq!(edit.over(), 3 * 420 / 2);
+        assert_eq!(status(&f, false), ProjectStatus::InProduction);
+    }
+
+    #[test]
+    fn factur_x_xml_and_back() {
+        let s = Settings {
+            legal_name: "Example Studio SAS".into(),
+            siren: "900990042".into(),
+            vat_number: "FR 34 900990042".into(),
+            address: "8 rue de l'Exemple, 69002 Lyon".into(),
+            ..Default::default()
+        };
+        let inv = Invoice {
+            number: "F-2027-0012".into(),
+            date: crate::jours::days_from_ymd(2027, 1, 8).unwrap(),
+            due: crate::jours::days_from_ymd(2027, 2, 7).unwrap(),
+            client: Party {
+                legal_name: "Example Bank SA".into(),
+                siren: "900 990 001".into(),
+                address: "4 rue de l'Exemple, 75002 Paris".into(),
+                ..Default::default()
+            },
+            lines: vec![line(LineKind::Text, 1000, 144_000, 2000)],
+            ..Default::default()
+        };
+        let x = cii_xml(&inv, &s);
+        assert!(
+            x.contains("<ram:GrandTotalAmount>1728.00</ram:GrandTotalAmount>"),
+            "{x}"
+        );
+        assert!(x.contains("schemeID=\"0002\">900990001<"));
+        assert!(x.contains("<ram:CityName>Paris</ram:CityName>"));
+        // BT-23 before the profile, BT-3 by the kind of document.
+        assert!(
+            x.contains("<ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>S1</ram:ID>")
+        );
+        assert!(x.contains("<ram:TypeCode>380</ram:TypeCode>"));
+        let deposit = Invoice {
+            kind: InvoiceKind::Deposit(30),
+            ..inv.clone()
+        };
+        assert!(cii_xml(&deposit, &s).contains("<ram:TypeCode>386</ram:TypeCode>"));
+        let balance = Invoice {
+            kind: InvoiceKind::Balance,
+            operation: Operation::Both,
+            ..inv.clone()
+        };
+        assert!(cii_xml(&balance, &s).contains("<ram:ID>M4</ram:ID>"));
+        let credit = Invoice {
+            kind: InvoiceKind::Credit(doc_id()),
+            ..inv.clone()
+        };
+        assert!(cii_xml(&credit, &s).contains("<ram:TypeCode>381</ram:TypeCode>"));
+        assert!(cii_xml_of(&credit, &s, true).contains("<ram:TypeCode>503</ram:TypeCode>"));
+        let p = purchase_from_cii(&x).unwrap();
+        assert_eq!(p.number, "F-2027-0012");
+        assert_eq!(p.supplier_name, "Example Studio SAS");
+        assert_eq!((p.excl, p.vat), (144_000, 28_800));
+        assert_eq!(p.date, inv.date);
+        assert!(checks(&inv, &s, true).iter().all(|c| c.ok));
+        let mut bad = inv.clone();
+        bad.client.siren.clear();
+        assert!(!checks(&bad, &s, true)[1].ok);
+    }
+}

@@ -4,8 +4,8 @@
 //! acomptes, soldes, avoirs, contrôles des mentions, XML Factur-X, chiffres d'un dossier, formats
 //! des fiches `b…`. Le rapport produit est comparé, octet par octet, à `attendus/facturation.txt`.
 //!
-//! Tant que la facturation vit dans `cleis-core`, le module `sujet` la désigne ; quand elle passe
-//! dans `reelin-core` (étape 4), seul `sujet` change, et le rapport doit rester identique.
+//! Le rapport a été figé contre `cleis_core::billing` (étape 2), puis le module `sujet` a été
+//! tourné vers `reelin_core::facturation` (étape 4) sans changer une ligne du rapport.
 //! Régénérer le fichier attendu (seulement à la création, jamais pour faire passer un essai) :
 //! `REELIN_FIGER=1 cargo test -p reelin-core --test caracterisation_facturation`.
 
@@ -13,9 +13,9 @@ use std::fmt::Write as _;
 use uuid::Uuid;
 
 mod sujet {
-    pub use cleis_core::billing::*;
-    pub use cleis_core::work::{days_from_ymd, ymd};
-    pub use cleis_core::{ContactId, MemberId, PageId, SpaceId};
+    pub use reelin_core::facturation::*;
+    pub use reelin_core::ids::{ContactId, MemberId, PageId, SpaceId};
+    pub use reelin_core::jours::{days_from_ymd, ymd};
 }
 
 use sujet::*;
@@ -677,7 +677,7 @@ fn chiffres(r: &mut String) {
             vec![ligne("x", LineKind::Text, Unit::Flat, 1000, 7, 0, 2000)],
         )
     };
-    let achats = vec![
+    let achats = [
         Purchase {
             id: u(300),
             excl: 120_000,
@@ -787,7 +787,8 @@ fn chiffres(r: &mut String) {
             .into_iter()
             .collect(),
     };
-    let scenarios: Vec<(&str, Vec<&Quote>, Vec<&Invoice>, bool, bool)> = vec![
+    type Scenario<'a> = (&'a str, Vec<&'a Quote>, Vec<&'a Invoice>, bool, bool);
+    let scenarios: Vec<Scenario> = vec![
         (
             "complet, coûts connus",
             vec![&q, &brouillon],

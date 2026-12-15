@@ -9227,7 +9227,6 @@ dependencies = [
 name = "reelin-core"
 version = "0.7.1"
 dependencies = [
- "cleis-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -9262,6 +9261,7 @@ dependencies = [
  "ratex-svg",
  "raw-window-handle",
  "rcgen",
+ "reelin-core",
  "resvg 0.46.0",
  "rusqlite",
  "russh",

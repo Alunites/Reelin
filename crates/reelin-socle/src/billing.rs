@@ -1,12 +1,12 @@
 //! Billing (lot 70, D-245): the records of the organization shown, who sees what, saving with
 //! Ctrl+Z, and the figures an admin computes for the others. The model and the computations are
-//! in `cleis_core::billing`; the screens in `screens/billing.rs` and its neighbours.
+//! in `reelin_core::facturation`; the screens in `screens/billing.rs` and its neighbours.
 
 use crate::app::{CleisApp, Session};
-use cleis_core::billing::*;
 use cleis_core::{ContactId, MemberId, PageId, SpaceId};
 use cleis_store::SpaceInfo;
 use gpui_kit::Context;
+use reelin_core::facturation::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -71,7 +71,7 @@ macro_rules! rec {
                 $key
             }
             fn space(&self) -> SpaceId {
-                self.space
+                self.space.c()
             }
             fn touch(&mut self, at: i64) {
                 self.updated = at;
@@ -159,8 +159,8 @@ pub fn known_space(s: &Session) -> Option<SpaceId> {
         s.billing
             .markers
             .iter()
-            .find(|m| of_shown(s, m.space))
-            .map(|m| m.billing)
+            .find(|m| of_shown(s, m.space.c()))
+            .map(|m| m.billing.c())
     })
 }
 
@@ -208,7 +208,7 @@ pub fn settings(s: &Session) -> Settings {
         .next()
         .cloned()
         .unwrap_or_else(|| Settings {
-            space: sp.unwrap_or_default(),
+            space: sp.unwrap_or_default().r(),
             legal_name: s.org.as_ref().map(|o| o.m.name.clone()).unwrap_or_default(),
             ..Default::default()
         })
@@ -232,7 +232,7 @@ pub fn costs(s: &Session) -> Option<Costs> {
                 .next()
                 .cloned()
                 .unwrap_or(Costs {
-                    space: a,
+                    space: a.r(),
                     ..Default::default()
                 }),
         );
@@ -268,7 +268,7 @@ pub fn purchases(s: &Session) -> Vec<&Purchase> {
     in_space::<Purchase>(s, space(s)).collect()
 }
 pub fn project_bill(s: &Session, page: PageId) -> Option<&ProjectBill> {
-    in_space::<ProjectBill>(s, space(s)).find(|p| p.page == page)
+    in_space::<ProjectBill>(s, space(s)).find(|p| p.page == page.r())
 }
 
 pub fn quote(s: &Session, id: DocId) -> Option<&Quote> {
@@ -373,15 +373,15 @@ pub fn figures_of(s: &Session, page: PageId) -> Figures {
     let sh = shared(s);
     let qs: Vec<&Quote> = quotes(s)
         .into_iter()
-        .filter(|q| q.project == Some(page))
+        .filter(|q| q.project == Some(page.r()))
         .collect();
     let inv: Vec<&Invoice> = invoices(s)
         .into_iter()
-        .filter(|i| i.project == Some(page))
+        .filter(|i| i.project == Some(page.r()))
         .collect();
     let pu: Vec<&Purchase> = purchases(s)
         .into_iter()
-        .filter(|p| p.project == Some(page))
+        .filter(|p| p.project == Some(page.r()))
         .collect();
     let key = page.to_string();
     let sp = sh.as_ref().and_then(|x| x.projects.get(&key));
@@ -404,6 +404,7 @@ pub fn figures_of(s: &Session, page: PageId) -> Figures {
 pub fn lead_of(s: &Session, p: &Project) -> Option<MemberId> {
     project_bill(s, p.page)
         .and_then(|b| b.lead)
+        .map(VersCleis::c)
         .or_else(|| p.people.first().copied())
 }
 
@@ -464,7 +465,7 @@ pub fn party_of(s: &Session, c: Option<ContactId>) -> Party {
         b.billing_address.clone()
     };
     Party {
-        contact: Some(c.id),
+        contact: Some(c.id.r()),
         name: c.display_name(),
         legal_name: b.legal_name,
         siren: b.siren,
@@ -481,8 +482,16 @@ pub fn party_of(s: &Session, c: Option<ContactId>) -> Party {
 /// The clients: contacts of the projects, quotes and invoices, and companies with their SIREN.
 pub fn clients(s: &Session) -> Vec<ContactId> {
     let mut v: Vec<ContactId> = projects(s).iter().filter_map(|p| p.client).collect();
-    v.extend(quotes(s).iter().filter_map(|q| q.client.contact));
-    v.extend(invoices(s).iter().filter_map(|q| q.client.contact));
+    v.extend(
+        quotes(s)
+            .iter()
+            .filter_map(|q| q.client.contact.map(VersCleis::c)),
+    );
+    v.extend(
+        invoices(s)
+            .iter()
+            .filter_map(|q| q.client.contact.map(VersCleis::c)),
+    );
     v.extend(s.contacts.iter().filter_map(|c| {
         c.billing
             .as_ref()
@@ -512,7 +521,7 @@ pub fn freelancers(s: &Session) -> Vec<ContactId> {
             c.people
                 .iter()
                 .filter(|p| p.kind == CostKind::Freelancer)
-                .filter_map(|p| p.contact),
+                .filter_map(|p| p.contact.map(VersCleis::c)),
         );
     }
     v.sort();
@@ -717,7 +726,7 @@ fn put_back_contact(s: &mut Session, w: &Was) -> Result<Was, String> {
 pub fn save_contact_billing(
     s: &mut Session,
     id: ContactId,
-    b: Option<ContactBilling>,
+    b: Option<cleis_core::billing::ContactBilling>,
 ) -> Result<(), String> {
     let Some(mut c) = s.contacts.iter().find(|c| c.id == id).cloned() else {
         return Ok(());
@@ -831,8 +840,8 @@ impl CleisApp {
             let _ = write(
                 s,
                 Marker {
-                    space: cal,
-                    billing: id,
+                    space: cal.r(),
+                    billing: id.r(),
                     updated: 0,
                 },
             );
@@ -860,7 +869,7 @@ pub fn default_rates(space: SpaceId) -> Rates {
         section: section.into(),
     };
     Rates {
-        space,
+        space: space.r(),
         activities: vec![a(
             "pm",
             "Project management",
@@ -904,10 +913,10 @@ pub fn publish(s: &mut Session) {
         }
     }
     let new = Shared {
-        space: sp,
+        space: sp.r(),
         projects: projects_out,
         costs: (r.visibility.day_costs == Who::Everyone).then(|| Costs {
-            space: sp,
+            space: sp.r(),
             ..c.clone()
         }),
         updated: 0,
@@ -1049,7 +1058,7 @@ pub fn full_day(day: i64) -> String {
 
 /// A setting left at its default (written in English) printed in the documents' language.
 pub fn doc_default(v: &str) -> String {
-    let d = cleis_core::billing::Settings::default();
+    let d = reelin_core::facturation::Settings::default();
     if v == d.payment_terms || v == d.penalties {
         crate::i18n::tr_owned(v)
     } else {
@@ -1058,8 +1067,8 @@ pub fn doc_default(v: &str) -> String {
 }
 
 /// The operation's category, printed on quotes and invoices.
-pub fn operation_mention(o: cleis_core::billing::Operation) -> String {
-    use cleis_core::billing::Operation;
+pub fn operation_mention(o: reelin_core::facturation::Operation) -> String {
+    use reelin_core::facturation::Operation;
     crate::i18n::tr(match o {
         Operation::Goods => "Operation: delivery of goods",
         Operation::Services => "Operation: provision of services",
@@ -1144,4 +1153,154 @@ pub fn in_sequence(s: &Session, inv: &Invoice) -> bool {
             .iter()
             .all(|x| x.number < inv.number && x.date <= inv.date)
     })
+}
+
+// ------------------------------------------------------------------ temps passé lu dans l'agenda
+
+/// Passage des identifiants de Cleis et Seamline à ceux du moteur, et retour (D-57 : le moteur
+/// a ses propres types, de même forme).
+pub trait VersReelin {
+    type R;
+    fn r(self) -> Self::R;
+}
+pub trait VersCleis {
+    type C;
+    fn c(self) -> Self::C;
+}
+macro_rules! ponts {
+    ($($t:ident),*) => {$(
+        impl VersReelin for cleis_core::$t {
+            type R = reelin_core::ids::$t;
+            fn r(self) -> Self::R {
+                reelin_core::ids::$t(self.0)
+            }
+        }
+        impl VersCleis for reelin_core::ids::$t {
+            type C = cleis_core::$t;
+            fn c(self) -> Self::C {
+                cleis_core::$t(self.0)
+            }
+        }
+    )*};
+}
+ponts!(ContactId, SpaceId, MemberId, EventId, TaskId, PageId);
+
+/// Un identifiant déjà du bon côté reste tel quel (utile aux macros qui servent les deux).
+macro_rules! identite {
+    ($($t:ident),*) => {$(
+        impl VersReelin for reelin_core::ids::$t {
+            type R = Self;
+            fn r(self) -> Self {
+                self
+            }
+        }
+        impl VersCleis for cleis_core::$t {
+            type C = Self;
+            fn c(self) -> Self {
+                self
+            }
+        }
+    )*};
+}
+identite!(ContactId, SpaceId, MemberId, EventId, TaskId, PageId);
+
+impl<T: VersReelin> VersReelin for Option<T> {
+    type R = Option<T::R>;
+    fn r(self) -> Self::R {
+        self.map(T::r)
+    }
+}
+impl<T: VersCleis> VersCleis for Option<T> {
+    type C = Option<T::C>;
+    fn c(self) -> Self::C {
+        self.map(T::c)
+    }
+}
+impl<T: VersReelin + Copy> VersReelin for &T {
+    type R = T::R;
+    fn r(self) -> Self::R {
+        (*self).r()
+    }
+}
+impl<T: VersCleis + Copy> VersCleis for &T {
+    type C = T::C;
+    fn c(self) -> Self::C {
+        (*self).c()
+    }
+}
+
+/// Le temps qu'une tâche compte : sa durée pour chaque personne (repris de Cleis, 70f).
+pub fn task_work(t: &cleis_core::work::Task, minutes_a_day: i64, done_only: bool) -> Vec<Work> {
+    let Some(project) = t.page else {
+        return vec![];
+    };
+    if t.uncounted || (done_only && t.done.is_none()) {
+        return vec![];
+    }
+    // Une tâche en jours entiers, sans durée : un jour par jour.
+    let minutes = match t.duration {
+        Some(d) => i64::from(d),
+        None => (t.span() + 1) * minutes_a_day,
+    };
+    let day = t.day.unwrap_or(0);
+    let un = |member: Option<cleis_core::MemberId>, name: String| Work {
+        project: project.r(),
+        activity: t.activity.clone(),
+        member: member.map(VersReelin::r),
+        name,
+        minutes,
+        day,
+        task: Some(t.id.r()),
+        event: None,
+    };
+    let mut out = vec![];
+    for p in &t.assignees {
+        if let cleis_core::work::Person::Member(m) = p {
+            out.push(un(Some(*m), String::new()));
+        }
+    }
+    for n in &t.named {
+        out.push(un(None, n.clone()));
+    }
+    if out.is_empty() {
+        out.push(un(t.author, String::new()));
+    }
+    out
+}
+
+/// Le temps qu'un événement compte : sa durée pour chaque membre présent (repris de Cleis, 70f).
+pub fn event_work(e: &cleis_core::work::Event) -> Vec<Work> {
+    let Some(project) = e.page else {
+        return vec![];
+    };
+    if e.uncounted {
+        return vec![];
+    }
+    let minutes = i64::from(e.minutes().unwrap_or(0));
+    let un = |member: Option<cleis_core::MemberId>| Work {
+        project: project.r(),
+        activity: e.activity.clone(),
+        member: member.map(VersReelin::r),
+        name: String::new(),
+        minutes,
+        day: e.day,
+        task: None,
+        event: Some(e.id.r()),
+    };
+    let mut out: Vec<Work> = e
+        .people
+        .iter()
+        .filter_map(|p| match p {
+            cleis_core::work::Person::Member(m) => Some(*m),
+            _ => None,
+        })
+        .chain(e.author)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|m| un(Some(m)))
+        .collect();
+    if out.is_empty() && minutes > 0 {
+        out.push(un(None));
+    }
+    out
 }

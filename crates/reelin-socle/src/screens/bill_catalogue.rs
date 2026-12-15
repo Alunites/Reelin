@@ -8,13 +8,14 @@ use super::billing::*;
 use super::contacts::side_item;
 use crate::app::{CleisApp, Session};
 use crate::billing as b;
+use crate::billing::VersCleis;
 use crate::catalogue::{self as k, ARCHIVES, Catalogue, DossierCat};
 use crate::theme::*;
 use crate::ui::*;
-use cleis_core::billing::{Activity, Unit, uid};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Stateful, Window, div, px};
+use reelin_core::facturation::{Activity, Unit, uid};
 
 /// Une case du catalogue à valider : Échap annule ; tant que la valeur diffère de celle
 /// enregistrée, un cadre et deux boutons ✓ (Entrée) et ✕ (Échap) s'affichent (14/12/2026).
@@ -1947,7 +1948,11 @@ impl CleisApp {
             b::save_all(
                 s,
                 |s, ws| {
-                    ws.push(b::was::<cleis_core::billing::Rates>(s, "main", r.space));
+                    ws.push(b::was::<reelin_core::facturation::Rates>(
+                        s,
+                        "main",
+                        r.space.c(),
+                    ));
                     b::write(s, r)?;
                     ws.push(b::was::<Catalogue>(s, "main", c.space));
                     b::write(s, c)
@@ -2132,7 +2137,11 @@ impl CleisApp {
             b::save_all(
                 s,
                 |s, ws| {
-                    ws.push(b::was::<cleis_core::billing::Rates>(s, "main", r.space));
+                    ws.push(b::was::<reelin_core::facturation::Rates>(
+                        s,
+                        "main",
+                        r.space.c(),
+                    ));
                     b::write(s, r)?;
                     ws.push(b::was::<Catalogue>(s, "main", c.space));
                     b::write(s, c)
@@ -2208,7 +2217,11 @@ impl CleisApp {
             b::save_all(
                 s,
                 |s, ws| {
-                    ws.push(b::was::<cleis_core::billing::Rates>(s, "main", r.space));
+                    ws.push(b::was::<reelin_core::facturation::Rates>(
+                        s,
+                        "main",
+                        r.space.c(),
+                    ));
                     b::write(s, r)?;
                     ws.push(b::was::<Catalogue>(s, "main", c.space));
                     b::write(s, c)

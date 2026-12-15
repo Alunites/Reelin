@@ -5,14 +5,15 @@
 use super::billing::*;
 use crate::app::{CleisApp, Session};
 use crate::billing as b;
+use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::PageId;
-use cleis_core::billing::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ExternalPaths, SharedString, Window, div, px};
+use reelin_core::facturation::*;
 
 // ------------------------------------------------------------------ changes
 
@@ -128,7 +129,7 @@ pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Opti
     };
     let inv = Invoice {
         id: doc_id(),
-        space: sp,
+        space: sp.r(),
         number: String::new(),
         kind,
         title: quote
@@ -136,7 +137,7 @@ pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Opti
             .map(|q| q.title.clone())
             .unwrap_or_else(|| b::project_name(s, Some(page))),
         quote: quote.as_ref().map(|q| q.id),
-        project: Some(page),
+        project: Some(page.r()),
         client,
         date: today,
         due: today + i64::from(st.payment_days),
@@ -219,10 +220,10 @@ impl CleisApp {
             .and_then(|p| p.client);
         let q = Quote {
             id: doc_id(),
-            space: sp,
+            space: sp.r(),
             number: b::next_quote_number(s, today),
             title: b::project_name(s, project),
-            project,
+            project: project.r(),
             client: b::party_of(s, client),
             date: today,
             valid_days: st.quote_valid_days,
@@ -254,7 +255,7 @@ impl CleisApp {
         for l in &mut lines {
             l.id = uid();
         }
-        if let Some(new) = self.bill_new_quote_with(q.project, lines, cx) {
+        if let Some(new) = self.bill_new_quote_with(q.project.c(), lines, cx) {
             self.billing_do(cx, |s| {
                 let Some(mut n) = b::quote(s, new).cloned() else {
                     return Ok(());
@@ -392,7 +393,7 @@ impl CleisApp {
                     inv.client.person_email.clone(),
                     inv.client.purchase_order.clone(),
                 );
-                inv.client = b::party_of(s, Some(c));
+                inv.client = b::party_of(s, Some(c.c()));
                 (
                     inv.client.person,
                     inv.client.person_email,
@@ -583,9 +584,9 @@ impl CleisApp {
             let Some(sp) = b::space(s) else { return Ok(()) };
             let p = Purchase {
                 id: doc_id(),
-                space: sp,
+                space: sp.r(),
                 date: super::agenda::today(),
-                project,
+                project: project.r(),
                 category: "Freelance".into(),
                 status: PurchaseStatus::Received,
                 created: cleis_core::now(),
@@ -649,12 +650,12 @@ impl CleisApp {
                     date: super::agenda::today(),
                     ..Default::default()
                 });
-            p.space = sp;
+            p.space = sp.r();
             p.status = PurchaseStatus::Received;
             p.created = cleis_core::now();
             // The supplier found among the contacts by name.
             let key = cleis_core::text::fold(&p.supplier_name);
-            p.supplier = s
+            p.supplier = (s
                 .contacts
                 .iter()
                 .find(|c| {
@@ -664,8 +665,9 @@ impl CleisApp {
                                 .as_ref()
                                 .is_some_and(|b| cleis_core::text::fold(&b.legal_name) == key))
                 })
-                .map(|c| c.id);
-            if p.supplier.is_some() && b::freelancers(s).contains(&p.supplier.unwrap()) {
+                .map(|c| c.id))
+            .r();
+            if p.supplier.is_some() && b::freelancers(s).contains(&p.supplier.unwrap().c()) {
                 p.category = "Freelance".into();
             }
             // The file itself, sealed in the Billing space.
@@ -715,7 +717,7 @@ impl CleisApp {
         let Ok(file) = serde_json::from_str::<PageId>(&format!("\"{file}\"")) else {
             return;
         };
-        let Ok(key) = s.vault.blob_key(p.space) else {
+        let Ok(key) = s.vault.blob_key(p.space.c()) else {
             return;
         };
         let mut out = vec![];
@@ -1623,7 +1625,7 @@ fn forecast(s: &Session, q: &Quote, t: &Tokens) -> Div {
     let mad = st.minutes_a_day();
     let r = b::rates(s);
     let costs = b::costs(s).filter(|_| b::sees_costs(s));
-    let tasks: Vec<Work> = q.project.map(|p| b::work_of(s, p)).unwrap_or_default();
+    let tasks: Vec<Work> = q.project.map(|p| b::work_of(s, p.c())).unwrap_or_default();
     let mut panel = div().flex().flex_col().gap(px(10.)).child(
         div()
             .flex()
@@ -1983,7 +1985,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
         .child(
             div()
                 .text_color(t.text_muted)
-                .child(b::project_name(s, q.project)),
+                .child(b::project_name(s, q.project.c())),
         )
         .child(super::bill_projects::quote_chip(t, q.status))
         .child(div().flex_1())
@@ -2096,7 +2098,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                 if q.project.is_none() {
                     tr("No project").to_owned()
                 } else {
-                    b::project_name(s, q.project)
+                    b::project_name(s, q.project.c())
                 },
                 Field::QuoteProject(id),
                 cx,
@@ -2104,7 +2106,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
         } else {
             div()
                 .font_weight(W_MEDIUM)
-                .child(b::project_name(s, q.project))
+                .child(b::project_name(s, q.project.c()))
                 .into_any_element()
         })
         .child(
@@ -2422,7 +2424,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                                 .text_ellipsis()
                                 .child(format!(
                                     "{} · {}",
-                                    b::project_name(s, i.project),
+                                    b::project_name(s, i.project.c()),
                                     super::bill_projects::invoice_label(i).to_lowercase()
                                 )),
                         ),
@@ -2577,7 +2579,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisAp
         .child(i.client.shown_name().to_owned())
         .child(format!(
             "{} · {}",
-            b::project_name(s, i.project),
+            b::project_name(s, i.project.c()),
             super::bill_projects::invoice_label(i).to_lowercase()
         ))
         .child(crate::trf!(
@@ -2853,7 +2855,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisAp
                             .child(icon("building", 14., t.text_muted))
                             .child(crate::trf!("Open {}", i.client.shown_name()))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show_contact(c, window, cx)
+                                this.show_contact(c.c(), window, cx)
                             }))
                             .test_support(),
                     )
@@ -2929,7 +2931,7 @@ fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>
             item("binvm-project", "briefcase", "Open the project", false)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.bill_go(View::Project(p), cx)
+                    this.bill_go(View::Project(p.c()), cx)
                 }))
                 .test_support(),
         );
@@ -2975,7 +2977,7 @@ pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             q.is_empty()
                 || cleis_core::text::fold(&p.supplier_name).contains(&q)
                 || cleis_core::text::fold(&p.number).contains(&q)
-                || cleis_core::text::fold(&b::project_name(s, p.project)).contains(&q)
+                || cleis_core::text::fold(&b::project_name(s, p.project.c())).contains(&q)
         })
         .collect();
     list.sort_by_key(|p| std::cmp::Reverse((p.date, p.created)));
@@ -3086,7 +3088,7 @@ pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                 .child(cell(
                     cols[5],
                     if p.project.is_some() {
-                        b::project_name(s, p.project)
+                        b::project_name(s, p.project.c())
                     } else {
                         tr("— Overheads").to_owned()
                     },
@@ -3405,7 +3407,7 @@ fn purchase_panel(
                     s,
                     t,
                     if p.project.is_some() {
-                        b::project_name(s, p.project)
+                        b::project_name(s, p.project.c())
                     } else {
                         tr("— Overheads").to_owned()
                     },

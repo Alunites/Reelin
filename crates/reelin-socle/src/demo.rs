@@ -1,5 +1,6 @@
 //! Fictitious data from the mockups, for `--demo`, screenshots and end-to-end tests.
 
+use crate::billing::VersReelin;
 use cleis_core::column::Value;
 use cleis_core::contact::{Address, Labeled, PartialDate};
 use cleis_core::entry::Subscription;
@@ -4007,11 +4008,11 @@ END:VCALENDAR\r
 /// SIREN, freelancers with their rate, quotes, invoices (deposit cashed, one late, one
 /// rejected), purchases, and the projects' time in the Calendar.
 pub fn billing(s: &mut crate::app::Session) {
-    use cleis_core::billing::*;
     use cleis_core::contact::{Contact, ContactKind, Labeled};
     use cleis_core::library::Cell;
     use cleis_core::work::{Person, Task};
     use cleis_store::{EncryptionMode, SpaceKind};
+    use reelin_core::facturation::*;
     if s.org.is_none() {
         return;
     }
@@ -4088,7 +4089,7 @@ pub fn billing(s: &mut crate::app::Session) {
                 ..Default::default()
             },
         ));
-        c.billing = Some(ContactBilling {
+        c.billing = Some(cleis_core::billing::ContactBilling {
             legal_name: legal.into(),
             siren: siren.into(),
             siret: if siren.is_empty() {
@@ -4167,7 +4168,7 @@ pub fn billing(s: &mut crate::app::Session) {
                 ..Default::default()
             },
         ));
-        c.billing = Some(ContactBilling {
+        c.billing = Some(cleis_core::billing::ContactBilling {
             rate_day: day,
             rate_hour: hour,
             ..Default::default()
@@ -4186,7 +4187,7 @@ pub fn billing(s: &mut crate::app::Session) {
     );
     // The company, the catalog, the costs.
     let settings = Settings {
-        space: bill,
+        space: bill.r(),
         legal_name: "Example Studio SAS".into(),
         siren: "900 990 042".into(),
         siret: "900 990 042 00021".into(),
@@ -4213,7 +4214,7 @@ pub fn billing(s: &mut crate::app::Session) {
         section: section.into(),
     };
     let rates = Rates {
-        space: bill,
+        space: bill.r(),
         activities: vec![
             act(
                 "cam",
@@ -4290,8 +4291,8 @@ pub fn billing(s: &mut crate::app::Session) {
               hour: Option<i64>,
               acts: &[&str]| PersonCost {
         id: uid(),
-        member,
-        contact,
+        member: member.r(),
+        contact: contact.r(),
         name: name.into(),
         kind,
         per_day: day,
@@ -4299,7 +4300,7 @@ pub fn billing(s: &mut crate::app::Session) {
         activities: acts.iter().map(|x| x.to_string()).collect(),
     };
     let mut costs = Costs {
-        space: admins,
+        space: admins.r(),
         people: vec![
             pc(
                 lea,
@@ -4424,10 +4425,10 @@ pub fn billing(s: &mut crate::app::Session) {
         }
         let q = Quote {
             id: doc_id(),
-            space: bill,
+            space: bill.r(),
             number: number("D-{YYYY}-{###}", crate::billing::year_of(today - age), n),
             title: crate::billing::project_name(s, page),
-            project: page,
+            project: page.r(),
             client: party,
             date: today - age,
             valid_days: 30,
@@ -4599,7 +4600,7 @@ pub fn billing(s: &mut crate::app::Session) {
         inv_n += 1;
         let mut i = Invoice {
             id: doc_id(),
-            space: bill,
+            space: bill.r(),
             number: number(
                 "F-{YYYY}-{####}",
                 crate::billing::year_of(today - age),
@@ -4738,8 +4739,8 @@ pub fn billing(s: &mut crate::app::Session) {
                status: PurchaseStatus,
                mention: &str| Purchase {
         id: doc_id(),
-        space: bill,
-        supplier,
+        space: bill.r(),
+        supplier: supplier.r(),
         supplier_name: name.into(),
         number: no.into(),
         date: today - age,
@@ -4747,7 +4748,7 @@ pub fn billing(s: &mut crate::app::Session) {
         vat,
         description: desc.into(),
         mention: mention.into(),
-        project,
+        project: project.r(),
         activity: activity.map(Into::into),
         category: cat.into(),
         status,
@@ -4862,10 +4863,10 @@ pub fn billing(s: &mut crate::app::Session) {
         let _ = crate::billing::write(
             s,
             ProjectBill {
-                page: p,
-                space: bill,
+                page: p.r(),
+                space: bill.r(),
                 carried: Carried::Project,
-                lead: lea,
+                lead: lea.r(),
                 updated: 0,
             },
         );
@@ -5054,19 +5055,21 @@ pub fn billing_shot(
         .map(|p| p.page);
     let quote = crate::billing::quotes(s)
         .into_iter()
-        .find(|q| q.project == film && q.status == cleis_core::billing::QuoteStatus::Signed)
+        .find(|q| {
+            q.project == film.r() && q.status == reelin_core::facturation::QuoteStatus::Signed
+        })
         .map(|q| q.id);
     let draft = crate::billing::quotes(s)
         .into_iter()
-        .find(|q| q.status == cleis_core::billing::QuoteStatus::Draft)
+        .find(|q| q.status == reelin_core::facturation::QuoteStatus::Draft)
         .map(|q| q.id);
     let rejected = crate::billing::invoices(s)
         .into_iter()
-        .find(|i| i.state() == cleis_core::billing::InvoiceState::Rejected)
+        .find(|i| i.state() == reelin_core::facturation::InvoiceState::Rejected)
         .map(|i| i.id);
     let cashed = crate::billing::invoices(s)
         .into_iter()
-        .filter(|i| i.state() == cleis_core::billing::InvoiceState::Cashed)
+        .filter(|i| i.state() == reelin_core::facturation::InvoiceState::Cashed)
         .max_by_key(|i| i.date)
         .map(|i| i.id);
     s.tab = Tab::Billing;
@@ -5115,7 +5118,7 @@ pub fn billing_shot(
             let late = crate::billing::invoices(s)
                 .into_iter()
                 .find(|i| {
-                    i.to_collect() > 0 && i.state() == cleis_core::billing::InvoiceState::Sent
+                    i.to_collect() > 0 && i.state() == reelin_core::facturation::InvoiceState::Sent
                 })
                 .map(|i| i.id);
             let ui = &mut s.billing.ui;

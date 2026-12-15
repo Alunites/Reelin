@@ -4,6 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
 use reelin_core::{Base, Refus, rules};
+use reelin_socle::billing::VersCleis;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, NoDrag, W_MEDIUM};
 
@@ -467,7 +468,7 @@ impl ReelinApp {
                                        o: &str,
                                        ht: &str,
                                        etapes: usize| {
-                            let id = a.reelin_nouvelle_commande(page).ok()?;
+                            let id = a.reelin_nouvelle_commande(page.c()).ok()?;
                             let s = a.session()?;
                             for (k, v) in [("fournisseur", f), ("objet", o), ("ht", ht)] {
                                 let _ = reelin_socle::commandes::commit(s, &id, k, v);
@@ -489,7 +490,7 @@ impl ReelinApp {
                     if let Some(page) = page {
                         crate::facturation::aller(
                             &c,
-                            reelin_socle::screens::billing::View::Project(page),
+                            reelin_socle::screens::billing::View::Project(page.c()),
                             cx,
                         );
                     }

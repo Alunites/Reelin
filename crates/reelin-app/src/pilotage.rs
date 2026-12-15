@@ -10,6 +10,7 @@ use cleis_core::work::{days, ymd};
 use reelin_core::Base;
 use reelin_socle::app::Session;
 use reelin_socle::billing as b;
+use reelin_socle::billing::VersCleis;
 use std::collections::BTreeMap;
 
 /// Un exercice : son année de début et son mois de début.
@@ -157,7 +158,7 @@ pub fn calculer(s: &Session, base: &Base, aujourdhui: i64, p: u8) -> Chiffres {
         };
         if let Some(m) = ex.mois_de(i.date) {
             c.facture[m] += v;
-            ajouter_marque(i.project, m, v);
+            ajouter_marque(i.project.c(), m, v);
         }
         if let Some(m) = n1.mois_de(i.date) {
             c.facture_n1[m] += v;
@@ -171,7 +172,7 @@ pub fn calculer(s: &Session, base: &Base, aujourdhui: i64, p: u8) -> Chiffres {
     let mut nets = vec![];
     for pr in b::projects(s) {
         let f = b::figures_of(s, pr.page);
-        let signe = f.quote_status == Some(cleis_core::billing::QuoteStatus::Signed);
+        let signe = f.quote_status == Some(reelin_core::facturation::QuoteStatus::Signed);
         if signe && f.to_invoice > 0 {
             let m = pr
                 .due
@@ -186,17 +187,17 @@ pub fn calculer(s: &Session, base: &Base, aujourdhui: i64, p: u8) -> Chiffres {
         }
     }
     for q in b::quotes(s) {
-        if q.status != cleis_core::billing::QuoteStatus::Sent {
+        if q.status != reelin_core::facturation::QuoteStatus::Sent {
             continue;
         }
-        let prob = dossier(q.project)
+        let prob = dossier(q.project.c())
             .map(|d| i64::from(d.probabilite.min(100)))
             .unwrap_or(50);
         let m = ex.mois_de(q.date + 30).unwrap_or(ce_mois).max(ce_mois);
         c.probable[m] += q.totals().excl * prob / 100;
     }
     for pu in b::purchases(s) {
-        if pu.status == cleis_core::billing::PurchaseStatus::Approved {
+        if pu.status == reelin_core::facturation::PurchaseStatus::Approved {
             c.a_payer += pu.excl + pu.vat;
             c.nb_a_payer += 1;
         }
