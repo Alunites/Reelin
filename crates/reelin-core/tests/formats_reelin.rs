@@ -16,7 +16,7 @@ fn ligne<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug + Fiche>(
     f: &T,
 ) {
     let v = serde_json::to_value(f).unwrap();
-    writeln!(r, "{}: {v}", T::SORTE).unwrap();
+    writeln!(r, "{}: {}", T::SORTE, canon(&v)).unwrap();
     let relue: T = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(&relue, f, "{} relue autrement", T::SORTE);
     let vide: T = serde_json::from_str("{}").unwrap();
@@ -24,9 +24,29 @@ fn ligne<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug + Fiche>(
         r,
         "{} vide: {}",
         T::SORTE,
-        serde_json::to_value(&vide).unwrap()
+        canon(&serde_json::to_value(&vide).unwrap())
     )
     .unwrap();
+}
+
+/// JSON aux clés triées, quel que soit l'ordre que garde `serde_json` (l'option
+/// `preserve_order`, tirée par une autre crate de l'espace de travail, change l'ordre).
+fn canon(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Object(m) => {
+            let mut cles: Vec<&String> = m.keys().collect();
+            cles.sort();
+            let champs: Vec<String> = cles
+                .into_iter()
+                .map(|k| format!("{}:{}", serde_json::Value::String(k.clone()), canon(&m[k])))
+                .collect();
+            format!("{{{}}}", champs.join(","))
+        }
+        serde_json::Value::Array(a) => {
+            format!("[{}]", a.iter().map(canon).collect::<Vec<_>>().join(","))
+        }
+        autre => autre.to_string(),
+    }
 }
 
 fn rapport() -> String {
@@ -79,7 +99,9 @@ fn rapport() -> String {
                 marque: "m1".into(),
                 statut,
                 responsable: "Alex".into(),
+                responsable_id: None,
                 envoi: "Camille".into(),
+                envoi_id: None,
                 action: "Relancer".into(),
                 echeance: Some("2027-01-15".into()),
                 message: "Bonjour".into(),
@@ -99,6 +121,7 @@ fn rapport() -> String {
             date: "2027-01-10".into(),
             texte: "Appel".into(),
             auteur: "Alex".into(),
+            auteur_id: None,
             modifie: 7,
         },
     );
@@ -134,6 +157,7 @@ fn rapport() -> String {
                 marque: Some("m1".into()),
                 etape,
                 responsable: "Alex".into(),
+                responsable_id: None,
                 probabilite: 50,
                 signature_visee: Some("2027-02-01".into()),
                 action: "Envoyer le devis".into(),
@@ -158,6 +182,38 @@ fn rapport() -> String {
             objectifs: [("2026-27/1".to_string(), 1_000_000)].into_iter().collect(),
             jour_essai: "2027-01-01".into(),
             modifie: 11,
+        },
+    );
+    // Identifiants de membres (D-57, A4, ajoutés le 15/12/2026) : écrits seulement s'ils sont
+    // connus, pour que les fiches d'avant restent identiques.
+    let membre = Some("00000000-0000-0000-0000-000000000007".to_string());
+    ligne(
+        &mut r,
+        &Piste {
+            id: "l9".into(),
+            responsable: "Alex".into(),
+            responsable_id: membre.clone(),
+            envoi: "Alex".into(),
+            envoi_id: membre.clone(),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Echange {
+            id: "e9".into(),
+            auteur: "Alex".into(),
+            auteur_id: membre.clone(),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Dossier {
+            id: "d9".into(),
+            responsable: "Alex".into(),
+            responsable_id: membre,
+            ..Default::default()
         },
     );
     writeln!(r, "sortes chargées: {:?}", Base::SORTES).unwrap();

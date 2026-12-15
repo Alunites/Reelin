@@ -742,6 +742,14 @@ impl ReelinApp {
             let s = app
                 .session()
                 .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+            // Vrai coffre : qui utilise l'app est un membre de l'organisation (D-57, A4).
+            if !essai {
+                base.moi_id = s
+                    .org
+                    .as_ref()
+                    .and_then(|o| o.state.as_ref())
+                    .map(|st| st.me.id.to_string());
+            }
             // Vrai coffre : le prénom vient du compte de l'organisation, tant qu'aucun n'est choisi
             // dans Réglages › Mon profil.
             if !essai
@@ -782,6 +790,7 @@ impl ReelinApp {
                         titre: p.name.clone(),
                         marque: Some(marques[i % marques.len()].clone()),
                         responsable: base.moi.clone(),
+                        responsable_id: base.moi_id.clone(),
                         probabilite: 50,
                         ..Default::default()
                     };
@@ -1095,7 +1104,9 @@ impl ReelinApp {
                     personne,
                     marque,
                     responsable: self.base.moi.clone(),
+                    responsable_id: self.base.moi_id.clone(),
                     envoi: self.base.moi.clone(),
+                    envoi_id: self.base.moi_id.clone(),
                     action: "Inviter".into(),
                     echeance: Some(self.aujourdhui.clone()),
                     ..Default::default()
@@ -1341,6 +1352,7 @@ impl ReelinApp {
             marque,
             etape,
             responsable: self.base.moi.clone(),
+            responsable_id: self.base.moi_id.clone(),
             probabilite: 50,
             ..Default::default()
         };
@@ -1580,7 +1592,10 @@ impl ReelinApp {
         let q = self.recherche.read(cx).value().to_lowercase();
         let ok_filtre = match &self.filtre_pistes {
             FiltrePistes::Toutes => true,
-            FiltrePistes::Miennes => l.responsable == self.base.moi,
+            FiltrePistes::Miennes => self
+                .base
+                .qui()
+                .est(&l.responsable, l.responsable_id.as_deref()),
             FiltrePistes::Marque(m) => &l.marque == m,
             FiltrePistes::Dormants | FiltrePistes::Opposees => true,
         };

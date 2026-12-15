@@ -19,6 +19,18 @@ pub struct Base {
     pub a_ecrire: Vec<(&'static str, String, serde_json::Value)>,
     /// Qui agit (nom affiché), pour l'historique.
     pub moi: String,
+    /// Son identifiant de membre, dans une organisation (D-57, A4).
+    pub moi_id: Option<String>,
+}
+
+impl Base {
+    /// Qui utilise l'app.
+    pub fn qui(&self) -> crate::Qui<'_> {
+        crate::Qui {
+            nom: &self.moi,
+            id: self.moi_id.as_deref(),
+        }
+    }
 }
 
 fn note<T: Fiche>(out: &mut Vec<(&'static str, String, serde_json::Value)>, f: &T) {
@@ -84,6 +96,7 @@ impl Base {
             date: rules::jour_de(quand),
             texte,
             auteur: self.moi.clone(),
+            auteur_id: self.moi_id.clone(),
             modifie: quand,
         };
         note(&mut self.a_ecrire, &e);

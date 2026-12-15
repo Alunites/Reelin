@@ -16,7 +16,6 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
-    let moi = app.base.moi.clone();
     let ouvertes = app
         .base
         .pistes
@@ -27,7 +26,13 @@ pub fn render(
         .base
         .pistes
         .values()
-        .filter(|l| l.statut.ouverte() && l.responsable == moi)
+        .filter(|l| {
+            l.statut.ouverte()
+                && app
+                    .base
+                    .qui()
+                    .est(&l.responsable, l.responsable_id.as_deref())
+        })
         .count();
     let dormants = clients_dormants(&app.base, &app.aujourdhui);
     let opposees = app

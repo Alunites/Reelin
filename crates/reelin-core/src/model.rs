@@ -143,10 +143,15 @@ pub struct Piste {
     pub personne: String,
     pub marque: String,
     pub statut: Statut,
-    /// Qui suit la piste (« mon client, ton client »).
+    /// Qui suit la piste (« mon client, ton client ») : prénom affiché.
     pub responsable: String,
-    /// Compte utilisé pour l'envoi (LinkedIn ou autre).
+    /// Son identifiant de membre de l'organisation (D-57, A4), quand il est connu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsable_id: Option<String>,
+    /// Compte utilisé pour l'envoi (LinkedIn ou autre) : prénom affiché.
     pub envoi: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub envoi_id: Option<String>,
     /// Prochaine action et sa date (`AAAA-MM-JJ`).
     pub action: String,
     pub echeance: Option<String>,
@@ -169,6 +174,8 @@ pub struct Echange {
     pub date: String,
     pub texte: String,
     pub auteur: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auteur_id: Option<String>,
     pub modifie: i64,
 }
 fiche!(Echange, "r.activity");
@@ -239,6 +246,8 @@ pub struct Dossier {
     pub marque: Option<String>,
     pub etape: Etape,
     pub responsable: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsable_id: Option<String>,
     /// Probabilité de signature, en pour cent.
     pub probabilite: u8,
     pub signature_visee: Option<String>,
@@ -289,6 +298,24 @@ impl Default for Reglages {
             objectifs: Default::default(),
             jour_essai: String::new(),
             modifie: 0,
+        }
+    }
+}
+
+/// Une personne de l'équipe (D-57, A4) : son prénom affiché et, dans une organisation, son
+/// identifiant de membre. Deux personnes se comparent par identifiant quand les deux en ont un,
+/// sinon par prénom (bac à sable, fiches anciennes).
+#[derive(Clone, Copy, Debug)]
+pub struct Qui<'a> {
+    pub nom: &'a str,
+    pub id: Option<&'a str>,
+}
+
+impl Qui<'_> {
+    pub fn est(&self, nom: &str, id: Option<&str>) -> bool {
+        match (self.id, id) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.nom == nom,
         }
     }
 }

@@ -18,17 +18,17 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.brand` | `reelin_core::Marque` | Reelin | Nom, site, couleur |
 | `r.company` | `reelin_core::Societe` | Reelin | Compagne d'un contact société (secteur, client) |
 | `r.person` | `reelin_core::Personne` | Reelin | Compagne d'un contact personne (« Ne plus contacter » daté, définitif) |
-| `r.lead` | `reelin_core::Piste` | Reelin | Piste de prospection : personne, marque, statut, responsable, compte d'envoi, prochaine action, message |
+| `r.lead` | `reelin_core::Piste` | Reelin | Piste de prospection : personne, marque, statut, responsable et compte d'envoi (prénom affiché, identifiant de membre `responsable_id`, `envoi_id`), prochaine action, message |
 | `r.activity` | `reelin_core::Echange` | Reelin | Échange daté, rattaché à une piste, une personne ou un dossier |
 | `r.fact` | `reelin_core::Fait` | Reelin | Fait sourcé, vérifié par un humain |
 | `r.dossier` | `reelin_core::Dossier` | Reelin | Suivi commercial d'un dossier : numéro (clé partagée avec Cleis), étape, marque, probabilité |
-| `r.catalog` | `reelin_socle::catalogue::Catalogue` | Facturation | Dossiers d'activités, codes, coûts, textes, marques, historique des prix |
-| `r.costs` | `reelin_socle::couts::CoutsPersonnes` | Administrateurs | Statut, base et coefficients du coût des personnes |
-| `r.order` | `reelin_socle::commandes::Commande` | Facturation | Commande fournisseur (BC-AAAA-NNNN), étapes, rapprochement |
+| `r.catalog` | `reelin_core::catalogue::Catalogue` | Facturation | Dossiers d'activités, codes, coûts, textes, marques, historique des prix |
+| `r.costs` | `reelin_core::couts::CoutsPersonnes` | Administrateurs | Statut, base et coefficients du coût des personnes |
+| `r.order` | `reelin_core::commandes::Commande` | Facturation | Commande fournisseur (BC-AAAA-NNNN), étapes, rapprochement |
 | `r.emission` | `reelin_core::numerotation::Emission` | Facturation | Émission d'une facture commencée : compteur, plancher, jour, clé de reprise, numéro reçu, orphelins |
 
-Les fiches `r.catalog`, `r.costs` et `r.order` passeront dans `reelin-core` à l'étape 5 de la refactorisation (même format).
 
 ## Journal
 
 - **15/12/2026** : formats figés par les essais (D-57). Nouvelle sorte `r.emission` (numérotation des factures par le compteur du serveur, émission en deux temps).
+- **15/12/2026, soir** : `r.catalog`, `r.costs` et `r.order` passent dans `reelin-core` (même format). Identifiants de membres (D-57, A4) : `responsable_id` et `envoi_id` sur `r.lead`, `auteur_id` sur `r.activity`, `responsable_id` sur `r.dossier` ; écrits seulement quand ils sont connus (organisation), les fiches d'avant restent identiques ; la comparaison se fait par identifiant quand les deux côtés en ont un, sinon par prénom (`reelin_core::Qui`).

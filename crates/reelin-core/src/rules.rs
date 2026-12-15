@@ -128,12 +128,12 @@ pub enum Action {
     Dossier { dossier: String, retard: i64 },
 }
 
-pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<&str>) -> Vec<Action> {
+pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<crate::Qui>) -> Vec<Action> {
     let today = jours(aujourdhui).unwrap_or(0);
-    let mien = |r: &str| responsable.is_none_or(|x| x == r);
+    let mien = |r: &str, id: Option<&str>| responsable.is_none_or(|x| x.est(r, id));
     let mut out = vec![];
     for l in b.pistes.values() {
-        if !l.statut.ouverte() || !mien(&l.responsable) {
+        if !l.statut.ouverte() || !mien(&l.responsable, l.responsable_id.as_deref()) {
             continue;
         }
         if b.personnes
@@ -152,7 +152,9 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<&str>) ->
         }
     }
     for d in b.dossiers.values() {
-        if !mien(&d.responsable) || matches!(d.etape, Etape::Paye | Etape::Perdu) {
+        if !mien(&d.responsable, d.responsable_id.as_deref())
+            || matches!(d.etape, Etape::Paye | Etape::Perdu)
+        {
             continue;
         }
         if let Some(e) = d.echeance.as_deref().and_then(jours)

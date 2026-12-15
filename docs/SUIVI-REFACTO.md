@@ -10,10 +10,10 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 | 2 | Essais de caractérisation (facturation) et de formats (`r.…`) | fait | voir ci-dessous |
 | 3 | Garde-fous CI : WebAssembly, arbre des dépendances | fait | voir ci-dessous |
 | 4 | Facturation copiée dans `reelin-core` | fait | `8212454` |
-| 5 | Logique pure sortie du socle et des écrans, adaptateur | à faire | |
+| 5 | Logique pure sortie du socle et des écrans, adaptateur | fait pour catalogue, coûts, commandes, pilotage | voir ci-dessous |
 | 6 | Allègement n° 1 du socle | à faire | |
 | 7 | Dossier propre à Reelin (option B à valider avec le développeur de Cleis) | en attente | |
-| 8 | Identifiants de membres | à faire | |
+| 8 | Identifiants de membres | fait | voir ci-dessous |
 | 9 | Numérotation des pièces par le serveur | factures et avoirs faits ; devis et commandes à faire ; essai réel contre un serveur local à faire | `1ae7392` |
 | 10 | Allègement n° 2 (bibliothèque, agenda) | à faire | |
 | 11 | Provenance, `reelin-docs`, export et import complets | à faire | |
@@ -45,6 +45,19 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 - Essai contre un vrai serveur (`crates/reelin-app/tests/numerotation_serveur.rs`, `seamline-server` lancé sur 127.0.0.1, données fictives) : trois factures à la suite (0001 à 0003), avoir dans sa série, plancher repris d'une série commencée ailleurs (13), vingt émissions simultanées depuis trois postes (0004 à 0023, ni trou ni doublon), serveur arrêté puis relancé (émission en attente reprise au jour d'origine, 0024), réponse perdue (le serveur actuel donne le numéro suivant : trou détecté par `manquants`, numéro de trop noté orphelin). Les postes concurrents partagent la session d'un membre (un code d'invitation ne sert qu'une fois). Non couvert : le passage par l'interface (`bill_issue`), à vérifier à la main dans l'app.
 - Limite tant que Seamline ne connaît pas la clé : une réponse perdue ou deux postes qui émettent la même facture au même moment laissent un numéro sans facture. Le premier cas se voit par `manquants`, le second est noté sur l'émission (`orphelins`). Proposition à valider : clé facultative dans `NextNumber` côté serveur (ajout seul, sans effet pour Cleis).
 
+## Étape 5 : logique pure dans le moteur
+
+- `reelin_core::catalogue` (types `r.catalog`, recherche, marges, `utilisee`, `devis_en_cours`, `changer_prix`, `ajuster`, jeu d'essai avec l'instant fourni), `couts` (`r.costs`, coût par jour, coefficients, `appliquer`, `poser_coef`), `commandes` (`r.order`, numéro, engagé), `pilotage` (exercice, quadrimestres, trois couches, marques : `calculer` sur des `Entrees` fournies), `texte` (pliage des recherches).
+- Le socle et l'app gardent la lecture de la session et l'enregistrement (`pub use reelin_core::…::*` puis fonctions minces).
+- Essai nouveau : `pilotage::tests::trois_couches_et_marques` (facturé, avoir, N-1, en cours au mois d'échéance, probable pondéré, à payer, marques par période). Observation : un avoir ne réduit pas « à encaisser » (comportement repris, noté dans l'essai).
+- Reste dans le socle, faute de besoin : la saisie des cases (`commit`), qui lit les montants tapés.
+
+## Étape 8 : identifiants de membres
+
+- `responsable_id`, `envoi_id` (piste), `auteur_id` (échange), `responsable_id` (dossier), écrits seulement quand ils sont connus ; `Base::moi_id` pris du compte de l'organisation (vrai coffre), vide dans le bac à sable.
+- `reelin_core::Qui::est` compare par identifiant quand les deux côtés en ont un, sinon par prénom : Ma journée, Prospection (« mes pistes »), actions du jour, échanges de la semaine. Un prénom changé ne fait plus perdre ses pistes à quelqu'un dans une organisation.
+- Formats : seules des lignes ajoutées dans `formats-reelin.txt` ; les fiches d'avant sont identiques.
+
 ## Garde-fous
 
 - `outils/frontiere.sh` : refuse toute crate d'interface, de stockage, de réseau, de Cleis ou de Seamline dans l'arbre normal de `reelin-core` (22 crates aujourd'hui), puis `cargo check --target wasm32-unknown-unknown`. `uuid` prend l'option `js` pour cette cible seulement.
@@ -53,9 +66,13 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 5. **Ctrl+Z après une émission** (corrigé à l'étape 9, car il touchait la numérotation) : annuler l'émission remettait la facture en brouillon et libérait son numéro.
 6. **Captures sous WSL** : Dossiers, Catalogue, Coût des personnes et Pilotage restent noirs dans l'écran virtuel du PC, avant comme après la refactorisation (même échec sur `a376cfb`) ; à reprendre sur une autre machine.
 
+7. **Ordre des clés JSON** : avec l'option `preserve_order` de `serde_json`, tirée par une autre crate quand tout l'espace de travail est compilé ensemble, les rapports écrits avec `to_value` changeaient d'ordre ; les essais écrivent maintenant le JSON clés triées (rapports identiques).
+
 ## Problèmes rencontrés
 
 - Le premier rapport changeait d'un passage à l'autre : l'espace par défaut des réglages est tiré au hasard (anomalie 4) ; fixé dans l'essai.
+
+- Le 15/12 vers 21 h 25, WSL du PC ne démarre plus : son disque (`ext4.vhdx`) est tenu par un autre processus. Compilations et essais faits dans la session à la place.
 
 ## Prochaines actions
 

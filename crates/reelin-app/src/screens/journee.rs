@@ -14,8 +14,7 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
-    let moi = app.base.moi.clone();
-    let actions = actions_du_jour(&app.base, &app.aujourdhui, Some(&moi));
+    let actions = actions_du_jour(&app.base, &app.aujourdhui, Some(app.base.qui()));
     let n = |f: &dyn Fn(&Action) -> bool| actions.iter().filter(|a| f(a)).count();
     let n_pistes = n(&|a| matches!(a, Action::Piste { .. }));
     let n_dossiers = n(&|a| matches!(a, Action::Dossier { .. }));
@@ -64,7 +63,11 @@ pub fn render(
         .base
         .echanges
         .values()
-        .filter(|e| e.auteur == moi && e.modifie >= semaine && e.texte.starts_with("Statut"))
+        .filter(|e| {
+            app.base.qui().est(&e.auteur, e.auteur_id.as_deref())
+                && e.modifie >= semaine
+                && e.texte.starts_with("Statut")
+        })
         .count();
     let objectif = 40usize;
     side = side.child(div().flex_1()).child(
