@@ -8,7 +8,7 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 |---|---|---|---|
 | 1 | Décision consignée (mémoire privée, `CLAUDE.md`) | fait | voir ci-dessous |
 | 2 | Essais de caractérisation (facturation) et de formats (`r.…`) | fait | voir ci-dessous |
-| 3 | Garde-fous CI : WebAssembly, arbre des dépendances | à faire | |
+| 3 | Garde-fous CI : WebAssembly, arbre des dépendances | fait | voir ci-dessous |
 | 4 | Facturation copiée dans `reelin-core` | à faire | |
 | 5 | Logique pure sortie du socle et des écrans, adaptateur | à faire | |
 | 6 | Allègement n° 1 du socle | à faire | |
@@ -30,6 +30,11 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 2. **Motif `{MM}`** : accepté dans un motif de numéro mais remplacé par rien (`BC-{YYYY}-{MM}-{####}` → `BC-2027--0009`).
 3. **Piste au statut inconnu** : une fiche `r.lead` dont le statut vient d'une version plus récente est ignorée à la lecture (rien n'est perdu sur le serveur, mais la piste n'apparaît pas).
 4. **Espace par défaut** : `Settings::default()` (et les autres fiches `b…`) prennent un identifiant d'espace neuf à chaque création, ce qui rend ces valeurs non reproductibles.
+
+## Garde-fous
+
+- `outils/frontiere.sh` : refuse toute crate d'interface, de stockage, de réseau, de Cleis ou de Seamline dans l'arbre normal de `reelin-core` (22 crates aujourd'hui), puis `cargo check --target wasm32-unknown-unknown`. `uuid` prend l'option `js` pour cette cible seulement.
+- CI : prépare Cleis (les essais de caractérisation en ont besoin), lance le garde-fou, tourne aussi sur les branches `refacto/**`.
 
 ## Problèmes rencontrés
 

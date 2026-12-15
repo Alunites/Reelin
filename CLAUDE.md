@@ -52,7 +52,8 @@ Reelin reste en Rust, GPUI et Seamline, mais son moteur métier doit pouvoir ser
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 89 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `outils/frontiere.sh` : le moteur sans interface, stockage, Cleis ni Seamline, et compilé pour WebAssembly (aussi dans la CI).
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 89 essais ; `reelin-core` 9, plus les essais de caractérisation `tests/caracterisation_facturation.rs` et `tests/formats_reelin.rs`) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
 - `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. `--reel` : le vrai coffre (à mot de passe) de ce poste. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|exercice|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - Essai du vrai coffre contre un serveur local (données fictives, jamais le NAS) : `cargo build -p seamline-server`, puis `target/debug/seamline-server init --data /tmp/sl --org "Exemple Studio" --listen 127.0.0.1:8443` (donne le code d'invitation) et `run --data /tmp/sl --listen 127.0.0.1:8443` ; Reelin lancé avec `--reel` et un `HOME` (et `XDG_CONFIG_HOME`, `XDG_DATA_HOME`) à part.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.

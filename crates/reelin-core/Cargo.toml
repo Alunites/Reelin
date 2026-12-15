@@ -19,3 +19,8 @@ workspace = true
 # Essais de caractérisation seulement (D-57) : comparer à la facturation reprise de Cleis.
 [dev-dependencies]
 cleis-core.workspace = true
+
+# Le moteur compile pour le navigateur et les Workers (D-57, A1) : l'aléa des identifiants y vient
+# de `crypto.getRandomValues`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
