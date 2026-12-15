@@ -463,31 +463,46 @@ impl ReelinApp {
             Some("commandes") => {
                 app.onglet = Onglet::Dossiers;
                 if let Some(c) = app.cleis.clone() {
-                    let page = c.update(cx, |a, _| {
+                    let page = c.update(cx, |a, cx| {
                         let s = a.session()?;
                         let page = reelin_socle::billing::purchases(s)
                             .into_iter()
                             .find(|p| p.supplier_name == "Nadia Petit")?
                             .project?;
+                        // Le chemin de l'interface (`reelin_nouvelle_commande`) : dans le bac à
+                        // sable, le numéro est calculé sur le poste et la commande écrite aussitôt.
                         let ajouter = |a: &mut reelin_socle::app::CleisApp,
-                                       f: &str,
-                                       o: &str,
-                                       ht: &str,
-                                       etapes: usize| {
-                            let id = a.reelin_nouvelle_commande(page.c()).ok()?;
-                            let s = a.session()?;
-                            for (k, v) in [("fournisseur", f), ("objet", o), ("ht", ht)] {
-                                let _ = reelin_socle::commandes::commit(s, &id, k, v);
-                            }
-                            for _ in 0..etapes {
-                                let _ = a.reelin_commande_suivante(&id);
-                            }
-                            Some(id)
+                                       f: &'static str,
+                                       o: &'static str,
+                                       ht: &'static str,
+                                       etapes: usize,
+                                       rapprocher: bool,
+                                       cx: &mut gpui_kit::Context<reelin_socle::app::CleisApp>| {
+                            a.reelin_nouvelle_commande(page.c(), cx, move |a, id, _| {
+                                if let Some(s) = a.session() {
+                                    for (k, v) in [("fournisseur", f), ("objet", o), ("ht", ht)] {
+                                        let _ = reelin_socle::commandes::commit(s, &id, k, v);
+                                    }
+                                }
+                                for _ in 0..etapes {
+                                    let _ = a.reelin_commande_suivante(&id);
+                                }
+                                if rapprocher {
+                                    let _ = a.reelin_rapprocher(&id);
+                                }
+                            });
                         };
-                        let id = ajouter(a, "Nadia Petit", "3 jours de cadreuse", "1200", 1)?;
-                        let _ = a.reelin_rapprocher(&id);
-                        ajouter(a, "Example Rental", "Location caméra et optiques", "850", 2);
-                        ajouter(a, "", "Étalonnage", "", 0);
+                        ajouter(a, "Nadia Petit", "3 jours de cadreuse", "1200", 1, true, cx);
+                        ajouter(
+                            a,
+                            "Example Rental",
+                            "Location caméra et optiques",
+                            "850",
+                            2,
+                            false,
+                            cx,
+                        );
+                        ajouter(a, "", "Étalonnage", "", 0, false, cx);
                         if let Some(s) = a.session() {
                             s.billing.ui.proj_tab = reelin_socle::screens::billing::ProjTab::Orders;
                         }
@@ -500,6 +515,22 @@ impl ReelinApp {
                             cx,
                         );
                     }
+                }
+            }
+            // Essai de bout en bout des devis : un devis neuf dans un dossier, par le chemin de
+            // l'interface (numéro suivant de la série dans le bac à sable).
+            Some("devis-cree") => {
+                app.onglet = Onglet::Dossiers;
+                if let Some(c) = app.cleis.clone() {
+                    c.update(cx, |a, cx| {
+                        let page = a.session().and_then(|s| {
+                            reelin_socle::billing::purchases(s)
+                                .into_iter()
+                                .find(|p| p.supplier_name == "Nadia Petit")?
+                                .project
+                        });
+                        a.bill_new_quote(page.c(), cx);
+                    });
                 }
             }
             // Essai de bout en bout de la circulation : dossier ouvert, puis la société

@@ -841,9 +841,7 @@ fn pieces_a_creer(
                 true,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Err(e) = this.reelin_nouvelle_commande(page) {
-                    this.toast(e, cx);
-                }
+                this.reelin_nouvelle_commande(page, cx, |_, _, _| {});
                 if let Some(s) = this.session() {
                     s.billing.ui.proj_tab = ProjTab::Orders;
                 }
@@ -1999,9 +1997,7 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) 
                     .child(icon("plus", 14., t.text_muted))
                     .child("Nouvelle commande")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(e) = this.reelin_nouvelle_commande(page) {
-                            this.toast(e, cx);
-                        }
+                        this.reelin_nouvelle_commande(page, cx, |_, _, _| {});
                         this.billing_saved(cx);
                     }))
                     .test_support(),
@@ -2199,10 +2195,10 @@ impl CleisApp {
                 })
             })
             .collect();
-        if let Some(id) = self.bill_new_quote_with(Some(page), lines, cx) {
-            self.bill_carried(page, Carried::Client, cx);
-            self.bill_go(View::Quote(id), cx);
-        }
+        self.bill_new_quote_with(Some(page), lines, cx, move |app, id, cx| {
+            app.bill_carried(page, Carried::Client, cx);
+            app.bill_go(View::Quote(id), cx);
+        });
     }
 
     /// Opens the task or event of a project's time in the Calendar.

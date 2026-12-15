@@ -3781,5 +3781,7 @@
   "Companies": "Entreprises",
   "Invoice not numbered yet: the server does not answer": "Facture pas encore numérotée : le serveur ne répond pas",
   "Invoice not numbered yet: {}": "Facture pas encore numérotée : {}",
+  "Not created: the server gave no number": "Non créé : le serveur n'a pas donné de numéro",
+  "Not created: the server gave no number ({})": "Non créé : le serveur n'a pas donné de numéro ({})",
   "The invoice is being numbered": "La facture est en cours de numérotation"
 }

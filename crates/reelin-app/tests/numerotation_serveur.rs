@@ -5,7 +5,7 @@
 //! Scénarios : émissions à la suite, plancher repris des numéros déjà donnés, émissions
 //! concurrentes depuis plusieurs postes, serveur arrêté puis relancé (reprise de l'émission en
 //! attente), réponse perdue (comportement actuel de Seamline, sans clé de reprise : le trou est
-//! détecté).
+//! détecté), devis et commandes sur leurs propres compteurs.
 
 use cleis_core::org::*;
 use reelin_core::facturation::{
@@ -137,6 +137,21 @@ impl Poste {
             )
             .unwrap();
         self.client.token = Some(reply.token);
+    }
+
+    /// La demande que fait l'app pour un devis ou une commande (`reelin_tirer_numero`).
+    fn tirer(&self, t: &numerotation::Tirage) -> String {
+        let r = self
+            .client
+            .call::<_, NumberReply>(
+                "/v1/counter",
+                &NextNumber {
+                    name: t.compteur.clone(),
+                    floor: t.plancher,
+                },
+            )
+            .unwrap();
+        t.numero(r.value).unwrap()
     }
 
     /// La demande que fait l'app (`bill_demander_numero`) : compteur, plancher, clé.
@@ -318,5 +333,40 @@ fn factures_numerotees_par_le_serveur() {
         let e = e.avec_numero(perdu, 4);
         assert_eq!((e.numero, e.orphelins.clone()), (Some(recu), vec![perdu]));
     }
+
+    // 7. Devis et commandes : leurs propres compteurs, au-dessus des numéros déjà pris, jamais
+    //    deux fois le même depuis plusieurs postes ; les factures ne sont pas touchées.
+    let pris = ["D-2027-007", "D-2026-040"];
+    let t = numerotation::Tirage::de(numerotation::Piece::Devis, &s.quote_pattern, jour(), pris);
+    assert_eq!(lea.tirer(&t), "D-2027-008");
+    let postes: Vec<Poste> = (0..3).map(|_| lea.autre()).collect();
+    let mut devis: Vec<String> = std::thread::scope(|sc| {
+        let h: Vec<_> = postes
+            .iter()
+            .map(|p| sc.spawn(|| (0..4).map(|_| p.tirer(&t)).collect::<Vec<_>>()))
+            .collect();
+        h.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    devis.sort();
+    let attendus: Vec<String> = (9..=20).map(|n| format!("D-2027-{n:03}")).collect();
+    assert_eq!(devis, attendus);
+    let c = numerotation::Tirage::de(
+        numerotation::Piece::Commande,
+        numerotation::MOTIF_COMMANDE,
+        jour(),
+        ["BC-2027-0002"],
+    );
+    assert_eq!(
+        (lea.tirer(&c), lea.tirer(&c)),
+        ("BC-2027-0003".into(), "BC-2027-0004".into())
+    );
+    let inv = brouillon(400);
+    let e = numerotation::preparer(&inv, &s, jour(), 1, toutes.iter(), None).unwrap();
+    let n = lea.numero(&e).unwrap();
+    let derniere = numerotation::plancher(&s.invoice_pattern, 2027, numeros(&toutes)) as u32;
+    assert_eq!(
+        n, derniere,
+        "la série des factures continue sans trou dû aux devis"
+    );
     srv.arreter();
 }

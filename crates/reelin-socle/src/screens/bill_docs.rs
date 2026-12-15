@@ -204,28 +204,62 @@ pub fn purchase_chip(t: &Tokens, st: PurchaseStatus) -> Div {
 impl CleisApp {
     /// A new quote (from Billing's "New quote", a project's menu).
     pub fn bill_new_quote(&mut self, project: Option<PageId>, cx: &mut Context<Self>) {
-        if let Some(id) = self.bill_new_quote_with(project, vec![], cx) {
-            self.bill_go(View::Quote(id), cx);
-        }
+        self.bill_new_quote_with(project, vec![], cx, |app, id, cx| {
+            app.bill_go(View::Quote(id), cx)
+        });
     }
 
+    /// A new quote, then `then` with its id. In an organization its number comes from the
+    /// server's counter (D-57, A6), so the quote is written when the number arrives.
     pub fn bill_new_quote_with(
         &mut self,
         project: Option<PageId>,
         lines: Vec<Line>,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, DocId, &mut Context<Self>) + 'static,
+    ) {
+        let Some(s) = self.session() else {
+            return;
+        };
+        let today = super::agenda::today();
+        let st = b::settings(s);
+        let tirage = reelin_core::numerotation::Tirage::de(
+            reelin_core::numerotation::Piece::Devis,
+            &st.quote_pattern,
+            today,
+            b::quotes(s).iter().map(|q| q.number.as_str()),
+        );
+        let local = b::next_quote_number(s, today);
+        self.reelin_tirer_numero(
+            tirage,
+            local,
+            move |app, number, cx| {
+                if let Some(id) = app.bill_write_new_quote(project, lines, number, today, cx) {
+                    then(app, id, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn bill_write_new_quote(
+        &mut self,
+        project: Option<PageId>,
+        lines: Vec<Line>,
+        number: String,
+        today: i64,
+        cx: &mut Context<Self>,
     ) -> Option<DocId> {
         let s = self.session()?;
         let sp = b::space(s)?;
         let st = b::settings(s);
-        let today = super::agenda::today();
         let client = project
             .and_then(|pg| b::projects(s).into_iter().find(|p| p.page == pg))
             .and_then(|p| p.client);
         let q = Quote {
             id: doc_id(),
             space: sp.r(),
-            number: b::next_quote_number(s, today),
+            number,
             title: b::project_name(s, project),
             project: project.r(),
             client: b::party_of(s, client),
@@ -259,8 +293,8 @@ impl CleisApp {
         for l in &mut lines {
             l.id = uid();
         }
-        if let Some(new) = self.bill_new_quote_with(q.project.c(), lines, cx) {
-            self.billing_do(cx, |s| {
+        self.bill_new_quote_with(q.project.c(), lines, cx, move |app, new, cx| {
+            app.billing_do(cx, |s| {
                 let Some(mut n) = b::quote(s, new).cloned() else {
                     return Ok(());
                 };
@@ -271,8 +305,8 @@ impl CleisApp {
                 n.deposit = q.deposit;
                 b::write(s, n)
             });
-            self.bill_go(View::Quote(new), cx);
-        }
+            app.bill_go(View::Quote(new), cx);
+        });
     }
 
     pub fn bill_quote_status(&mut self, id: DocId, st: QuoteStatus, cx: &mut Context<Self>) {

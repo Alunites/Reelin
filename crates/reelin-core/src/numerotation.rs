@@ -85,6 +85,41 @@ pub fn plancher<'a>(motif: &str, annee: i32, pris: impl IntoIterator<Item = &'a 
     i64::from(haut) + 1
 }
 
+/// Le tirage d'un numéro de devis ou de commande (D-57, A6) : le compteur à demander au
+/// serveur et son plancher. Un devis ou une commande n'a pas d'émission en deux temps : la loi
+/// n'impose la suite sans trou qu'aux factures, et un brouillon supprimé laisse un trou admis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tirage {
+    pub motif: String,
+    pub annee: i32,
+    pub compteur: String,
+    pub plancher: i64,
+}
+
+impl Tirage {
+    /// Le tirage d'une pièce le jour `jour`, au-dessus des numéros déjà `pris` de la série.
+    pub fn de<'a>(
+        piece: Piece,
+        motif: &str,
+        jour: i64,
+        pris: impl IntoIterator<Item = &'a str>,
+    ) -> Tirage {
+        let annee = crate::jours::ymd(jour).0 as i32;
+        Tirage {
+            motif: motif.to_owned(),
+            annee,
+            compteur: compteur(piece, motif, annee),
+            plancher: plancher(motif, annee, pris),
+        }
+    }
+
+    /// Le numéro écrit avec la valeur `n` rendue par le compteur ; refusé hors des bornes.
+    pub fn numero(&self, n: i64) -> Option<String> {
+        let n = u32::try_from(n).ok().filter(|n| *n > 0)?;
+        Some(number(&self.motif, self.annee, n))
+    }
+}
+
 /// Une émission de facture commencée (fiche `r.emission`, rangée avec les factures).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -264,6 +299,27 @@ pub fn manquants<'a>(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tirage_des_devis_et_commandes() {
+        let jour = crate::jours::days_from_ymd(2027, 3, 4).unwrap();
+        let t = Tirage::de(
+            Piece::Devis,
+            "D-{YYYY}-{###}",
+            jour,
+            ["D-2027-007", "D-2026-120"],
+        );
+        assert_eq!((t.compteur.as_str(), t.plancher), ("devis-2027", 8));
+        assert_eq!(t.numero(8).as_deref(), Some("D-2027-008"));
+        assert_eq!(t.numero(0), None);
+        assert_eq!(t.numero(-3), None);
+        let c = Tirage::de(Piece::Commande, MOTIF_COMMANDE, jour, ["BC-2027-0002"]);
+        assert_eq!((c.compteur.as_str(), c.plancher), ("commande-2027", 3));
+        assert_eq!(c.numero(3).as_deref(), Some("BC-2027-0003"));
+        // Le motif des commandes donne le même numéro que la règle d'avant.
+        let avant = crate::commandes::prochain_numero(&[], jour);
+        assert_eq!(c.numero(1).as_deref(), Some(avant.as_str()));
+    }
     use super::*;
     use crate::facturation::{InvoiceKind, Line, LineKind, Unit};
     use uuid::Uuid;

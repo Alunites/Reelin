@@ -53,7 +53,7 @@ Reelin reste en Rust, GPUI et Seamline, mais son moteur métier doit pouvoir ser
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
 - `outils/frontiere.sh` : le moteur sans interface, stockage, Cleis ni Seamline, et compilé pour WebAssembly (aussi dans la CI).
-- `cargo test -p reelin-core -p reelin-docs -p reelin-app` (et `-p reelin-socle --lib`, 83 essais ; `reelin-core` 32, `reelin-docs` 1, plus les essais de caractérisation `tests/caracterisation_facturation.rs` et `tests/formats_reelin.rs`) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo test -p reelin-core -p reelin-docs -p reelin-app` (et `-p reelin-socle --lib`, 83 essais ; `reelin-core` 33, `reelin-docs` 1, plus les essais de caractérisation `tests/caracterisation_facturation.rs` et `tests/formats_reelin.rs`) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
 - `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. `--reel` : le vrai coffre (à mot de passe) de ce poste. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|exercice|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
 - Essai du vrai coffre contre un serveur local (données fictives, jamais le NAS) : `cargo build -p seamline-server`, puis `target/debug/seamline-server init --data /tmp/sl --org "Exemple Studio" --listen 127.0.0.1:8443` (donne le code d'invitation) et `run --data /tmp/sl --listen 127.0.0.1:8443` ; Reelin lancé avec `--reel` et un `HOME` (et `XDG_CONFIG_HOME`, `XDG_DATA_HOME`) à part.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
@@ -111,7 +111,7 @@ Fait le 15/12 (version 0.7.0, décision privée D-55) :
 
 Suite :
 1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).
-2. Branchement : fait pour la session, les espaces Reelin et Prospection, le compteur des dossiers. Restent : numéros des devis et factures par le compteur du serveur, espace des coûts, entreprise d'essai sur le serveur (voie C, Seamline à plusieurs entreprises), robot.
+2. Branchement : fait pour la session, les espaces Reelin et Prospection, le compteur des dossiers. Numéros des factures, avoirs, devis et commandes par le compteur du serveur : faits sur la branche `refacto/independance`. Restent : espace des coûts, entreprise d'essai sur le serveur (voie C, Seamline à plusieurs entreprises), robot.
 3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
 4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.
 5. Retours du propriétaire rangés par onglet dans la mémoire privée.

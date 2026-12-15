@@ -3,6 +3,7 @@
 //! avec son numéro, son client et ses personnes.
 
 use crate::app::CleisApp;
+use crate::i18n::tr;
 use cleis_core::contact::{Contact, ContactKind};
 use cleis_core::library::Cell;
 use cleis_core::{ContactId, PageId};
@@ -279,6 +280,37 @@ impl CleisApp {
             cx,
         );
         true
+    }
+
+    /// Le numéro d'un devis ou d'une commande (D-57, A6), comme celui d'un dossier : dans une
+    /// organisation joignable, le compteur du serveur, au-dessus des numéros déjà pris ; sinon
+    /// `local`, calculé sur ce poste comme avant. Une erreur du serveur ne crée rien.
+    pub fn reelin_tirer_numero(
+        &mut self,
+        tirage: reelin_core::numerotation::Tirage,
+        local: String,
+        fait: impl FnOnce(&mut CleisApp, String, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.reelin_en_organisation() || self.org_conn().is_none() {
+            fait(self, local, cx);
+            return;
+        }
+        let nom = tirage.compteur.clone();
+        let plancher = tirage.plancher;
+        self.reelin_numero_serveur(
+            &nom,
+            plancher,
+            move |app, r, cx| match r.map(|n| tirage.numero(n)) {
+                Ok(Some(numero)) => fait(app, numero, cx),
+                Ok(None) => app.toast(tr("Not created: the server gave no number"), cx),
+                Err(e) => app.toast(
+                    crate::trf!("Not created: the server gave no number ({})", e),
+                    cx,
+                ),
+            },
+            cx,
+        );
     }
 
     /// Le dossier de contacts « Prospection », créé s'il manque : dans l'organisation (espace de

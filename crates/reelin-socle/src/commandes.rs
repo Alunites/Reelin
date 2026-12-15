@@ -8,6 +8,7 @@ use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
 use cleis_core::PageId;
 use cleis_core::contact::Contact;
+use gpui_kit::Context;
 use reelin_core::facturation::DocId;
 
 pub use reelin_core::commandes::*;
@@ -82,16 +83,54 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
 }
 
 impl CleisApp {
-    /// Une commande neuve pour le dossier : brouillon, numéro suivant, TVA de l'entreprise.
-    pub fn reelin_nouvelle_commande(&mut self, projet: PageId) -> Result<String, String> {
+    /// Une commande neuve pour le dossier, puis `fait` avec son identifiant. Dans une
+    /// organisation, le numéro vient du compteur du serveur (D-57, A6) : la commande est écrite
+    /// quand il arrive. Une erreur s'affiche.
+    pub fn reelin_nouvelle_commande(
+        &mut self,
+        projet: PageId,
+        cx: &mut Context<Self>,
+        fait: impl FnOnce(&mut CleisApp, String, &mut Context<Self>) + 'static,
+    ) {
+        let Some(s) = self.session() else {
+            return;
+        };
+        let jour = aujourdhui();
+        let tirage = reelin_core::numerotation::Tirage::de(
+            reelin_core::numerotation::Piece::Commande,
+            reelin_core::numerotation::MOTIF_COMMANDE,
+            jour,
+            s.billing.orders.iter().map(|c| c.numero.as_str()),
+        );
+        let local = prochain_numero(&s.billing.orders, jour);
+        self.reelin_tirer_numero(
+            tirage,
+            local,
+            move |app, numero, cx| {
+                match app.reelin_creer_commande(projet, numero, jour) {
+                    Ok(id) => fait(app, id, cx),
+                    Err(e) => app.toast(e, cx),
+                }
+                app.billing_saved(cx);
+            },
+            cx,
+        );
+    }
+
+    /// Écrit la commande : brouillon, numéro donné, TVA de l'entreprise.
+    fn reelin_creer_commande(
+        &mut self,
+        projet: PageId,
+        numero: String,
+        jour: i64,
+    ) -> Result<String, String> {
         let s = self.session().ok_or("Coffre fermé")?;
         let space = b::space(s).ok_or("Pas d'espace Facturation")?;
-        let jour = aujourdhui();
         let quand = maintenant();
         let c = Commande {
             id: uuid::Uuid::now_v7().to_string(),
             space: space.r(),
-            numero: prochain_numero(&s.billing.orders, jour),
+            numero,
             projet: Some(projet.r()),
             tva: b::settings(s).vat_rate,
             date: jour,
