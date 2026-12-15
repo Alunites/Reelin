@@ -16,7 +16,7 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 | 8 | Identifiants de membres | fait | voir ci-dessous |
 | 9 | Numérotation des pièces par le serveur | factures et avoirs faits ; devis et commandes à faire ; essai réel contre un serveur local à faire | `1ae7392` |
 | 10 | Allègement n° 2 (bibliothèque, agenda) | à faire | |
-| 11 | Provenance, `reelin-docs`, export et import complets | export complet chiffré et provenance faits ; import (avec maquette) et `reelin-docs` à faire | voir ci-dessous |
+| 11 | Provenance, `reelin-docs`, export et import complets | export complet chiffré, provenance et `reelin-docs` faits ; import (avec maquette) à faire | voir ci-dessous |
 
 ## Essais
 
@@ -65,17 +65,23 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 - Essai de bout en bout sans fenêtre (`reelin --demo --exporter FICHIER`, bac à sable seulement) : 285 fiches de 19 sortes, aucun lien cassé, aucun doublon, archive relue identique (aucun écart), mauvais mot de passe refusé, nom de l'entreprise introuvable dans le fichier. Sept justificatifs signalés manquants : ceux du jeu d'essai n'ont pas de contenu (anomalie 8) ; la lecture d'un vrai justificatif reste donc à vérifier.
 - Pas encore fait : l'import (vers un bac à sable ou une autre entreprise), qui demande une maquette (choix du fichier, mot de passe, compte rendu avant d'écrire), et l'écran de l'export.
 
+## `reelin-docs` (étape 11)
+
+- Nouvelle crate `crates/reelin-docs` : le générateur de PDF (A4, Geist embarquée et cherchable, PDF/A-3 avec pièce jointe) et la mise en page des devis et factures (`facture`, ex-`bill_pdf`). Sans interface ni stockage, compilée pour WebAssembly et vérifiée par `outils/frontiere.sh` et la CI.
+- Le socle garde la mise en page des pages de la bibliothèque (`page_pdf`, blocs, formules) sur cette crate ; `bill_pdf` ne fait plus que la réexporter. Les polices regular, semibold et mono et le profil sRGB ne sont plus en double : le socle les prend de `reelin_docs`.
+- Vérifié : le PDF de facture de l'essai (Factur-X compris) est identique à l'octet près avant et après, compilé avec les options de l'app. Compilée seule, la crate prend le compresseur par défaut de `flate2` : flux compressés différents, contenu décompressé identique (10 flux sur 10).
+
 ## Provenance (étape 11)
 
 - `reelin_core::Origine` (saisie, import, IA, robot) sur sociétés, personnes, pistes et faits ; une proposition collée (bloc d'un LLM) est notée `ia`, une ligne de fichier `import`, et la piste reçoit aussi l'identifiant de membre de qui la valide. Écrite seulement quand ce n'est pas une saisie : les fiches d'avant restent identiques. Essai : `import::tests::provenance_notee`.
 
 ## Garde-fous
 
-- `outils/frontiere.sh` : refuse toute crate d'interface, de stockage, de réseau, de Cleis ou de Seamline dans l'arbre normal de `reelin-core` (22 crates aujourd'hui), puis `cargo check --target wasm32-unknown-unknown`. `uuid` prend l'option `js` pour cette cible seulement.
+- `outils/frontiere.sh` : refuse toute crate d'interface, de stockage, de réseau, de Cleis ou de Seamline dans l'arbre normal de `reelin-core` et de `reelin-docs` (40 crates à eux deux), puis `cargo check --target wasm32-unknown-unknown`. `uuid` prend l'option `js` pour cette cible seulement.
 - CI : prépare Cleis (les essais de caractérisation en ont besoin), lance le garde-fou, tourne aussi sur les branches `refacto/**`.
 
 5. **Ctrl+Z après une émission** (corrigé à l'étape 9, car il touchait la numérotation) : annuler l'émission remettait la facture en brouillon et libérait son numéro.
-6. **Captures sous WSL** : Dossiers, Catalogue, Coût des personnes et Pilotage restent noirs dans l'écran virtuel du PC, avant comme après la refactorisation (même échec sur `a376cfb`) ; à reprendre sur une autre machine.
+6. **Captures sous WSL** : Dossiers, Catalogue, Coût des personnes et Pilotage restent noirs dans l'écran virtuel du PC, avant comme après la refactorisation (même échec sur `a376cfb`). Dans la session (Xvfb, llvmpipe), Achats s'affiche normalement : l'échec tient à l'écran virtuel du PC.
 
 7. **Ordre des clés JSON** : avec l'option `preserve_order` de `serde_json`, tirée par une autre crate quand tout l'espace de travail est compilé ensemble, les rapports écrits avec `to_value` changeaient d'ordre ; les essais écrivent maintenant le JSON clés triées (rapports identiques).
 
@@ -90,4 +96,5 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 ## Prochaines actions
 
 1. Devis et commandes par le compteur du serveur.
-3. Étape 5 (logique pure de catalogue, coûts, commandes, pilotage vers le moteur ; adaptateur), puis 6.
+2. Étape 6 (allègement n° 1 du socle), bornée à ce qui ne touche pas le coffre de la session.
+3. Import de l'archive et écran de l'export : maquette à faire valider.

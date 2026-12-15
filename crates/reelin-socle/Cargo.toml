@@ -16,6 +16,7 @@ path = "src/lib.rs"
 seamline-server.workspace = true
 cleis-core.workspace = true
 reelin-core.workspace = true
+reelin-docs.workspace = true
 seamline-crypto.workspace = true
 cleis-store.workspace = true
 cleis-autofill.workspace = true

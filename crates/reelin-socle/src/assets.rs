@@ -27,17 +27,18 @@ impl AssetSource for Assets {
     }
 }
 
-/// Geist (SIL OFL 1.1, © Vercel), the charter typeface. See `assets/fonts/OFL.txt`.
+/// Geist (SIL OFL 1.1, © Vercel), the charter typeface. See `assets/fonts/OFL.txt`; the regular,
+/// semibold and mono faces come from `reelin_docs`, which also embeds them in the PDF.
 pub fn load_fonts(cx: &mut App) {
     let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Regular.ttf")),
+        Cow::Borrowed(reelin_docs::REGULAR),
         Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-SemiBold.ttf")),
+        Cow::Borrowed(reelin_docs::BOLD),
         // Italics for the Library's text (D-153), same `geist` npm release.
         Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Italic.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Geist-MediumItalic.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Geist-SemiBoldItalic.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono-Regular.ttf")),
+        Cow::Borrowed(reelin_docs::MONO),
     ];
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("cleis: fonts not loaded: {e}");

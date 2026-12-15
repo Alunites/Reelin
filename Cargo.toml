@@ -11,6 +11,7 @@ license = "LicenseRef-Proprietary"
 publish = false
 
 [workspace.dependencies]
+reelin-docs = { path = "crates/reelin-docs" }
 reelin-core = { path = "crates/reelin-core" }
 reelin-socle = { path = "crates/reelin-socle" }
 # Cleis, figé sur un commit et préparé par `outils/preparer-cleis.sh` (D-08, D-31, D-55).

@@ -9239,6 +9239,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "reelin-docs"
+version = "0.7.1"
+dependencies = [
+ "flate2",
+ "reelin-core",
+ "sha2 0.11.1",
+ "ttf-parser",
+]
+
+[[package]]
 name = "reelin-socle"
 version = "0.7.1"
 dependencies = [
@@ -9267,6 +9277,7 @@ dependencies = [
  "raw-window-handle",
  "rcgen",
  "reelin-core",
+ "reelin-docs",
  "resvg 0.46.0",
  "rusqlite",
  "russh",

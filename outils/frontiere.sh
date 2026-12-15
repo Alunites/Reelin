@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 interdit='^(gpui|gpui-kit|gpui-component|cleis-|seamline-|rusqlite|libsqlite3|tokio|ureq|reqwest|hyper|russh|directories|chrono|calamine|rust_xlsxwriter|image|resvg|hayro)( |$)'
 
-arbre=$(cargo tree -p reelin-core -e normal --prefix none --format '{p}' | sort -u)
+arbre=$( (cargo tree -p reelin-core -e normal --prefix none --format '{p}'; cargo tree -p reelin-docs -e normal --prefix none --format '{p}') | sort -u)
 trouve=$(printf '%s\n' "$arbre" | grep -E "$interdit" || true)
 if [ -n "$trouve" ]; then
   echo "Frontière franchie : reelin-core dépend de" >&2
@@ -19,5 +19,5 @@ echo "Dépendances du moteur : $(printf '%s\n' "$arbre" | wc -l) crates, aucune 
 
 rustup target list --installed | grep -q '^wasm32-unknown-unknown$' \
   || rustup target add wasm32-unknown-unknown
-cargo check -q -p reelin-core --target wasm32-unknown-unknown
-echo "WebAssembly : reelin-core compile pour wasm32-unknown-unknown."
+cargo check -q -p reelin-core -p reelin-docs --target wasm32-unknown-unknown
+echo "WebAssembly : reelin-core et reelin-docs compilent pour wasm32-unknown-unknown."
