@@ -4352,7 +4352,7 @@ pub fn billing(s: &mut crate::app::Session) {
     };
     let _ = crate::billing::write(s, settings.clone());
     // Reelin (D-43) : un catalogue fictif en français, rangé en dossiers.
-    let (rates, catalogue) = crate::catalogue::demo(rates);
+    let (rates, catalogue) = crate::catalogue::demo(rates, cleis_core::now());
     let _ = crate::billing::write(s, rates);
     let _ = crate::billing::write(s, catalogue);
     // Reelin (D-50) : statuts, bases et coefficients ; les coûts par jour en découlent.

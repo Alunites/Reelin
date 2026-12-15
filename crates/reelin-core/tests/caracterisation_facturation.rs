@@ -1246,7 +1246,7 @@ fn formats(r: &mut String) {
         ("contact.billing", serde_json::to_value(&cb).unwrap()),
     ];
     for (sorte, v) in &valeurs {
-        writeln!(r, "{sorte}: {v}").unwrap();
+        writeln!(r, "{sorte}: {}", canon(v)).unwrap();
     }
     // Relu puis réécrit : identique.
     assert_eq!(
@@ -1295,7 +1295,12 @@ fn formats(r: &mut String) {
     // L'espace par défaut est un identifiant neuf (UUIDv7) : fixé ici pour comparer.
     let mut vide = serde_json::from_str::<Settings>("{}").unwrap();
     vide.space = SpaceId(u(0));
-    writeln!(r, "bset {{}} -> {}", serde_json::to_value(vide).unwrap()).unwrap();
+    writeln!(
+        r,
+        "bset {{}} -> {}",
+        canon(&serde_json::to_value(vide).unwrap())
+    )
+    .unwrap();
     writeln!(
         r,
         "line {{t:activity}} -> {:?}",
@@ -1309,6 +1314,26 @@ fn formats(r: &mut String) {
         serde_json::from_str::<Line>(r#"{"kind":{"t":"autre"}}"#).is_err()
     )
     .unwrap();
+}
+
+/// JSON aux clés triées, quel que soit l'ordre que garde `serde_json` (l'option
+/// `preserve_order`, tirée par une autre crate de l'espace de travail, change l'ordre).
+fn canon(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Object(m) => {
+            let mut cles: Vec<&String> = m.keys().collect();
+            cles.sort();
+            let champs: Vec<String> = cles
+                .into_iter()
+                .map(|k| format!("{}:{}", serde_json::Value::String(k.clone()), canon(&m[k])))
+                .collect();
+            format!("{{{}}}", champs.join(","))
+        }
+        serde_json::Value::Array(a) => {
+            format!("[{}]", a.iter().map(canon).collect::<Vec<_>>().join(","))
+        }
+        autre => autre.to_string(),
+    }
 }
 
 fn rapport() -> String {

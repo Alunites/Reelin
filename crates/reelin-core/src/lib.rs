@@ -3,6 +3,9 @@
 //! un espace de l'organisation (D-08, D-31).
 
 pub mod base;
+pub mod catalogue;
+pub mod commandes;
+pub mod couts;
 pub mod demo;
 pub mod facturation;
 pub mod ids;
@@ -10,7 +13,9 @@ pub mod jours;
 pub mod model;
 pub mod money;
 pub mod numerotation;
+pub mod pilotage;
 pub mod rules;
+pub mod texte;
 
 pub use base::Base;
 pub use model::*;

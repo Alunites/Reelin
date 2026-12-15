@@ -1776,10 +1776,10 @@ pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -
         let dossier = match page {
             Some(p) => format!(
                 "{} · {}",
-                b::project_no(s, p)
+                b::project_no(s, p.c())
                     .map(|n| n.to_string())
                     .unwrap_or_default(),
-                b::project_name(s, Some(p))
+                b::project_name(s, Some(p.c()))
             ),
             None => "—".into(),
         };
@@ -1791,7 +1791,7 @@ pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -
                         if let Some(s) = this.session() {
                             s.billing.ui.proj_tab = ProjTab::Orders;
                         }
-                        this.bill_go(View::Project(p), cx);
+                        this.bill_go(View::Project(p.c()), cx);
                     }
                 }))
                 .child(cell(

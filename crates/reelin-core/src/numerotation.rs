@@ -451,10 +451,8 @@ mod tests {
             modifie: 2,
         };
         let v = serde_json::to_value(&e).unwrap();
-        assert_eq!(
-            v.to_string(),
-            r#"{"cle":"f","compteur":"avoir-2027","cree":1,"facture":"00000000-0000-0000-0000-000000000005","id":"f","jour":20000,"modifie":2,"numero":3,"orphelins":[4],"piece":"avoir","plancher":3,"space":"00000000-0000-0000-0000-000000000001","tentatives":2}"#
-        );
+        let attendu: serde_json::Value = serde_json::from_str(r#"{"cle":"f","compteur":"avoir-2027","cree":1,"facture":"00000000-0000-0000-0000-000000000005","id":"f","jour":20000,"modifie":2,"numero":3,"orphelins":[4],"piece":"avoir","plancher":3,"space":"00000000-0000-0000-0000-000000000001","tentatives":2}"#).unwrap();
+        assert_eq!(v, attendu);
         assert_eq!(serde_json::from_value::<Emission>(v).unwrap(), e);
         assert!(serde_json::from_str::<Emission>("{}").unwrap().en_attente());
     }

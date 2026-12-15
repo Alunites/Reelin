@@ -286,7 +286,7 @@ pub fn couts_personnes(s: &Session) -> crate::couts::CoutsPersonnes {
         .next()
         .cloned()
         .unwrap_or(crate::couts::CoutsPersonnes {
-            space: a,
+            space: a.r(),
             ..Default::default()
         })
 }

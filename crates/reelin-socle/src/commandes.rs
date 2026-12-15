@@ -6,84 +6,11 @@
 use crate::app::{CleisApp, Session};
 use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
+use cleis_core::PageId;
 use cleis_core::contact::Contact;
-use cleis_core::{ContactId, PageId};
 use reelin_core::facturation::DocId;
-use serde::{Deserialize, Serialize};
 
-pub const SORTE: &str = "r.order";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Statut {
-    #[default]
-    Brouillon,
-    Envoyee,
-    Confirmee,
-    Recue,
-    /// Rapprochée de sa facture d'achat.
-    Facturee,
-    Annulee,
-}
-
-impl Statut {
-    pub fn libelle(self) -> &'static str {
-        match self {
-            Statut::Brouillon => "Brouillon",
-            Statut::Envoyee => "Envoyée",
-            Statut::Confirmee => "Confirmée",
-            Statut::Recue => "Reçue",
-            Statut::Facturee => "Facturée",
-            Statut::Annulee => "Annulée",
-        }
-    }
-
-    /// L'étape suivante d'un clic ; facturée ne vient que du rapprochement.
-    pub fn suivant(self) -> Statut {
-        match self {
-            Statut::Brouillon => Statut::Envoyee,
-            Statut::Envoyee => Statut::Confirmee,
-            Statut::Confirmee => Statut::Recue,
-            s => s,
-        }
-    }
-
-    /// Encore à payer : compte dans les coûts engagés du dossier.
-    pub fn engagee(self) -> bool {
-        matches!(self, Statut::Envoyee | Statut::Confirmee | Statut::Recue)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Commande {
-    pub id: String,
-    pub space: cleis_core::SpaceId,
-    /// `BC-AAAA-NNNN`, suite par année ; jamais redonné.
-    pub numero: String,
-    pub projet: Option<PageId>,
-    pub fournisseur: Option<ContactId>,
-    pub fournisseur_nom: String,
-    pub objet: String,
-    /// Montant hors taxes, en centimes.
-    pub ht: i64,
-    /// Taux de TVA en points de base (2 000 = 20 %).
-    pub tva: u32,
-    /// Jour de la commande et livraison attendue (jours depuis 1970).
-    pub date: i64,
-    pub livraison: Option<i64>,
-    pub statut: Statut,
-    /// La facture d'achat qui la solde.
-    pub achat: Option<DocId>,
-    pub cree: i64,
-    pub modifie: i64,
-}
-
-impl Commande {
-    pub fn ttc(&self) -> i64 {
-        self.ht + self.ht * self.tva as i64 / 10_000
-    }
-}
+pub use reelin_core::commandes::*;
 
 fn maintenant() -> i64 {
     std::time::SystemTime::now()
@@ -96,44 +23,14 @@ fn aujourdhui() -> i64 {
     maintenant() / 86_400_000
 }
 
-fn annee(jour: i64) -> i32 {
-    use chrono::Datelike;
-    chrono::DateTime::from_timestamp(jour * 86_400, 0)
-        .map(|d| d.year())
-        .unwrap_or(2026)
-}
-
-/// Le numéro suivant de l'année de `jour` parmi `existantes`.
-pub fn prochain_numero(existantes: &[Commande], jour: i64) -> String {
-    let a = annee(jour);
-    let prefixe = format!("BC-{a}-");
-    let n = existantes
-        .iter()
-        .filter_map(|c| c.numero.strip_prefix(&prefixe)?.parse::<u32>().ok())
-        .max()
-        .unwrap_or(0);
-    format!("{prefixe}{:04}", n + 1)
-}
-
 /// Les commandes d'un dossier, les plus récentes d'abord.
 pub fn du_dossier(s: &Session, projet: PageId) -> Vec<&Commande> {
-    let mut v: Vec<_> = s
-        .billing
-        .orders
-        .iter()
-        .filter(|c| c.projet == Some(projet))
-        .collect();
-    v.sort_by(|a, b| b.numero.cmp(&a.numero));
-    v
+    reelin_core::commandes::du_dossier(&s.billing.orders, projet.r())
 }
 
-/// Coûts engagés d'un dossier : commandes passées, pas encore facturées (HT, centimes).
+/// Coûts engagés d'un dossier (HT, centimes).
 pub fn engage(s: &Session, projet: PageId) -> i64 {
-    du_dossier(s, projet)
-        .into_iter()
-        .filter(|c| c.statut.engagee())
-        .map(|c| c.ht)
-        .sum()
+    reelin_core::commandes::engage(&s.billing.orders, projet.r())
 }
 
 /// Lit les commandes du coffre.
@@ -143,7 +40,7 @@ pub fn charger(s: &mut Session) {
 
 fn ecrire(s: &mut Session, c: Commande) -> Result<(), String> {
     s.vault
-        .put_reelin(SORTE, &c.id, c.space, c.modifie, &c)
+        .put_reelin(SORTE, &c.id, c.space.c(), c.modifie, &c)
         .map_err(|e| e.to_string())?;
     match s.billing.orders.iter_mut().find(|x| x.id == c.id) {
         Some(x) => *x = c,
@@ -172,7 +69,7 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
     match champ {
         "fournisseur" => {
             c.fournisseur_nom = v.to_owned();
-            c.fournisseur = contact_nomme(s, v).map(|x| x.id);
+            c.fournisseur = (contact_nomme(s, v).map(|x| x.id)).r();
         }
         "objet" => c.objet = v.to_owned(),
         "ht" => {
@@ -193,9 +90,9 @@ impl CleisApp {
         let quand = maintenant();
         let c = Commande {
             id: uuid::Uuid::now_v7().to_string(),
-            space,
+            space: space.r(),
             numero: prochain_numero(&s.billing.orders, jour),
-            projet: Some(projet),
+            projet: Some(projet.r()),
             tva: b::settings(s).vat_rate,
             date: jour,
             cree: quand,
@@ -230,7 +127,7 @@ impl CleisApp {
         };
         let deja: Vec<DocId> = s.billing.orders.iter().filter_map(|o| o.achat).collect();
         let meme = |p: &reelin_core::facturation::Purchase| match (c.fournisseur, p.supplier) {
-            (Some(a), Some(b)) => a == b.c(),
+            (Some(a), Some(b)) => a == b,
             _ => {
                 cleis_core::text::fold(&p.supplier_name)
                     == cleis_core::text::fold(&c.fournisseur_nom)
@@ -247,40 +144,5 @@ impl CleisApp {
         c.modifie = maintenant();
         ecrire(s, c)?;
         Ok(achat.1)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numeros_par_annee() {
-        // 1er janvier 2027 : jour 20 819.
-        let j2026 = 20_800;
-        let j2027 = 20_819;
-        let mut v = vec![];
-        let n1 = prochain_numero(&v, j2026);
-        assert_eq!(n1, "BC-2026-0001");
-        v.push(Commande {
-            numero: n1,
-            ..Default::default()
-        });
-        assert_eq!(prochain_numero(&v, j2026), "BC-2026-0002");
-        assert_eq!(prochain_numero(&v, j2027), "BC-2027-0001");
-    }
-
-    #[test]
-    fn etapes_et_montants() {
-        assert_eq!(Statut::Brouillon.suivant(), Statut::Envoyee);
-        assert_eq!(Statut::Recue.suivant(), Statut::Recue);
-        assert_eq!(Statut::Facturee.suivant(), Statut::Facturee);
-        assert!(Statut::Confirmee.engagee() && !Statut::Facturee.engagee());
-        let c = Commande {
-            ht: 100_000,
-            tva: 2_000,
-            ..Default::default()
-        };
-        assert_eq!(c.ttc(), 120_000);
     }
 }

@@ -1954,7 +1954,7 @@ impl CleisApp {
                         r.space.c(),
                     ));
                     b::write(s, r)?;
-                    ws.push(b::was::<Catalogue>(s, "main", c.space));
+                    ws.push(b::was::<Catalogue>(s, "main", c.space.c()));
                     b::write(s, c)
                 },
                 "Nouvelle activité",
@@ -2143,7 +2143,7 @@ impl CleisApp {
                         r.space.c(),
                     ));
                     b::write(s, r)?;
-                    ws.push(b::was::<Catalogue>(s, "main", c.space));
+                    ws.push(b::was::<Catalogue>(s, "main", c.space.c()));
                     b::write(s, c)
                 },
                 "Copie d'une activité",
@@ -2223,7 +2223,7 @@ impl CleisApp {
                         r.space.c(),
                     ));
                     b::write(s, r)?;
-                    ws.push(b::was::<Catalogue>(s, "main", c.space));
+                    ws.push(b::was::<Catalogue>(s, "main", c.space.c()));
                     b::write(s, c)
                 },
                 &nom,
