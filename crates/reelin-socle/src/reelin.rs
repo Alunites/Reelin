@@ -82,12 +82,11 @@ impl CleisApp {
         client: ContactId,
         titre: &str,
         premier: u32,
+        numero: Option<u32>,
         cx: &mut Context<Self>,
     ) -> Option<(PageId, u32)> {
+        let table = self.reelin_table_id()?;
         let s = self.session()?;
-        let table = crate::billing::projects(s)
-            .iter()
-            .find_map(|p| s.library.nodes.get(&p.page)?.meta.parent)?;
         let space = s.library.nodes.get(&table)?.space;
         let moi = crate::screens::library::me(s, space);
         let mut values = vec![("client".to_owned(), Cell::Contact(client))];
@@ -102,6 +101,11 @@ impl CleisApp {
             Some(Cell::Number(n)) => *n as u32,
             _ => 0,
         };
+        // Numéro donné par le compteur du serveur (D-55) : il remplace celui de la table.
+        if let Some(n) = numero {
+            self.set_cell(row, "no", Some(Cell::Number(f64::from(n))), cx);
+            return Some((row, n));
+        }
         let no = if no < premier {
             self.set_cell(row, "no", Some(Cell::Number(premier as f64)), cx);
             premier
@@ -127,9 +131,162 @@ pub fn plus_haut_numero(app: &mut CleisApp) -> Option<u32> {
 /// Le dossier de contacts propre à Reelin, jamais montré dans Cleis (D-04, D-38).
 pub const DOSSIER_PROSPECTION: &str = "Prospection";
 
+/// La marque des espaces de Reelin dans une organisation (D-55, `SpaceInfo::app`).
+pub const APP: &str = "reelin";
+
+/// L'espace des fiches de Reelin (pistes, marques, dossiers, réglages…) dans une organisation.
+pub const ESPACE_FICHES: &str = "Reelin";
+
 impl CleisApp {
-    /// Le dossier de contacts « Prospection », créé s'il manque.
-    pub fn reelin_prospection(&mut self) -> Option<cleis_core::SpaceId> {
+    /// Vrai coffre membre d'une organisation (pas le bac à sable, dont l'organisation est
+    /// inventée en mémoire).
+    pub fn reelin_en_organisation(&mut self) -> bool {
+        !self.demo && self.session().is_some_and(|s| s.org.is_some())
+    }
+
+    /// Un espace de Reelin de l'organisation montrée (D-55), créé s'il manque. Un membre qui
+    /// n'a pas encore reçu celui d'un autre en crée un à lui : le partage passe par Réglages ›
+    /// Espaces, en attendant les rôles (D-28).
+    pub fn reelin_espace_org(
+        &mut self,
+        nom: &str,
+        contacts: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<cleis_core::SpaceId> {
+        let s = self.session()?;
+        let cle = s.org.as_ref()?.m.key();
+        let trouve = s.vault.spaces().ok()?.into_iter().find(|sp| {
+            sp.app.as_deref() == Some(APP)
+                && sp.name == nom
+                && sp.for_contacts == contacts
+                && s.org_of(sp.id).is_some_and(|o| o.m.key() == cle)
+        });
+        if let Some(sp) = trouve {
+            return Some(sp.id);
+        }
+        // En cours de création (pas encore listé par le serveur) : le même.
+        if let Some(id) = s.org.as_ref().and_then(|o| {
+            o.making
+                .iter()
+                .find(|id| o.names.get(id).is_some_and(|n| n == nom))
+                .copied()
+        }) {
+            return Some(id);
+        }
+        self.org_new_reelin_space(nom, contacts, cx)
+    }
+
+    /// La table des projets où vont les nouveaux dossiers : celle d'un projet existant, sinon une
+    /// table de projets encore vide (organisation neuve).
+    pub fn reelin_table_id(&mut self) -> Option<PageId> {
+        let s = self.session()?;
+        crate::billing::projects(s)
+            .iter()
+            .find_map(|p| s.library.nodes.get(&p.page)?.meta.parent)
+            .or_else(|| {
+                s.library
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| {
+                        n.meta.projects
+                            && n.meta.kind == cleis_core::library::NodeKind::Table
+                            && n.meta.trashed.is_none()
+                            && !n.meta.template
+                            && (s.org.is_none() || crate::billing::of_shown(s, n.space))
+                    })
+                    .map(|(id, _)| *id)
+            })
+    }
+
+    /// La table des projets où vivent les dossiers (D-55) : celle de l'organisation s'il y en a
+    /// une ; sinon une table de projets est faite dans un espace de sa Bibliothèque (créé s'il
+    /// le faut). Rend vrai quand une table existe ou vient d'être faite.
+    pub fn reelin_table_projets(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let a_une = self.reelin_table_id().is_some();
+        let Some(s) = self.session() else {
+            return false;
+        };
+        if a_une {
+            return true;
+        }
+        let en_org = s.org.is_some();
+        let espace = if en_org {
+            s.spaces
+                .iter()
+                .find(|sp| {
+                    sp.kind == cleis_store::SpaceKind::Organization
+                        && !sp.for_contacts
+                        && !sp.billing
+                        && !sp.admin
+                        && !sp.calendar
+                        && sp.app.is_none()
+                })
+                .map(|sp| sp.id)
+        } else {
+            Some(s.vault.home_space())
+        };
+        let espace = match espace {
+            Some(e) => e,
+            None => match self.org_new_library_space("Projets", cx) {
+                Some(e) => e,
+                None => return false,
+            },
+        };
+        self.create_from_template(
+            espace,
+            None,
+            cleis_core::templates::Template::ProjectTable,
+            window,
+            cx,
+        );
+        true
+    }
+
+    /// Où écrire les fiches de Reelin : l'espace « Reelin » de l'organisation, sinon l'espace
+    /// personnel du coffre (bac à sable, coffre sans organisation).
+    pub fn reelin_espace_fiches(&mut self, cx: &mut Context<Self>) -> Option<cleis_core::SpaceId> {
+        if self.reelin_en_organisation() {
+            return self.reelin_espace_org(ESPACE_FICHES, false, cx);
+        }
+        Some(self.session()?.vault.home_space())
+    }
+
+    /// Le compteur de numéros tenu par le serveur (D-05, D-55) : `fait` reçoit la valeur, au
+    /// moins `plancher`, jamais donnée deux fois. Rend faux sans organisation joignable (le
+    /// numéro se calcule alors sur ce poste).
+    pub fn reelin_numero_serveur(
+        &mut self,
+        nom: &str,
+        plancher: i64,
+        fait: impl FnOnce(&mut CleisApp, Result<i64, String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.reelin_en_organisation() || self.org_conn().is_none() {
+            return false;
+        }
+        let req = cleis_core::org::NextNumber {
+            name: nom.to_owned(),
+            floor: plancher,
+        };
+        self.org_request::<_, cleis_core::org::NumberReply>(
+            "/v1/counter",
+            req,
+            move |app, r, cx| fait(app, r.map(|n| n.value), cx),
+            cx,
+        );
+        true
+    }
+
+    /// Le dossier de contacts « Prospection », créé s'il manque : dans l'organisation (espace de
+    /// Reelin) pour le vrai coffre, dans le coffre pour le bac à sable.
+    pub fn reelin_prospection(&mut self, cx: &mut Context<Self>) -> Option<cleis_core::SpaceId> {
+        if self.reelin_en_organisation() {
+            return self.reelin_espace_org(DOSSIER_PROSPECTION, true, cx);
+        }
         let s = self.session()?;
         if let Some(sp) = s
             .spaces
@@ -162,11 +319,14 @@ impl CleisApp {
         let autres: Vec<_> = s
             .spaces
             .iter()
-            .filter(|sp| sp.for_contacts && sp.name != DOSSIER_PROSPECTION)
+            .filter(|sp| sp.for_contacts && sp.name != DOSSIER_PROSPECTION && sp.app.is_none())
             .collect();
         autres
             .iter()
             .find(|sp| sp.name == "Clients")
+            .or(autres
+                .iter()
+                .find(|sp| sp.kind == cleis_store::SpaceKind::Organization))
             .or(autres.first())
             .map(|sp| sp.id)
     }

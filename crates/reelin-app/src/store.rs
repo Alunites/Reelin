@@ -101,12 +101,16 @@ pub fn ecrire(
         return Ok(0);
     }
     let prospection = app
-        .reelin_prospection()
+        .reelin_prospection(cx)
         .ok_or_else(|| anyhow::anyhow!("dossier Prospection introuvable"))?;
+    // D-55 : l'espace « Reelin » de l'organisation pour le vrai coffre ; le coffre lui-même pour
+    // le bac à sable.
+    let space = app
+        .reelin_espace_fiches(cx)
+        .ok_or_else(|| anyhow::anyhow!("espace des fiches introuvable"))?;
     let s = app
         .session()
         .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
-    let space = s.vault.home_space();
     let notes = ecrire_fiches(&s.vault, space, base)?;
     let w = crate::contacts::preparer(base, &notes, &s.contacts, prospection);
     let n = notes.len();

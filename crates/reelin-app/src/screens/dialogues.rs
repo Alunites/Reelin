@@ -235,7 +235,9 @@ pub fn render(
                 .child(kit::label(t, "Marque"))
                 .child(choix_marque(app, t, marque.clone(), cx))
                 .when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)))
-                .child(pied(t, cx, &action, |this, _, cx| this.creer_dossier(cx)));
+                .child(pied(t, cx, &action, |this, window, cx| {
+                    this.creer_dossier(window, cx)
+                }));
             let mut tete = div().flex().items_center().gap(px(10.));
             if let Some(n) = numero {
                 tete = tete
@@ -523,6 +525,20 @@ fn choix_marque(
     cx: &mut Context<ReelinApp>,
 ) -> Div {
     let mut r = div().flex().flex_wrap().gap(px(6.));
+    // Une organisation neuve n'a pas encore de marque (D-55) : on la crée dans les Réglages.
+    if app.base.marques.is_empty() {
+        return r.child(
+            clic(
+                crate::app::bouton("cm-ajouter", t, BtnKind::Default, "Ajouter une marque"),
+                cx,
+                |this, window, cx| {
+                    this.dialogue = None;
+                    this.ouvrir_page_reglages(crate::screens::reglages::MARQUES, window, cx);
+                },
+            )
+            .tooltip(ui::tip("Réglages › Marques")),
+        );
+    }
     for m in app.base.marques.values() {
         let on = actuelle.as_deref() == Some(m.id.as_str());
         let id = m.id.clone();

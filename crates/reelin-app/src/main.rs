@@ -27,6 +27,7 @@ fn main() {
         selection: value("--open"),
         menu: value("--menu"),
         theme: value("--theme").map(|_| mode),
+        lieu: flag("--reel").then_some(reelin_app::entreprise::Lieu::Reel),
     };
     let win = value("--size").and_then(|v| {
         let (w, h) = v.split_once('x')?;

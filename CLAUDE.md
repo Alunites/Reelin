@@ -40,8 +40,9 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 ## Construire, essayer, capturer
 
 - `outils/preparer-cleis.sh` : copie de Cleis figée dans `vendor/cleis` (à lancer une fois, et après chaque changement de commit).
-- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 87 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
-- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|exercice|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
+- `cargo test -p reelin-core -p reelin-app` (et `-p reelin-socle --lib`, 89 essais ; `reelin-core` 9) ; `cargo clippy -p reelin-core -p reelin-app --all-targets` ; `cargo fmt --all`.
+- `cargo run -p reelin-app -- --demo` : coffres de démonstration neufs. `--reel` : le vrai coffre (à mot de passe) de ce poste. Options : `--tab journee|prospection|contacts|dossiers|ventes|achats|pilotage`, `--menu nouvelle-piste|coller|reglages|entreprises|exercice|catalogue|catalogue-tournage|catalogue-fiche|couts`, `--theme light`.
+- Essai du vrai coffre contre un serveur local (données fictives, jamais le NAS) : `cargo build -p seamline-server`, puis `target/debug/seamline-server init --data /tmp/sl --org "Exemple Studio" --listen 127.0.0.1:8443` (donne le code d'invitation) et `run --data /tmp/sl --listen 127.0.0.1:8443` ; Reelin lancé avec `--reel` et un `HOME` (et `XDG_CONFIG_HOME`, `XDG_DATA_HOME`) à part.
 - `outils/captures.sh` (Xvfb, ImageMagick, mesa-vulkan-drivers ; paquets GPUI comme la CI de Cleis) : captures dans `target/captures/`.
 - Versions : workflow `Release` lancé à la main (`gh workflow run release.yml`) : image disque Mac (Apple silicon) et `.exe` Windows dans une version GitHub en **brouillon**, que le propriétaire publie ; les apps installées la proposent alors. Le workflow `Version` ne fait que des « Artifacts » d'essai. `outils/mac.sh` construit sur un Mac (app sans avertissement de Gatekeeper).
 - Première construction complète dans la session : une quarantaine de minutes (2 cœurs). Le disque se remplit vite (binaires de débogage) : `cargo clean -p reelin-app -p reelin-socle -p reelin-core` quand il manque de place.
@@ -88,9 +89,15 @@ Fait le 15/12 (version 0.6.2) :
 - Catalogue : supprimer une activité jamais employée (`catalogue::utilisee`) ; sinon l'archiver.
 - Jeu d'essai de la facturation en français (titres des projets, lignes, paiements, achats) ; projets d'exemple rattachés à une marque dans le bac à sable ; démonstration (`--demo`) toujours sur un coffre neuf.
 
+Fait le 15/12 (version 0.7.0, décision privée D-55) :
+- Passage sur Seamline `v0.5.0` et Cleis 0.4.8 (socle fusionné, contacts sans type, métiers ; plus de correctif de Cleis).
+- Deux entreprises sur un poste (`entreprise.rs`, fichier `entreprise.txt`) : le bac à sable (coffre au mot de passe fixe) et le vrai coffre (`reelin.cleis`, à mot de passe), qui rejoint l'organisation par l'accueil de Cleis (adresse du serveur, code d'invitation). Changer d'entreprise relance Reelin (Réglages › Entreprises et connexions ; badge en haut à gauche quand le coffre est fermé). Le bac à sable ne reçoit jamais les clés d'une vraie organisation.
+- Vrai coffre : accueil et ouverture de Cleis dessinés dans la scène (`CleisApp::embedded`, sans seconde barre de titre), dialogues de la session posés par Reelin (`main::reelin_dialogs` : clé de récupération, organisation, dossiers, PIN), rien d'inventé (ni jeu d'essai, ni marques) ; prénom pris du compte de l'organisation.
+- Dans une organisation : fiches de Reelin dans l'espace « Reelin » et contacts de prospection dans « Prospection », espaces marqués `app = "reelin"` (Cleis ne les montre pas), donnés d'abord à qui les crée (`reelin_espace_org`) ; numéro de dossier tiré du compteur du serveur (`/v1/counter`, nom `dossier`, plancher : premier numéro ou plus haut + 1 ; sans réponse, pas de dossier) ; table des projets faite si l'organisation n'en a pas (`reelin_table_projets`).
+
 Suite :
 1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).
-2. Branchement au serveur de test : la session ouvre l'organisation ; espaces Prospection, Facturation, Coûts.
+2. Branchement : fait pour la session, les espaces Reelin et Prospection, le compteur des dossiers. Restent : numéros des devis et factures par le compteur du serveur, espace des coûts, entreprise d'essai sur le serveur (voie C, Seamline à plusieurs entreprises), robot.
 3. Rôles et droits (D-28) : page Administration, onglets et actions par rôle, données par espace.
 4. Retrait du socle de ce qui ne sert pas (coffre de mots de passe, bibliothèque, agenda) ; jeu fictif de la facturation en français.
 5. Retours du propriétaire rangés par onglet dans la mémoire privée.

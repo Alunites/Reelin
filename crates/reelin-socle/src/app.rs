@@ -1050,6 +1050,9 @@ pub enum Phase {
 pub struct CleisApp {
     pub path: PathBuf,
     pub phase: Phase,
+    /// Reelin (D-55) : dessinée dans la fenêtre de Reelin, qui a sa barre de titre ; l'accueil et
+    /// l'ouverture du coffre n'en posent pas une seconde.
+    pub embedded: bool,
     /// Sign in with GitHub under way (mockup 37n), whatever the phase.
     pub github: Option<crate::screens::github::GitHubSignIn>,
     /// Signed in on the first launch with no vault on the account (mockup 37r): the vault made
@@ -1220,6 +1223,7 @@ impl CleisApp {
         let mut app = Self {
             path,
             phase: Phase::Unlock(first),
+            embedded: false,
             forced_mode,
             wheel_field: None,
             ax_needed: cfg!(target_os = "macos"),
@@ -2531,7 +2535,9 @@ impl Render for CleisApp {
             .flex_col()
             // Opaque even when the theme lets a picture through (mockup 73g): none is drawn here.
             .bg(gpui_kit::Hsla { a: 1., ..t.chrome })
-            .child(crate::ui::title_bar(&t, window, gpui_kit::div()))
+            .when(!self.embedded, |d| {
+                d.child(crate::ui::title_bar(&t, window, gpui_kit::div()))
+            })
             .child(gpui_kit::div().flex_1().min_h_0().child(screen))
             .when_some(gh, |d, dlg| d.relative().child(dlg))
             .into_any_element()

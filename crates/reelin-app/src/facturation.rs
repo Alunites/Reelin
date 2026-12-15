@@ -119,6 +119,76 @@ pub fn ouvrir<V: 'static>(
     Ok(app)
 }
 
+/// Le vrai coffre de ce poste (D-55) : à mot de passe, il rejoint l'organisation sur le serveur
+/// Seamline. Premier lancement : l'écran d'accueil de Cleis, l'option « organisation » choisie
+/// (mot de passe du coffre, adresse du serveur et code d'invitation) ; ensuite : l'écran
+/// d'ouverture. Ni données fictives, ni raccourcis du système, ni remplissage.
+pub fn ouvrir_reel<V: 'static>(
+    forced: Option<reelin_socle::theme::Mode>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> anyhow::Result<Entity<CleisApp>> {
+    let path = crate::entreprise::chemin_reel();
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let existe = path.exists();
+    let app = cx.new(|cx| {
+        let mut app = CleisApp::new(path, forced, window, cx);
+        app.embedded = true;
+        app.nom_reel = true;
+        app.no_shortcuts = true;
+        app.autofill.dry_run = Some(vec![]);
+        // Les mises à jour sont celles de Reelin.
+        app.update.enabled = false;
+        reelin_socle::i18n::set_language("fr");
+        if existe {
+            app.show_unlock(window, cx);
+        } else {
+            app.show_welcome(window, cx);
+            app.welcome_choose(reelin_socle::screens::welcome::Start::Org, window, cx);
+        }
+        app
+    });
+    Ok(app)
+}
+
+/// À l'ouverture du vrai coffre : l'anglais des préférences de Cleis remplacé par le français,
+/// le violet de la charte tant qu'aucune couleur n'est choisie, l'onglet de la facturation.
+pub fn apres_ouverture_reelle(app: &mut CleisApp, cx: &mut Context<CleisApp>) {
+    reelin_socle::i18n::set_language("fr");
+    if let Some(s) = app.session() {
+        s.prefs.language = "fr".into();
+        s.tab = Tab::Billing;
+    }
+    app.load_library();
+    app.update_prefs(
+        |p| {
+            if p.accent.is_none() {
+                p.accent = Some("#494a6a".into());
+            }
+            p.language = "fr".into();
+        },
+        cx,
+    );
+}
+
+/// Les dialogues de la session (clé de récupération, organisation, dossiers, PIN), posés par
+/// Reelin au-dessus de sa scène (D-55).
+pub fn dialogues(
+    cleis: &Entity<CleisApp>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) -> Vec<AnyElement> {
+    cleis.update(cx, |app, cx| {
+        let t = app.tokens(cx).clone();
+        match app.session() {
+            Some(s) => reelin_socle::screens::main::reelin_dialogs(s, &t, window, cx),
+            None => vec![],
+        }
+    })
+}
+
 /// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
 pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
     cleis.update(cx, |app, cx| {

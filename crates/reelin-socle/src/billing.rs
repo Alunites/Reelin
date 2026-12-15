@@ -138,7 +138,7 @@ fn org_key(s: &Session) -> Option<String> {
     s.org.as_ref().map(|o| o.m.key())
 }
 
-fn of_shown(s: &Session, space: SpaceId) -> bool {
+pub fn of_shown(s: &Session, space: SpaceId) -> bool {
     let shown = org_key(s);
     shown.is_some() && s.org_of(space).map(|o| o.m.key()) == shown
 }

@@ -159,38 +159,106 @@ fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
         .child(connexion("ent-sage", "Comptabilité", "Fichiers", "export d'écritures, à importer dans un dossier d'essai"))
         .child(connexion("ent-paie", "Paie", "Fichiers", "export de la paie, jeu fictif"))
         .child(div().pt(px(6.)).child(reinitialiser(reinit, t, cx)));
-    let gris = |el: Div| el.opacity(0.5);
-    let ajout = ui::section(t)
-        .child(ui::section_title(t, "Ajouter une entreprise"))
-        .child(
-            div()
-                .id("ent-rejoindre")
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(gris(
-                    div()
-                        .flex_1()
-                        .h(px(30.))
-                        .px(px(10.))
-                        .rounded(RADIUS_MD)
-                        .border_1()
-                        .border_color(t.line)
-                        .flex()
-                        .items_center()
-                        .text_color(t.text_faint)
-                        .child("Adresse du serveur"),
+    // D-55 : le vrai coffre de ce poste (à mot de passe), qui rejoint l'organisation sur le
+    // serveur ; changer d'entreprise relance Reelin.
+    let reel = app.lieu == crate::entreprise::Lieu::Reel;
+    let coffre_reel = crate::entreprise::coffre_reel_existe();
+    let ajout = if reel {
+        let (nom, adresse) = app
+            .cleis
+            .as_ref()
+            .and_then(|c| match &c.read(cx).phase {
+                reelin_socle::app::Phase::Main(s) => s
+                    .org
+                    .as_ref()
+                    .map(|o| (o.m.name.clone(), o.m.address.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| ("Mon coffre".into(), String::new()));
+        ui::section(t)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(div().font_weight(ui::W_STRONG).child(nom))
+                            .child(kit::faint(t, "Vraies données, sur le serveur · active")),
+                    )
+                    .child(
+                        clic(
+                            crate::app::bouton(
+                                "ent-essai",
+                                t,
+                                BtnKind::Default,
+                                "Ouvrir le bac à sable",
+                            ),
+                            cx,
+                            |this, _, cx| {
+                                this.changer_entreprise(crate::entreprise::Lieu::Essai, cx)
+                            },
+                        )
+                        .tooltip(ui::tip("Reelin redémarre sur le bac à sable")),
+                    ),
+            )
+            .when(!adresse.is_empty(), |d| {
+                d.child(ligne(
+                    "ent-serveur",
+                    "Serveur",
+                    div().child(adresse),
+                    "Le serveur Seamline de l'organisation, par le réseau du bureau ou le VPN",
                 ))
-                .child(gris(div().child(crate::app::bouton(
-                    "ent-microsoft",
-                    t,
-                    BtnKind::Primary,
-                    "Se connecter avec Microsoft",
-                ))))
-                .tooltip(ui::tip(
-                    "Prévu : rejoindre l'entreprise sur le serveur commun, par le VPN de l'agence et votre compte Microsoft 365",
-                )),
-        );
+            })
+    } else {
+        ui::section(t)
+            .child(ui::section_title(t, "Ajouter une entreprise"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(div().font_weight(ui::W_STRONG).child(if coffre_reel {
+                                "Mon coffre"
+                            } else {
+                                "Rejoindre l'organisation"
+                            }))
+                            .child(kit::faint(
+                                t,
+                                if coffre_reel {
+                                    "Vos vraies données, sur ce poste et le serveur"
+                                } else {
+                                    "Adresse du serveur et code d'invitation"
+                                },
+                            )),
+                    )
+                    .child(
+                        clic(
+                            crate::app::bouton(
+                                "ent-rejoindre",
+                                t,
+                                BtnKind::Primary,
+                                if coffre_reel { "Ouvrir" } else { "Ajouter une entreprise" },
+                            ),
+                            cx,
+                            |this, _, cx| this.changer_entreprise(crate::entreprise::Lieu::Reel, cx),
+                        )
+                        .tooltip(ui::tip(if coffre_reel {
+                            "Reelin redémarre sur votre coffre"
+                        } else {
+                            "Reelin redémarre : mot de passe de votre coffre, puis l'adresse du serveur et le code d'invitation donnés par un administrateur dans Cleis"
+                        })),
+                    ),
+            )
+    };
     let beta = crate::store::lire_canal_beta();
     let canal = reelin_socle::ui::slide_seg(
         "ent-canal",
@@ -244,7 +312,7 @@ fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
         .flex_col()
         .gap(px(16.))
         .child(ui::page_heading(ENTREPRISES))
-        .child(essai)
+        .when(!reel, |d| d.child(essai))
         .child(ajout)
         .child(versions)
 }

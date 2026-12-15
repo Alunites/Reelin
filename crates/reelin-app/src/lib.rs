@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod contacts;
+pub mod entreprise;
 pub mod export;
 pub mod facturation;
 pub mod import;

@@ -15,6 +15,9 @@ pub struct Ouverture {
     pub menu: Option<String>,
     /// Thème imposé par la ligne de commande (captures) ; sinon celui des Réglages.
     pub theme: Option<reelin_socle::theme::Mode>,
+    /// L'entreprise imposée (`--reel` : le vrai coffre, pour les essais) ; sinon celle choisie
+    /// la dernière fois sur ce poste.
+    pub lieu: Option<crate::entreprise::Lieu>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +185,10 @@ pub struct ReelinApp {
     pub base: Base,
     /// Démonstration : coffre neuf et jetable.
     pub demo: bool,
+    /// L'entreprise ouverte : bac à sable ou vrai coffre (D-55).
+    pub lieu: crate::entreprise::Lieu,
+    /// Les fiches de Reelin lues du coffre ouvert.
+    pub charge: bool,
     /// Pour ne relire les contacts de Cleis que lorsqu'ils changent.
     pub empreinte_contacts: (usize, i64),
     pub onglet: Onglet,
@@ -258,65 +265,29 @@ impl ReelinApp {
                 }
             }),
         );
-        // Un seul coffre : celui de la session de Cleis (D-38). Fiches de Reelin et contacts y
-        // sont lus ; au premier lancement, le jeu fictif y est écrit.
-        let cleis = match crate::facturation::ouvrir(o.demo, o.theme, window, cx) {
+        // Un seul coffre : celui de la session de Cleis (D-38). Bac à sable : le coffre d'essai,
+        // jeu fictif écrit au premier lancement. Vrai coffre (D-55) : rien n'est lu avant son
+        // ouverture par la personne (écran d'accueil ou d'ouverture de Cleis).
+        let lieu = if o.demo {
+            crate::entreprise::Lieu::Essai
+        } else {
+            o.lieu.unwrap_or_else(crate::entreprise::lire)
+        };
+        let ouvert = match lieu {
+            crate::entreprise::Lieu::Essai => {
+                crate::facturation::ouvrir(o.demo, o.theme, window, cx)
+            }
+            crate::entreprise::Lieu::Reel => crate::facturation::ouvrir_reel(o.theme, window, cx),
+        };
+        let cleis = match ouvert {
             Ok(c) => {
-                let lu = c.update(cx, |app, cx| {
-                    let s = app
-                        .session()
-                        .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
-                    let vide = crate::store::charger(&s.vault, &s.contacts, &mut base)?;
-                    let projets = reelin_socle::billing::projects(s);
-                    if vide {
-                        reelin_core::demo::remplir(&mut base, maintenant());
-                        crate::pilotage::objectifs_fictifs(&mut base, maintenant());
-                        crate::store::ecrire(app, &mut base, cx)?;
-                    }
-                    // Bac à sable : le jeu d'essai à votre nom et à la date du jour.
-                    let mut change = reelin_core::demo::rafraichir(&mut base, maintenant());
-                    // Les projets d'exemple de la facturation reçoivent une marque (colonne
-                    // Marque, Pilotage par marque).
-                    let marques: Vec<String> = base.marques.keys().cloned().collect();
-                    if !marques.is_empty() {
-                        for (i, p) in projets.iter().enumerate() {
-                            let id = p.page.to_string();
-                            if base.dossiers.contains_key(&id) {
-                                continue;
-                            }
-                            let d = reelin_core::Dossier {
-                                id: id.clone(),
-                                numero: p.no.trim().parse().unwrap_or(0),
-                                titre: p.name.clone(),
-                                marque: Some(marques[i % marques.len()].clone()),
-                                responsable: base.moi.clone(),
-                                probabilite: 50,
-                                ..Default::default()
-                            };
-                            if base.ouvrir_dossier(d, None, maintenant()).is_ok()
-                                && let Some(mut d) = base.dossiers.get(&id).cloned()
-                            {
-                                d.etape = if p.done {
-                                    reelin_core::Etape::Paye
-                                } else {
-                                    reelin_core::Etape::Production
-                                };
-                                let _ = base.modifier_dossier(d, maintenant());
-                                change = true;
-                            }
-                        }
-                    }
-                    if change {
-                        crate::store::ecrire(app, &mut base, cx)?;
-                    }
-                    anyhow::Ok(())
-                });
-                if let Err(e) = lu {
-                    erreur_store = Some(format!("Coffre : {e}"));
-                }
                 // Un contact changé dans l'onglet Contacts (écran de Cleis) revient dans les
-                // pistes.
+                // pistes ; le vrai coffre ouvert, ses fiches sont lues.
                 subs.push(cx.observe(&c, |this, c, cx| {
+                    if !this.charge && matches!(c.read(cx).phase, reelin_socle::app::Phase::Main(_))
+                    {
+                        this.charger_session(cx);
+                    }
                     if let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase {
                         let e = crate::contacts::empreinte(&s.contacts);
                         if e != this.empreinte_contacts {
@@ -330,8 +301,10 @@ impl ReelinApp {
             }
             Err(e) => {
                 erreur_store = Some(format!("Coffre : {e}"));
-                reelin_core::demo::remplir(&mut base, maintenant());
-                base.prendre_a_ecrire();
+                if lieu == crate::entreprise::Lieu::Essai {
+                    reelin_core::demo::remplir(&mut base, maintenant());
+                    base.prendre_a_ecrire();
+                }
                 None
             }
         };
@@ -345,6 +318,8 @@ impl ReelinApp {
         let mut app = ReelinApp {
             base,
             demo: o.demo,
+            lieu,
+            charge: false,
             empreinte_contacts,
             onglet: o
                 .onglet
@@ -374,6 +349,11 @@ impl ReelinApp {
             dlg_geste: None,
             _subs: subs,
         };
+        if let Some(c) = app.cleis.clone()
+            && matches!(c.read(cx).phase, reelin_socle::app::Phase::Main(_))
+        {
+            app.charger_session(cx);
+        }
         app.vue_facturation(cx);
         if !o.demo {
             app.verifier_versions(cx);
@@ -469,7 +449,7 @@ impl ReelinApp {
                 if let Some(Dialogue::NouveauDossier { titre, .. }) = &app.dialogue {
                     titre.update(cx, |s, cx| s.set_value("Campagne de printemps", window, cx));
                 }
-                app.creer_dossier(cx);
+                app.creer_dossier(window, cx);
             }
             // Essai de bout en bout des commandes : trois commandes dans un dossier, l'une
             // rapprochée de sa facture d'achat.
@@ -528,7 +508,7 @@ impl ReelinApp {
                 if let Some(Dialogue::NouveauDossier { titre, .. }) = &app.dialogue {
                     titre.update(cx, |s, cx| s.set_value("Campagne de printemps", window, cx));
                 }
-                app.creer_dossier(cx);
+                app.creer_dossier(window, cx);
                 app.ecrire(cx);
                 app.onglet = Onglet::Contacts;
                 if let Some(c) = app.cleis.clone() {
@@ -705,6 +685,138 @@ impl ReelinApp {
     }
 
     /// L'onglet choisi ouvre la vue correspondante de la facturation de Cleis.
+    /// Le vrai coffre pas encore ouvert : écran d'accueil ou d'ouverture, sans onglets.
+    pub fn coffre_ferme(&self, cx: &gpui_kit::App) -> bool {
+        self.cleis
+            .as_ref()
+            .is_some_and(|c| !matches!(c.read(cx).phase, reelin_socle::app::Phase::Main(_)))
+    }
+
+    /// Le nom montré en haut à gauche : le bac à sable, l'organisation du vrai coffre, ou
+    /// « Mon coffre » sans organisation.
+    pub fn nom_entreprise(&self, cx: &gpui_kit::App) -> String {
+        match self.lieu {
+            crate::entreprise::Lieu::Essai if self.cleis.is_some() => "Bac à sable".into(),
+            crate::entreprise::Lieu::Essai => "Sans coffre".into(),
+            crate::entreprise::Lieu::Reel => self
+                .cleis
+                .as_ref()
+                .and_then(|c| match &c.read(cx).phase {
+                    reelin_socle::app::Phase::Main(s) => s.org.as_ref().map(|o| o.m.name.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "Mon coffre".into()),
+        }
+    }
+
+    /// Change d'entreprise : le choix est gardé sur ce poste, puis Reelin redémarre.
+    pub fn changer_entreprise(&mut self, lieu: crate::entreprise::Lieu, cx: &mut Context<Self>) {
+        self.ecrire(cx);
+        match crate::entreprise::ecrire(lieu) {
+            Ok(()) => cx.restart(),
+            Err(e) => {
+                self.toast = Some(format!("Changement impossible : {e}"));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Lit les fiches de Reelin et les contacts du coffre ouvert. Bac à sable : jeu fictif au
+    /// premier lancement, recalé à la date du jour, projets d'exemple rattachés à une marque.
+    /// Vrai coffre : ce qu'il contient, rien d'inventé.
+    pub fn charger_session(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.cleis.clone() else {
+            return;
+        };
+        self.charge = true;
+        let essai = self.lieu == crate::entreprise::Lieu::Essai;
+        let mut base = Base {
+            moi: self.base.moi.clone(),
+            ..Default::default()
+        };
+        let lu = c.update(cx, |app, cx| {
+            if !essai {
+                crate::facturation::apres_ouverture_reelle(app, cx);
+            }
+            let s = app
+                .session()
+                .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+            // Vrai coffre : le prénom vient du compte de l'organisation, tant qu'aucun n'est choisi
+            // dans Réglages › Mon profil.
+            if !essai
+                && crate::store::lire_moi().is_none()
+                && let Some(prenom) = s
+                    .org
+                    .as_ref()
+                    .and_then(|o| o.state.as_ref())
+                    .and_then(|st| st.me.name.split_whitespace().next().map(str::to_owned))
+            {
+                base.moi = prenom.clone();
+                crate::store::ecrire_moi(&prenom);
+            }
+            let vide = crate::store::charger(&s.vault, &s.contacts, &mut base)?;
+            if !essai {
+                return anyhow::Ok(());
+            }
+            let projets = reelin_socle::billing::projects(s);
+            if vide {
+                reelin_core::demo::remplir(&mut base, maintenant());
+                crate::pilotage::objectifs_fictifs(&mut base, maintenant());
+                crate::store::ecrire(app, &mut base, cx)?;
+            }
+            // Bac à sable : le jeu d'essai à votre nom et à la date du jour.
+            let mut change = reelin_core::demo::rafraichir(&mut base, maintenant());
+            // Les projets d'exemple de la facturation reçoivent une marque (colonne Marque,
+            // Pilotage par marque).
+            let marques: Vec<String> = base.marques.keys().cloned().collect();
+            if !marques.is_empty() {
+                for (i, p) in projets.iter().enumerate() {
+                    let id = p.page.to_string();
+                    if base.dossiers.contains_key(&id) {
+                        continue;
+                    }
+                    let d = reelin_core::Dossier {
+                        id: id.clone(),
+                        numero: p.no.trim().parse().unwrap_or(0),
+                        titre: p.name.clone(),
+                        marque: Some(marques[i % marques.len()].clone()),
+                        responsable: base.moi.clone(),
+                        probabilite: 50,
+                        ..Default::default()
+                    };
+                    if base.ouvrir_dossier(d, None, maintenant()).is_ok()
+                        && let Some(mut d) = base.dossiers.get(&id).cloned()
+                    {
+                        d.etape = if p.done {
+                            reelin_core::Etape::Paye
+                        } else {
+                            reelin_core::Etape::Production
+                        };
+                        let _ = base.modifier_dossier(d, maintenant());
+                        change = true;
+                    }
+                }
+            }
+            if change {
+                crate::store::ecrire(app, &mut base, cx)?;
+            }
+            anyhow::Ok(())
+        });
+        match lu {
+            Ok(()) => {
+                self.base = base;
+                self.erreur_store = None;
+            }
+            Err(e) => self.erreur_store = Some(format!("Coffre : {e}")),
+        }
+        self.empreinte_contacts = match &c.read(cx).phase {
+            reelin_socle::app::Phase::Main(s) => crate::contacts::empreinte(&s.contacts),
+            _ => Default::default(),
+        };
+        self.vue_facturation(cx);
+        cx.notify();
+    }
+
     pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
         use reelin_socle::screens::billing::{Pick, View};
         let v = match self.onglet {
@@ -920,7 +1032,14 @@ impl ReelinApp {
             get("email"),
             get("linkedin"),
         );
-        let Some(marque) = marque.clone() else { return };
+        let Some(marque) = marque.clone() else {
+            if let Some(Dialogue::NouvellePiste { erreur, .. }) = &mut self.dialogue {
+                *erreur =
+                    Some("Choisissez la marque (Réglages › Marques s'il n'y en a pas).".into());
+            }
+            cx.notify();
+            return;
+        };
         let quand = maintenant();
         let res: Result<String, Refus> = (|| {
             if nom.is_empty() {
@@ -1106,7 +1225,20 @@ impl ReelinApp {
         v
     }
 
-    pub fn creer_dossier(&mut self, cx: &mut Context<Self>) {
+    pub fn creer_dossier(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Vrai coffre (D-55) : une organisation neuve n'a pas encore de table des projets ;
+        // Reelin la fait avant le premier dossier.
+        if self.lieu == crate::entreprise::Lieu::Reel
+            && let Some(c) = self.cleis.clone()
+        {
+            c.update(cx, |app, cx| app.reelin_table_projets(window, cx));
+        }
+        self.creer_dossier_avec(None, cx);
+    }
+
+    /// `recu` : la réponse du compteur du serveur (vrai coffre, D-55) ; `None` la première fois.
+    /// Sans réponse du serveur, le dossier attend son numéro (D-05) : rien n'est créé.
+    fn creer_dossier_avec(&mut self, recu: Option<Result<i64, String>>, cx: &mut Context<Self>) {
         let Some(Dialogue::NouveauDossier {
             client,
             titre,
@@ -1136,13 +1268,56 @@ impl ReelinApp {
             return erreur(self, "La facturation n'est pas ouverte.");
         };
         let premier = self.base.reglages.premier_dossier;
+        let numero = match recu {
+            Some(Ok(n)) => u32::try_from(n).ok(),
+            Some(Err(e)) => {
+                return erreur(
+                    self,
+                    &format!("Le serveur n'a pas donné de numéro ({e}). Réessayez."),
+                );
+            }
+            None if self.lieu == crate::entreprise::Lieu::Reel => {
+                // Pas de numéro tiré pour rien : la table des projets d'abord.
+                if cleis.update(cx, |a, _| a.reelin_table_id().is_none()) {
+                    return erreur(
+                        self,
+                        "Le dossier n'a pas pu être créé (table des projets introuvable).",
+                    );
+                }
+                // Le numéro vient du compteur du serveur, jamais deux fois le même (D-05).
+                let moi = cx.entity().downgrade();
+                let demande = cleis.update(cx, |app, cx| {
+                    let plancher = i64::from(premier).max(
+                        reelin_socle::reelin::plus_haut_numero(app)
+                            .map(|n| i64::from(n) + 1)
+                            .unwrap_or(0),
+                    );
+                    app.reelin_numero_serveur(
+                        "dossier",
+                        plancher,
+                        move |_, r, cx| {
+                            cx.defer(move |cx| {
+                                let _ =
+                                    moi.update(cx, |this, cx| this.creer_dossier_avec(Some(r), cx));
+                            });
+                        },
+                        cx,
+                    )
+                });
+                if demande {
+                    return;
+                }
+                None
+            }
+            None => None,
+        };
         let t = titre.clone();
         let fait = cleis.update(cx, |app, cx| {
             let id = match &client {
                 ChoixClient::Facturation(id, _) => Some(*id),
                 ChoixClient::Prospection(nom) => app.reelin_client(nom),
             }?;
-            app.reelin_new_dossier(id, &t, premier, cx)
+            app.reelin_new_dossier(id, &t, premier, numero, cx)
         });
         let Some((page, numero)) = fait else {
             return erreur(
@@ -1460,10 +1635,22 @@ impl Render for ReelinApp {
         }
         let mut t = tokens(cx).clone();
         // Bac à sable (D-47) : un cadre jaune permanent autour de la scène.
-        if self.cleis.is_some() {
+        if self.lieu == crate::entreprise::Lieu::Essai && self.cleis.is_some() {
             t.stage_line = t.warning_text.opacity(0.6);
         }
-        let page: gpui_kit::AnyElement = if self.reglages.is_some() {
+        // Vrai coffre pas encore ouvert (D-55) : l'écran d'accueil ou d'ouverture de Cleis.
+        let ferme = self
+            .cleis
+            .clone()
+            .filter(|c| !matches!(c.read(cx).phase, reelin_socle::app::Phase::Main(_)));
+        // Les dialogues de la session (clé de récupération, organisation…), au-dessus de tout.
+        let dialogues_session = match (&ferme, self.cleis.clone()) {
+            (None, Some(c)) => crate::facturation::dialogues(&c, window, cx),
+            _ => vec![],
+        };
+        let page: gpui_kit::AnyElement = if let Some(c) = ferme {
+            div().size_full().child(c).into_any_element()
+        } else if self.reglages.is_some() {
             crate::screens::reglages::render(self, &t, window, cx)
         } else {
             match self.onglet {
@@ -1575,6 +1762,9 @@ impl Render for ReelinApp {
             )
             .child(ui::title_bar(&t, window, topbar(self, &t, cx)))
             .when_some(dialogue, |d, dlg| d.relative().child(dlg))
+            .when(!dialogues_session.is_empty(), |d| {
+                d.relative().children(dialogues_session)
+            })
     }
 }
 
@@ -1582,7 +1772,9 @@ impl Render for ReelinApp {
 /// n'apparaît qu'à partir de deux entreprises), un badge TEST ; un clic ouvre « Entreprises et
 /// connexions ».
 fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
-    let essai = app.cleis.is_some();
+    let essai = app.lieu == crate::entreprise::Lieu::Essai && app.cleis.is_some();
+    let ferme = app.coffre_ferme(cx);
+    let nom = app.nom_entreprise(cx);
     div()
         .id("entreprise")
         .no_drag()
@@ -1620,15 +1812,23 @@ fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl 
                 .text_size(TEXT_SM)
                 .font_weight(W_MEDIUM)
                 .text_color(t.text)
-                .child(if essai { "Bac à sable" } else { "Sans coffre" }),
+                .child(nom),
         )
         .tooltip(ui::tip(if essai {
             "Entreprise d'essai : données fictives, rien ne part vers l'extérieur"
+        } else if ferme {
+            "Revenir au bac à sable (Reelin redémarre)"
+        } else if app.lieu == crate::entreprise::Lieu::Reel {
+            "Vos vraies données, sur le serveur de l'organisation"
         } else {
             "Le coffre n'a pas pu être ouvert"
         }))
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.ouvrir_entreprises(window, cx);
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if ferme {
+                this.changer_entreprise(crate::entreprise::Lieu::Essai, cx);
+            } else {
+                this.ouvrir_entreprises(window, cx);
+            }
         }))
 }
 
@@ -1670,7 +1870,12 @@ fn marque(t: &Tokens) -> Div {
 
 fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mut nav = div().flex().items_end().h_full().gap(px(2.));
+    // Vrai coffre fermé : ni onglets ni réglages tant qu'il n'est pas ouvert.
+    let ferme = app.coffre_ferme(cx);
     for o in Onglet::TOUS {
+        if ferme {
+            break;
+        }
         let active = app.onglet == o && app.reglages.is_none();
         let base = div()
             .id(SharedString::from(format!("tab-{o:?}")))
@@ -1746,26 +1951,28 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
         .gap(px(6.))
         .pr(px(8.))
         .when_some(version, |d, b| d.child(b))
-        .child(
-            div()
-                .id("reglages")
-                .no_drag()
-                .tooltip(ui::tip("Réglages"))
-                .child(
-                    ui::icon_button("reglages-btn", t, "gear", false)
-                        .when(app.reglages.is_some(), |d| d.bg(t.accent_soft)),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if this.reglages.is_some() {
-                        this.reglages = None;
-                        this.vue_facturation(cx);
-                    } else {
-                        this.garder_message(cx);
-                        this.dialogue_reglages(window, cx);
-                    }
-                    cx.notify();
-                })),
-        )
+        .when(!ferme, |d| {
+            d.child(
+                div()
+                    .id("reglages")
+                    .no_drag()
+                    .tooltip(ui::tip("Réglages"))
+                    .child(
+                        ui::icon_button("reglages-btn", t, "gear", false)
+                            .when(app.reglages.is_some(), |d| d.bg(t.accent_soft)),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.reglages.is_some() {
+                            this.reglages = None;
+                            this.vue_facturation(cx);
+                        } else {
+                            this.garder_message(cx);
+                            this.dialogue_reglages(window, cx);
+                        }
+                        cx.notify();
+                    })),
+            )
+        })
         .child(
             div()
                 .id("moi")

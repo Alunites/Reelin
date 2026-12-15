@@ -3104,6 +3104,7 @@ impl CleisApp {
             (for_contacts, false, false),
             false,
             (true, false, false),
+            None,
             cx,
         )
     }
@@ -3118,6 +3119,7 @@ impl CleisApp {
             (false, false, false),
             false,
             (false, false, true),
+            None,
             cx,
         )
     }
@@ -3132,6 +3134,7 @@ impl CleisApp {
             (false, false, false),
             false,
             (false, true, false),
+            None,
             cx,
         )
     }
@@ -3209,7 +3212,51 @@ impl CleisApp {
         show: bool,
         cx: &mut Context<Self>,
     ) -> Option<SpaceId> {
-        self.org_create_space_for(name, mode, reserved, kind, show, (false, false, false), cx)
+        self.org_create_space_for(
+            name,
+            mode,
+            reserved,
+            kind,
+            show,
+            (false, false, false),
+            None,
+            cx,
+        )
+    }
+
+    /// Reelin (D-55) : un espace de la Bibliothèque de l'organisation (partagé avec Cleis), pour
+    /// la table des projets quand l'organisation n'en a pas ; donné d'abord à qui le crée.
+    pub fn org_new_library_space(&mut self, name: &str, cx: &mut Context<Self>) -> Option<SpaceId> {
+        self.org_create_space_for(
+            name.into(),
+            SpaceMode::EndToEnd,
+            false,
+            (false, false, false),
+            false,
+            (false, false, false),
+            None,
+            cx,
+        )
+    }
+
+    /// Reelin (D-55) : un espace de Reelin dans l'organisation montrée (`app = "reelin"`, que
+    /// Cleis ne liste nulle part), de bout en bout, donné d'abord à qui le crée.
+    pub fn org_new_reelin_space(
+        &mut self,
+        name: &str,
+        for_contacts: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<SpaceId> {
+        self.org_create_space_for(
+            name.into(),
+            SpaceMode::EndToEnd,
+            false,
+            (for_contacts, false, false),
+            false,
+            (false, false, false),
+            Some(crate::reelin::APP),
+            cx,
+        )
     }
 
     /// `all`: the key wrapped for every member right away; `admin`: the admins' space.
@@ -3222,6 +3269,7 @@ impl CleisApp {
         (for_contacts, unfiled, calendar): (bool, bool, bool),
         show: bool,
         (all, admin, billing): (bool, bool, bool),
+        app: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Option<SpaceId> {
         // A reserved space is end-to-end (D-61).
@@ -3243,13 +3291,15 @@ impl CleisApp {
             calendar,
             admin,
             billing,
-            app: None,
+            app: app.map(str::to_owned),
         };
         // "Uncategorized" and the calendar are everyone's: the key wrapped for each member
         // right away.
         // 10/12/2026: every contacts folder too (not a reserved one).
         let everyone: Vec<(MemberId, [u8; 32])> =
-            if unfiled || calendar || all || (for_contacts && !reserved) {
+            // Reelin (D-55) : un espace de Reelin n'est donné qu'à qui le crée ; les autres le
+            // reçoivent par Réglages › Espaces.
+            if unfiled || calendar || all || (for_contacts && !reserved && app.is_none()) {
                 st.members
                     .iter()
                     .filter(|m| !m.revoked && m.id != st.me.id)

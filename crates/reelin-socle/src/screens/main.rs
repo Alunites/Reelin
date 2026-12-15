@@ -3948,3 +3948,36 @@ pub fn top_name(s: &Session) -> String {
         }
     }
 }
+
+/// Reelin (D-55) : les dialogues de la session que la vue principale de Cleis pose au-dessus de
+/// tout, pour Reelin qui dessine ses propres écrans : confirmation, sécurité (clé de
+/// récupération du coffre créé), organisation (invitations, espaces, accès), dossiers, PIN.
+pub fn reelin_dialogs(
+    s: &Session,
+    t: &Tokens,
+    window: &mut Window,
+    cx: &mut Context<CleisApp>,
+) -> Vec<gpui_kit::AnyElement> {
+    let mut out: Vec<gpui_kit::AnyElement> = vec![];
+    if let Some(c) = s.confirm.as_ref() {
+        out.push(
+            crate::ui::dialog_in("dlg-confirm", super::trash::dialog(c, t, cx)).into_any_element(),
+        );
+    }
+    if let Some(dlg) = s.security.dialog.as_ref() {
+        out.push(
+            crate::ui::dialog_in("dlg-security", super::security::dialog(s, dlg, t, cx))
+                .into_any_element(),
+        );
+    }
+    if let Some(dlg) = super::org::dialog(s, t, cx) {
+        out.push(crate::ui::dialog_in("dlg-org", dlg).into_any_element());
+    }
+    if let Some(dlg) = super::folders::dialog(s, t, cx) {
+        out.push(crate::ui::dialog_in("dlg-folder", dlg).into_any_element());
+    }
+    if let Some(dlg) = super::pin::setup_dialog(s, t, window, cx) {
+        out.push(dlg.into_any_element());
+    }
+    out
+}
