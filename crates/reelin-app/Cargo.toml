@@ -33,3 +33,11 @@ workspace = true
 
 [build-dependencies]
 embed-resource = "3"
+
+# Essai de la numérotation contre un vrai serveur Seamline (D-57, A6).
+[dev-dependencies]
+seamline-server.workspace = true
+seamline-net.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
+uuid.workspace = true
+serde.workspace = true

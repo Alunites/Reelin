@@ -42,6 +42,7 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 
 - `reelin_core::numerotation` : `compteur` (`facture-2027`, `avoir-2027`), `plancher` (plus haut pris + 1), `Emission` (fiche `r.emission`), `preparer`, `numeroter`, `supprimable`, `annulable`, `manquants` ; 6 essais (deux temps, reprise, double numéro noté orphelin, avoirs dans leur série, trous, format).
 - Socle, dans une organisation : émission enregistrée puis numéro demandé (`/v1/counter` avec `key`), facture écrite avec son émission en un pas ; coupure : émission en attente, reprise à l'ouverture de la facturation (`bill_reprendre_emissions`) ou au clic suivant ; suppression d'une facture en cours de numérotation refusée ; Ctrl+Z refusé pour un pas qui remettrait en brouillon une facture émise. Bac à sable : chemin inchangé (`bill_issue_local`).
+- Essai contre un vrai serveur (`crates/reelin-app/tests/numerotation_serveur.rs`, `seamline-server` lancé sur 127.0.0.1, données fictives) : trois factures à la suite (0001 à 0003), avoir dans sa série, plancher repris d'une série commencée ailleurs (13), vingt émissions simultanées depuis trois postes (0004 à 0023, ni trou ni doublon), serveur arrêté puis relancé (émission en attente reprise au jour d'origine, 0024), réponse perdue (le serveur actuel donne le numéro suivant : trou détecté par `manquants`, numéro de trop noté orphelin). Les postes concurrents partagent la session d'un membre (un code d'invitation ne sert qu'une fois). Non couvert : le passage par l'interface (`bill_issue`), à vérifier à la main dans l'app.
 - Limite tant que Seamline ne connaît pas la clé : une réponse perdue ou deux postes qui émettent la même facture au même moment laissent un numéro sans facture. Le premier cas se voit par `manquants`, le second est noté sur l'émission (`orphelins`). Proposition à valider : clé facultative dans `NextNumber` côté serveur (ajout seul, sans effet pour Cleis).
 
 ## Garde-fous
@@ -58,6 +59,5 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 
 ## Prochaines actions
 
-1. Essai réel de l'émission contre un `seamline-server` local (deux postes, coupure simulée).
-2. Devis et commandes par le compteur du serveur.
+1. Devis et commandes par le compteur du serveur.
 3. Étape 5 (logique pure de catalogue, coûts, commandes, pilotage vers le moteur ; adaptateur), puis 6.
