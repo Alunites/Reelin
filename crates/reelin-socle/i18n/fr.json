@@ -3778,5 +3778,8 @@
   "No one": "Personne",
   "Save (Enter)": "Enregistrer (Entrée)",
   "Show them in Contacts": "Les montrer dans Contacts",
-  "Companies": "Entreprises"
+  "Companies": "Entreprises",
+  "Invoice not numbered yet: the server does not answer": "Facture pas encore numérotée : le serveur ne répond pas",
+  "Invoice not numbered yet: {}": "Facture pas encore numérotée : {}",
+  "The invoice is being numbered": "La facture est en cours de numérotation"
 }

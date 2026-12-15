@@ -536,6 +536,8 @@ impl CleisApp {
     pub fn bill_go(&mut self, v: View, cx: &mut Context<Self>) {
         // The projects are the Library's.
         self.load_library();
+        // Émissions de factures restées en attente (D-57, A6).
+        self.bill_reprendre_emissions(cx);
         if let Some(s) = self.session() {
             s.tab = Tab::Billing;
             let ui = &mut s.billing.ui;

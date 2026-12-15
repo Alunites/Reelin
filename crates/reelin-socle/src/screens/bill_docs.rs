@@ -74,6 +74,10 @@ pub fn delete_doc(s: &mut Session, id: DocId) -> Result<(), String> {
         if i.issued() {
             return Err(tr("An issued invoice is corrected by a credit note").to_owned());
         }
+        // Son numéro est peut-être déjà donné par le serveur (D-57, A6).
+        if !reelin_core::numerotation::supprimable(i, b::emission(s, id)) {
+            return Err(tr("The invoice is being numbered").to_owned());
+        }
         let what = crate::trf!("Invoice {}", i.number);
         s.billing.ui.invoice = None;
         return b::remove::<Invoice>(s, &id.to_string(), sp, &what);
@@ -372,8 +376,192 @@ impl CleisApp {
         self.bill_go(View::Invoices, cx);
     }
 
-    /// Issues a draft invoice: numbered in sequence, locked (70d).
+    /// Issues a draft invoice: numbered in sequence, locked (70d). Dans une organisation, le
+    /// numéro vient du compteur du serveur, en deux temps (D-57, A6) : l'émission est notée,
+    /// puis le numéro demandé ; une coupure laisse l'émission en attente, reprise ensuite.
     pub fn bill_issue(&mut self, id: DocId, cx: &mut Context<Self>) {
+        if !self.reelin_en_organisation() {
+            self.bill_issue_local(id, cx);
+            return;
+        }
+        let today = super::agenda::today();
+        let mut suite = None;
+        self.billing_do(cx, |s| {
+            let Some(inv) = b::invoice(s, id).cloned() else {
+                return Ok(());
+            };
+            if inv.issued() {
+                return Ok(());
+            }
+            if inv.lines.iter().all(|l| l.amount() == 0) {
+                return Err(tr("The invoice has no amount").to_owned());
+            }
+            let st = b::settings(s);
+            let deja = b::emission(s, id).cloned();
+            let e = reelin_core::numerotation::preparer(
+                &inv,
+                &st,
+                today,
+                cleis_core::now(),
+                b::invoices(s),
+                deja.as_ref(),
+            )
+            .map_err(|r| r.to_string())?;
+            if deja.is_none() {
+                b::ecrire_emission(s, e.clone())?;
+            }
+            suite = Some(e);
+            Ok(())
+        });
+        if let Some(e) = suite {
+            match e.numero {
+                // Numéro déjà reçu, facture pas encore écrite : on finit.
+                Some(n) => self.bill_finir_emission(e, n, cx),
+                None => self.bill_demander_numero(e, cx),
+            }
+        }
+    }
+
+    /// Demande au serveur le numéro d'une émission, avec sa clé (la même à chaque tentative).
+    pub fn bill_demander_numero(
+        &mut self,
+        e: reelin_core::numerotation::Emission,
+        cx: &mut Context<Self>,
+    ) {
+        #[derive(serde::Serialize)]
+        struct Demande {
+            name: String,
+            floor: i64,
+            /// Clé de reprise : un serveur qui la connaît rend le même numéro ; les autres
+            /// l'ignorent (champ inconnu).
+            key: String,
+        }
+        if self.org_conn().is_none() {
+            self.toast(
+                tr("Invoice not numbered yet: the server does not answer"),
+                cx,
+            );
+            return;
+        }
+        let req = Demande {
+            name: e.compteur.clone(),
+            floor: e.plancher,
+            key: e.cle.clone(),
+        };
+        self.org_request::<_, cleis_core::org::NumberReply>(
+            "/v1/counter",
+            req,
+            move |app, r, cx| match r {
+                Ok(n) if n.value > 0 && n.value <= i64::from(u32::MAX) => {
+                    app.bill_finir_emission(e, n.value as u32, cx)
+                }
+                Ok(_) => app.toast(
+                    tr("Invoice not numbered yet: the server does not answer"),
+                    cx,
+                ),
+                Err(m) => {
+                    if let Some(s) = app.session() {
+                        let _ = b::ecrire_emission(s, e.tentative(cleis_core::now()));
+                    }
+                    app.toast(crate::trf!("Invoice not numbered yet: {}", m), cx);
+                    app.billing_saved(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Le numéro reçu : la facture est émise (numéro, date de l'émission, échéance), son
+    /// émission notée, les achats refacturés marqués. Si la facture a été émise entre-temps
+    /// ailleurs, le numéro reçu est noté comme orphelin.
+    pub fn bill_finir_emission(
+        &mut self,
+        e: reelin_core::numerotation::Emission,
+        n: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.billing_do(cx, |s| {
+            let now = cleis_core::now();
+            let e = e.tentative(now).avec_numero(n, now);
+            let Some(mut inv) = b::invoice(s, e.facture).cloned() else {
+                return b::ecrire_emission(s, e);
+            };
+            if inv.issued() {
+                return b::ecrire_emission(s, e);
+            }
+            // The client as it is now, kept with the invoice.
+            if let Some(c) = inv.client.contact {
+                let keep = (
+                    inv.client.person.clone(),
+                    inv.client.person_email.clone(),
+                    inv.client.purchase_order.clone(),
+                );
+                inv.client = b::party_of(s, Some(c.c()));
+                (
+                    inv.client.person,
+                    inv.client.person_email,
+                    inv.client.purchase_order,
+                ) = keep;
+            }
+            let st = b::settings(s);
+            let numero = e.numero.unwrap_or(n);
+            let mut inv = reelin_core::numerotation::numeroter(&inv, &st, &e, numero, now)
+                .map_err(|r| r.to_string())?;
+            let id = inv.id;
+            let what = crate::trf!("Invoice {}", inv.number);
+            let rebilled: Vec<DocId> = inv
+                .lines
+                .iter()
+                .filter_map(|l| match l.kind {
+                    LineKind::Purchase(Some(p)) => Some(p),
+                    _ => None,
+                })
+                .collect();
+            inv.rebilled = rebilled.clone();
+            b::save_all(
+                s,
+                |s, ws| {
+                    for p in &rebilled {
+                        if let Some(mut pu) = b::purchase(s, *p).cloned() {
+                            pu.rebilled_on = Some(id);
+                            b::also(s, ws, pu)?;
+                        }
+                    }
+                    b::also(s, ws, inv)?;
+                    b::also(s, ws, e)
+                },
+                &what,
+            )
+        });
+    }
+
+    /// Reprend les émissions restées en attente (réseau coupé, app fermée), une fois par
+    /// ouverture de la facturation.
+    pub fn bill_reprendre_emissions(&mut self, cx: &mut Context<Self>) {
+        if !self.reelin_en_organisation() {
+            return;
+        }
+        let Some(s) = self.session() else { return };
+        if std::mem::replace(&mut s.billing.repris, true) {
+            return;
+        }
+        let attente: Vec<reelin_core::numerotation::Emission> = s
+            .billing
+            .emissions
+            .iter()
+            .filter(|e| b::invoice(s, e.facture).is_some_and(|i| !i.issued()))
+            .cloned()
+            .collect();
+        for e in attente {
+            match e.numero {
+                Some(n) => self.bill_finir_emission(e, n, cx),
+                None => self.bill_demander_numero(e, cx),
+            }
+        }
+    }
+
+    /// Bac à sable (un seul poste) : numéro calculé ici, comme avant (70d).
+    fn bill_issue_local(&mut self, id: DocId, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| {
             let Some(mut inv) = b::invoice(s, id).cloned() else {
                 return Ok(());

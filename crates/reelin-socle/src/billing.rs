@@ -30,6 +30,10 @@ pub struct Billing {
     pub catalogue: Vec<crate::catalogue::Catalogue>,
     /// Reelin : statuts, bases et coefficients du coût des personnes (D-50).
     pub couts: Vec<crate::couts::CoutsPersonnes>,
+    /// Reelin : les émissions de factures commencées (D-57, A6).
+    pub emissions: Vec<reelin_core::numerotation::Emission>,
+    /// Les émissions en attente ont été reprises depuis l'ouverture.
+    pub repris: bool,
     /// Ctrl+Z in the Billing tab: the records as they were before each change.
     pub undo: Vec<Step>,
     pub redo: Vec<Step>,
@@ -101,6 +105,38 @@ rec!(crate::catalogue::Catalogue, "r.catalog", catalogue, |_r| {
 rec!(crate::couts::CoutsPersonnes, "r.costs", couts, |_r| "main"
     .into());
 
+impl Rec for reelin_core::numerotation::Emission {
+    const KIND: &'static str = "r.emission";
+    fn key(&self) -> String {
+        self.id.clone()
+    }
+    fn space(&self) -> SpaceId {
+        self.space.c()
+    }
+    fn touch(&mut self, at: i64) {
+        self.modifie = at;
+    }
+    fn list(b: &Billing) -> &Vec<Self> {
+        &b.emissions
+    }
+    fn list_mut(b: &mut Billing) -> &mut Vec<Self> {
+        &mut b.emissions
+    }
+}
+
+/// Enregistre une émission sans pas d'annulation (elle ne s'annule pas).
+pub fn ecrire_emission(
+    s: &mut Session,
+    e: reelin_core::numerotation::Emission,
+) -> Result<(), String> {
+    write(s, e)
+}
+
+/// L'émission commencée d'une facture (D-57, A6).
+pub fn emission(s: &Session, facture: DocId) -> Option<&reelin_core::numerotation::Emission> {
+    in_space::<reelin_core::numerotation::Emission>(s, space(s)).find(|e| e.facture == facture)
+}
+
 fn load<R: Rec>(s: &mut Session) {
     let v: Vec<R> = s.vault.bills(R::KIND).unwrap_or_default();
     *R::list_mut(&mut s.billing) = v;
@@ -128,6 +164,7 @@ pub fn reload(s: &mut Session) {
     load::<ProjectBill>(s);
     load::<crate::catalogue::Catalogue>(s);
     load::<crate::couts::CoutsPersonnes>(s);
+    load::<reelin_core::numerotation::Emission>(s);
     crate::commandes::charger(s);
 }
 
@@ -692,6 +729,10 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "bproj" => put_back::<ProjectBill>(s, w),
         "r.catalog" => put_back::<crate::catalogue::Catalogue>(s, w),
         "r.costs" => put_back::<crate::couts::CoutsPersonnes>(s, w),
+        // Une émission commencée reste : son numéro est peut-être donné (D-57, A6).
+        "r.emission" => Ok(was::<reelin_core::numerotation::Emission>(
+            s, &w.id, w.space,
+        )),
         "contact" => put_back_contact(s, w),
         k => Err(format!("unknown kind {k}")),
     }
@@ -776,6 +817,31 @@ impl CleisApp {
             what: step.what.clone(),
             records: vec![],
         };
+        // Une facture émise ne revient pas en brouillon (numérotation continue, D-57) : le pas
+        // entier est refusé, rien n'est remis.
+        let bloque = step.records.iter().any(|w| {
+            w.kind == "binvoice" && {
+                let avant: Option<Invoice> = w
+                    .before
+                    .as_deref()
+                    .and_then(|j| serde_json::from_str(j).ok());
+                let id = w.id.parse().ok();
+                let actuelle = id.and_then(|id| invoice(s, id));
+                !reelin_core::numerotation::annulable(actuelle, avant.as_ref())
+            }
+        });
+        if bloque {
+            if redo {
+                s.billing.redo.push(step);
+            } else {
+                s.billing.undo.push(step);
+            }
+            self.toast(
+                crate::i18n::tr("An issued invoice is corrected by a credit note").to_owned(),
+                cx,
+            );
+            return true;
+        }
         let mut failed = None;
         for w in step.records.iter().rev() {
             match put_back_any(s, w) {

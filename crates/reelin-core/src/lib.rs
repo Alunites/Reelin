@@ -9,6 +9,7 @@ pub mod ids;
 pub mod jours;
 pub mod model;
 pub mod money;
+pub mod numerotation;
 pub mod rules;
 
 pub use base::Base;
