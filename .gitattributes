@@ -1,0 +1,2 @@
+# Les scripts du shell gardent des fins de ligne LF, même tirés sous Windows (iMac, WSL).
+*.sh text eol=lf
