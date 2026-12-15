@@ -9,12 +9,12 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 | 1 | Décision consignée (mémoire privée, `CLAUDE.md`) | fait | voir ci-dessous |
 | 2 | Essais de caractérisation (facturation) et de formats (`r.…`) | fait | voir ci-dessous |
 | 3 | Garde-fous CI : WebAssembly, arbre des dépendances | fait | voir ci-dessous |
-| 4 | Facturation copiée dans `reelin-core` | à faire | |
+| 4 | Facturation copiée dans `reelin-core` | fait | `8212454` |
 | 5 | Logique pure sortie du socle et des écrans, adaptateur | à faire | |
 | 6 | Allègement n° 1 du socle | à faire | |
 | 7 | Dossier propre à Reelin (option B à valider avec le développeur de Cleis) | en attente | |
 | 8 | Identifiants de membres | à faire | |
-| 9 | Numérotation des pièces par le serveur | à faire | |
+| 9 | Numérotation des pièces par le serveur | factures et avoirs faits ; devis et commandes à faire ; essai réel contre un serveur local à faire | `1ae7392` |
 | 10 | Allègement n° 2 (bibliothèque, agenda) | à faire | |
 | 11 | Provenance, `reelin-docs`, export et import complets | à faire | |
 
@@ -31,10 +31,26 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 3. **Piste au statut inconnu** : une fiche `r.lead` dont le statut vient d'une version plus récente est ignorée à la lecture (rien n'est perdu sur le serveur, mais la piste n'apparaît pas).
 4. **Espace par défaut** : `Settings::default()` (et les autres fiches `b…`) prennent un identifiant d'espace neuf à chaque création, ce qui rend ces valeurs non reproductibles.
 
+## Étape 4 : facturation dans le moteur
+
+- `reelin_core::facturation` = `cleis_core::billing` sans `task_work` ni `event_work` (lecture de l'agenda de Cleis, restée dans le socle) ; `reelin_core::ids` (identifiants de même forme JSON que ceux de Seamline) ; `reelin_core::jours`.
+- Socle et app : `cleis_core::billing` remplacé par `reelin_core::facturation` ; passage d'un identifiant à l'autre par `VersReelin::r()` et `VersCleis::c()` (`reelin-socle/src/billing.rs`), appliqués d'après les erreurs du compilateur (124 au départ).
+- Les coordonnées de facturation d'un contact restent le type de Cleis (`cleis_core::billing::ContactBilling`, dans la fiche `contact` partagée).
+- Vérifié : rapport de caractérisation identique octet par octet ; `reelin-core` 13 essais, app 14, socle 89 ; clippy sans avertissement (core, app) ; frontière et WebAssembly ; captures avant et après (PC) identiques au pixel près pour Ma journée, ventes, achats, commandes, fiche d'activité.
+
+## Étape 9 : numérotation des factures
+
+- `reelin_core::numerotation` : `compteur` (`facture-2027`, `avoir-2027`), `plancher` (plus haut pris + 1), `Emission` (fiche `r.emission`), `preparer`, `numeroter`, `supprimable`, `annulable`, `manquants` ; 6 essais (deux temps, reprise, double numéro noté orphelin, avoirs dans leur série, trous, format).
+- Socle, dans une organisation : émission enregistrée puis numéro demandé (`/v1/counter` avec `key`), facture écrite avec son émission en un pas ; coupure : émission en attente, reprise à l'ouverture de la facturation (`bill_reprendre_emissions`) ou au clic suivant ; suppression d'une facture en cours de numérotation refusée ; Ctrl+Z refusé pour un pas qui remettrait en brouillon une facture émise. Bac à sable : chemin inchangé (`bill_issue_local`).
+- Limite tant que Seamline ne connaît pas la clé : une réponse perdue ou deux postes qui émettent la même facture au même moment laissent un numéro sans facture. Le premier cas se voit par `manquants`, le second est noté sur l'émission (`orphelins`). Proposition à valider : clé facultative dans `NextNumber` côté serveur (ajout seul, sans effet pour Cleis).
+
 ## Garde-fous
 
 - `outils/frontiere.sh` : refuse toute crate d'interface, de stockage, de réseau, de Cleis ou de Seamline dans l'arbre normal de `reelin-core` (22 crates aujourd'hui), puis `cargo check --target wasm32-unknown-unknown`. `uuid` prend l'option `js` pour cette cible seulement.
 - CI : prépare Cleis (les essais de caractérisation en ont besoin), lance le garde-fou, tourne aussi sur les branches `refacto/**`.
+
+5. **Ctrl+Z après une émission** (corrigé à l'étape 9, car il touchait la numérotation) : annuler l'émission remettait la facture en brouillon et libérait son numéro.
+6. **Captures sous WSL** : Dossiers, Catalogue, Coût des personnes et Pilotage restent noirs dans l'écran virtuel du PC, avant comme après la refactorisation (même échec sur `a376cfb`) ; à reprendre sur une autre machine.
 
 ## Problèmes rencontrés
 
@@ -42,4 +58,6 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 
 ## Prochaines actions
 
-Étape 3, puis 4.
+1. Essai réel de l'émission contre un `seamline-server` local (deux postes, coupure simulée).
+2. Devis et commandes par le compteur du serveur.
+3. Étape 5 (logique pure de catalogue, coûts, commandes, pilotage vers le moteur ; adaptateur), puis 6.
