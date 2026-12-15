@@ -59,5 +59,7 @@ opt-level = 3
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
+# 16 morceaux compilés en parallèle (15/12/2026) : avec 1, le socle se compilait sur un seul cœur
+# et une version Mac ou Windows prenait plus de 30 minutes.
+codegen-units = 16
 strip = true
