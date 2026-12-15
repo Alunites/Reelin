@@ -3,14 +3,19 @@
 # Il faut : Xvfb, ImageMagick (`import`), mesa-vulkan-drivers. Sortie : target/captures/.
 # ONLY="journee-dark" pour une seule ; THEMES="dark light" pour les deux thèmes.
 set -e
+# Sous WSL (WSLg), GPUI essaierait Wayland : l'écran virtuel X seulement.
+unset WAYLAND_DISPLAY
 root=$(cd "$(dirname "$0")/.." && pwd)
 CARGO_INCREMENTAL=0 cargo build -q -p reelin-app --manifest-path "$root/Cargo.toml"
 out="$root/target/captures"; mkdir -p "$out"
 failed=()
-shot() { # nom, arguments…
+shot() { # nom, arguments… (un second essai : sous WSL, la première image tarde parfois)
   local name=$1; shift
   if [ -n "$ONLY" ] && [[ " $ONLY " != *" $name "* ]]; then return; fi
-  if ! xvfb-run -a -s "-screen 0 1440x900x24" bash -c "
+  essai "$@" || essai "$@" || failed+=("$name")
+}
+essai() {
+  xvfb-run -a -s "-screen 0 1440x900x24" bash -c "
       '$root/target/debug/reelin' --demo $* >/tmp/reelin-shot.log 2>&1 & pid=\$!
       drawn=0
       for i in \$(seq 1 80); do
@@ -24,9 +29,7 @@ shot() { # nom, arguments…
       [ \$drawn -ge 3 ] || { kill \$pid; exit 4; }
       sleep 1.5
       import -window root '$out/$name.png'
-      kill \$pid"; then
-    failed+=("$name")
-  fi
+      kill \$pid"
 }
 for theme in ${THEMES:-dark}; do
   shot "journee-$theme" --tab journee --theme $theme
