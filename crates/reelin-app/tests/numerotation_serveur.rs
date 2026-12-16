@@ -4,8 +4,8 @@
 //!
 //! Scénarios : émissions à la suite, plancher repris des numéros déjà donnés, émissions
 //! concurrentes depuis plusieurs postes, serveur arrêté puis relancé (reprise de l'émission en
-//! attente), réponse perdue (comportement actuel de Seamline, sans clé de reprise : le trou est
-//! détecté), devis et commandes sur leurs propres compteurs.
+//! attente), réponse perdue et même facture émise depuis deux postes (clé de reprise de Seamline
+//! 0.6.0 : même numéro, aucun trou), devis et commandes sur leurs propres compteurs.
 
 use cleis_core::org::*;
 use reelin_core::facturation::{
@@ -148,6 +148,7 @@ impl Poste {
                 &NextNumber {
                     name: t.compteur.clone(),
                     floor: t.plancher,
+                    key: None,
                 },
             )
             .unwrap();
@@ -156,22 +157,19 @@ impl Poste {
 
     /// La demande que fait l'app (`bill_demander_numero`) : compteur, plancher, clé.
     fn numero(&self, e: &Emission) -> Result<u32, NetError> {
-        #[derive(serde::Serialize)]
-        struct Demande<'a> {
-            name: &'a str,
-            floor: i64,
-            key: &'a str,
-        }
-        self.client
-            .call::<_, NumberReply>(
-                "/v1/counter",
-                &Demande {
-                    name: &e.compteur,
-                    floor: e.plancher,
-                    key: &e.cle,
-                },
-            )
-            .map(|r| r.value as u32)
+        self.numero_vu(e).map(|r| r.value as u32)
+    }
+
+    /// La demande que fait l'app (`bill_demander_numero`) : compteur, plancher, clé (S-06).
+    fn numero_vu(&self, e: &Emission) -> Result<NumberReply, NetError> {
+        self.client.call::<_, NumberReply>(
+            "/v1/counter",
+            &NextNumber {
+                name: e.compteur.clone(),
+                floor: e.plancher,
+                key: Some(e.cle.clone()),
+            },
+        )
     }
 }
 
@@ -312,27 +310,24 @@ fn factures_numerotees_par_le_serveur() {
     assert_eq!((f.number.as_str(), f.date), ("F-2027-0024", jour()));
     toutes.push(f);
 
-    // 6. Réponse perdue (Seamline v0.5.0 ignore la clé) : la seconde demande donne le numéro
-    //    suivant ; le trou est détecté et le numéro de trop noté sur l'émission.
+    // 6. Réponse perdue : la seconde demande, même clé, rend le même numéro (S-06 de
+    //    Seamline) ; pas de trou. Deux postes qui émettent la même facture reçoivent aussi le
+    //    même numéro.
     let inv = brouillon(300);
     let e = numerotation::preparer(&inv, &s, jour(), 1, toutes.iter(), None).unwrap();
-    let perdu = lea.numero(&e).unwrap();
-    let recu = lea.numero(&e).unwrap();
-    let e = e.avec_numero(recu, 2);
-    let f = numerotation::numeroter(&inv, &s, &e, recu, 3).unwrap();
+    let perdu = lea.numero_vu(&e).unwrap();
+    let recu = lea.numero_vu(&e).unwrap();
+    assert_eq!((perdu.value, perdu.again), (recu.value, false));
+    assert!(recu.again, "redonné, pas tiré de nouveau");
+    let autre_poste = lea.autre();
+    assert_eq!(autre_poste.numero(&e).unwrap() as i64, recu.value);
+    let n = recu.value as u32;
+    let e = e.avec_numero(n, 2);
+    assert!(e.orphelins.is_empty());
+    let f = numerotation::numeroter(&inv, &s, &e, n, 3).unwrap();
+    assert_eq!(f.number, "F-2027-0025");
     toutes.push(f);
-    if perdu == recu {
-        // Un serveur qui connaît la clé rend le même numéro : pas de trou.
-        assert!(numerotation::manquants("F-{YYYY}-{####}", 2027, numeros(&toutes), &[]).is_empty());
-    } else {
-        assert_eq!(recu, perdu + 1);
-        assert_eq!(
-            numerotation::manquants("F-{YYYY}-{####}", 2027, numeros(&toutes), &[]),
-            vec![perdu]
-        );
-        let e = e.avec_numero(perdu, 4);
-        assert_eq!((e.numero, e.orphelins.clone()), (Some(recu), vec![perdu]));
-    }
+    assert!(numerotation::manquants("F-{YYYY}-{####}", 2027, numeros(&toutes), &[]).is_empty());
 
     // 7. Devis et commandes : leurs propres compteurs, au-dessus des numéros déjà pris, jamais
     //    deux fois le même depuis plusieurs postes ; les factures ne sont pas touchées.

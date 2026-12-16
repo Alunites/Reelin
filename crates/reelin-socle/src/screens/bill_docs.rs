@@ -462,14 +462,6 @@ impl CleisApp {
         e: reelin_core::numerotation::Emission,
         cx: &mut Context<Self>,
     ) {
-        #[derive(serde::Serialize)]
-        struct Demande {
-            name: String,
-            floor: i64,
-            /// Clé de reprise : un serveur qui la connaît rend le même numéro ; les autres
-            /// l'ignorent (champ inconnu).
-            key: String,
-        }
         if self.org_conn().is_none() {
             self.toast(
                 tr("Invoice not numbered yet: the server does not answer"),
@@ -477,10 +469,12 @@ impl CleisApp {
             );
             return;
         }
-        let req = Demande {
+        // Clé de reprise (S-06 de Seamline) : l'identifiant de la facture. Redemandé après une
+        // coupure, ou depuis un autre poste, le serveur rend le même numéro : ni trou ni doublon.
+        let req = cleis_core::org::NextNumber {
             name: e.compteur.clone(),
             floor: e.plancher,
-            key: e.cle.clone(),
+            key: Some(e.cle.clone()),
         };
         self.org_request::<_, cleis_core::org::NumberReply>(
             "/v1/counter",

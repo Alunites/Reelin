@@ -23,6 +23,7 @@ cleis-autofill.workspace = true
 cleis-media = { path = "../../vendor/cleis/crates/cleis-media" }
 cleis-webview = { path = "../../vendor/cleis/crates/cleis-webview" }
 seamline-net.workspace = true
+seamline-proto.workspace = true
 uuid.workspace = true
 # D-176: the computer's name on macOS (no COMPUTERNAME there).
 gethostname = "1"

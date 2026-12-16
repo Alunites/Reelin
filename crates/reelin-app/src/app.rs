@@ -1356,7 +1356,7 @@ impl ReelinApp {
                             .unwrap_or(0),
                     );
                     app.reelin_numero_serveur(
-                        "dossier",
+                        seamline_proto::project::COUNTER,
                         plancher,
                         move |_, r, cx| {
                             cx.defer(move |cx| {
@@ -1700,11 +1700,9 @@ impl Render for ReelinApp {
         if demande == Some("nouveau-dossier") {
             self.dialogue_nouveau_dossier(None, window, cx);
         }
-        let mut t = tokens(cx).clone();
-        // Bac à sable (D-47) : un cadre jaune permanent autour de la scène.
-        if self.lieu == crate::entreprise::Lieu::Essai && self.cleis.is_some() {
-            t.stage_line = t.warning_text.opacity(0.6);
-        }
+        // Le contour du plateau suit la couleur d'accent (charte, D-47 revu le 16/12) ; le bac
+        // à sable se signale par son badge TEST.
+        let t = tokens(cx).clone();
         // Vrai coffre pas encore ouvert (D-55) : l'écran d'accueil ou d'ouverture de Cleis.
         let ferme = self
             .cleis

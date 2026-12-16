@@ -124,6 +124,8 @@ pub fn plus_haut_numero(app: &mut CleisApp) -> Option<u32> {
         .iter()
         .filter_map(|p| match s.library.nodes.get(&p.page)?.cells.get("no") {
             Some(Cell::Number(n)) => Some(*n as u32),
+            // Un numéro saisi en texte dans Cleis (« 05738 ») : comparé comme le dit Seamline (S-05).
+            Some(Cell::Text(t)) => seamline_proto::project::value(t),
             _ => None,
         })
         .max()
@@ -272,6 +274,7 @@ impl CleisApp {
         let req = cleis_core::org::NextNumber {
             name: nom.to_owned(),
             floor: plancher,
+            key: None,
         };
         self.org_request::<_, cleis_core::org::NumberReply>(
             "/v1/counter",

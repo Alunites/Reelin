@@ -43,7 +43,7 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 - `reelin_core::numerotation` : `compteur` (`facture-2027`, `avoir-2027`), `plancher` (plus haut pris + 1), `Emission` (fiche `r.emission`), `preparer`, `numeroter`, `supprimable`, `annulable`, `manquants` ; 6 essais (deux temps, reprise, double numéro noté orphelin, avoirs dans leur série, trous, format).
 - Socle, dans une organisation : émission enregistrée puis numéro demandé (`/v1/counter` avec `key`), facture écrite avec son émission en un pas ; coupure : émission en attente, reprise à l'ouverture de la facturation (`bill_reprendre_emissions`) ou au clic suivant ; suppression d'une facture en cours de numérotation refusée ; Ctrl+Z refusé pour un pas qui remettrait en brouillon une facture émise. Bac à sable : chemin inchangé (`bill_issue_local`).
 - Essai contre un vrai serveur (`crates/reelin-app/tests/numerotation_serveur.rs`, `seamline-server` lancé sur 127.0.0.1, données fictives) : trois factures à la suite (0001 à 0003), avoir dans sa série, plancher repris d'une série commencée ailleurs (13), vingt émissions simultanées depuis trois postes (0004 à 0023, ni trou ni doublon), serveur arrêté puis relancé (émission en attente reprise au jour d'origine, 0024), réponse perdue (le serveur actuel donne le numéro suivant : trou détecté par `manquants`, numéro de trop noté orphelin). Les postes concurrents partagent la session d'un membre (un code d'invitation ne sert qu'une fois). Non couvert : le passage par l'interface (`bill_issue`), à vérifier à la main dans l'app.
-- Limite tant que Seamline ne connaît pas la clé : une réponse perdue ou deux postes qui émettent la même facture au même moment laissent un numéro sans facture. Le premier cas se voit par `manquants`, le second est noté sur l'émission (`orphelins`). Proposition à valider : clé facultative dans `NextNumber` côté serveur (ajout seul, sans effet pour Cleis).
+- Depuis Seamline 0.5.1 (S-06), le serveur garde la clé de reprise (l'identifiant de la facture) : une réponse perdue redemandée, ou la même facture émise depuis deux postes, reçoit le même numéro. Essai : scénario 6 de `numerotation_serveur` (même numéro, `again`, aucun trou, aucun orphelin).
 
 ### Devis et commandes (étape 9, suite)
 
@@ -51,6 +51,12 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 - Socle : `reelin_tirer_numero`, sur le modèle du numéro de dossier (D-55) : organisation joignable, compteur du serveur ; bac à sable ou organisation sans connexion, numéro calculé sur le poste comme avant ; erreur du serveur, rien n'est créé (« Non créé : le serveur n'a pas donné de numéro »). Devis et commandes sont écrits quand le numéro arrive (`bill_new_quote_with`, `reelin_nouvelle_commande` prennent une suite).
 - Pas d'émission en deux temps : la suite sans trou n'est imposée qu'aux factures ; un brouillon de devis supprimé laisse un trou admis.
 - Essais : scénario 7 de `numerotation_serveur` (devis à partir de 8 au-dessus de D-2027-007, 12 devis tirés depuis 3 postes à la fois sans doublon ni trou, commandes BC-2027-0003 et 0004, série des factures intacte) ; bout en bout dans le bac à sable : `--menu devis-cree` (nouveau, D-2026-044 à la suite de la série) et `--menu commandes` passé par le chemin de l'interface (BC-2026-0001 à 0003, comme avant).
+
+## Seamline 0.5.1 (16/12)
+
+Écrit dans Seamline pour les besoins de Reelin (demande du 16/12 : Seamline évolue avec les applis) : clé de reprise du compteur et lecture des compteurs (S-06), transfert de propriété d'un espace réservé (S-07), organisations hébergées sous `/o/<nom>` (S-08), module `project` (S-05). Reelin : étiquette `v0.5.1`, copie de Cleis alignée par `outils/preparer-cleis.sh`, clé envoyée à l'émission des factures, compteur des dossiers par `seamline_proto::project::COUNTER`, numéros de dossier saisis en texte dans Cleis lus par `project::value`, essai `organisation_hebergee` (l'accueil rejoint `adresse/o/essai`, le code d'une entreprise n'ouvre pas l'autre).
+
+À brancher avec une maquette : ajouter une entreprise (Réglages › Entreprises et connexions), transférer la propriété d'un espace réservé, prochain numéro de chaque série (`/v1/counters`) dans Exercice et numérotation, séries dans l'export complet.
 
 ## Étape 5 : logique pure dans le moteur
 

@@ -9211,6 +9211,7 @@ dependencies = [
  "chrono",
  "cleis-core",
  "cleis-store",
+ "data-encoding",
  "directories",
  "embed-resource",
  "gpui-kit",
@@ -9219,6 +9220,7 @@ dependencies = [
  "rust_xlsxwriter",
  "seamline-crypto",
  "seamline-net",
+ "seamline-proto",
  "seamline-server",
  "serde",
  "serde_json",
@@ -9285,6 +9287,7 @@ dependencies = [
  "rustls",
  "seamline-crypto",
  "seamline-net",
+ "seamline-proto",
  "seamline-server",
  "semver",
  "serde",
@@ -10013,8 +10016,8 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
 name = "seamline-crypto"
-version = "0.5.0"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+version = "0.5.1"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -10035,8 +10038,8 @@ dependencies = [
 
 [[package]]
 name = "seamline-net"
-version = "0.5.0"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+version = "0.5.1"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
 dependencies = [
  "rustls",
  "seamline-crypto",
@@ -10048,8 +10051,8 @@ dependencies = [
 
 [[package]]
 name = "seamline-proto"
-version = "0.5.0"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+version = "0.5.1"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
 dependencies = [
  "data-encoding",
  "hmac 0.13.0",
@@ -10066,8 +10069,8 @@ dependencies = [
 
 [[package]]
 name = "seamline-server"
-version = "0.5.0"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.0#42ed515f989ea364552477ca93d487fac42df1b1"
+version = "0.5.1"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
 dependencies = [
  "axum",
  "data-encoding",
