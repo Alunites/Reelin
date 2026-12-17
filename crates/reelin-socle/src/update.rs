@@ -153,6 +153,51 @@ pub fn check(pre: bool) -> Result<Option<Release>, String> {
     Ok(pick(&list, current(), pre, package_suffix()))
 }
 
+/// Versions de Seamline, pour la vérification du serveur (pré-versions comprises).
+const SEAMLINE_RELEASES: &str =
+    "https://api.github.com/repos/matv-studio/Seamline/releases?per_page=30";
+
+/// Essais et démonstration : les versions de Seamline comme GitHub les donnerait (jamais le
+/// réseau).
+pub static SEAMLINE_STAND_IN: std::sync::Mutex<Option<serde_json::Value>> =
+    std::sync::Mutex::new(None);
+
+/// Le Seamline le plus récent au-dessus de `server` (pré-versions comprises, jamais un
+/// brouillon ni une version sans l'archive du serveur et ses `SHA256SUMS`).
+pub fn check_server(server: &str) -> Result<Option<String>, String> {
+    let stand_in = SEAMLINE_STAND_IN.lock().ok().and_then(|s| s.clone());
+    let list = match stand_in {
+        Some(l) => l,
+        None => agent()
+            .get(SEAMLINE_RELEASES)
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| format!("GitHub: {e}"))?
+            .body_mut()
+            .read_json()
+            .map_err(|e| format!("GitHub: {e}"))?,
+    };
+    let complete: Vec<serde_json::Value> = list
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|r| {
+                    let names: Vec<&str> = r["assets"]
+                        .as_array()
+                        .map(|x| x.iter().filter_map(|a| a["name"].as_str()).collect())
+                        .unwrap_or_default();
+                    names.contains(&"SHA256SUMS")
+                        && names
+                            .iter()
+                            .any(|n| n.starts_with("Seamline-Server-") && n.ends_with(".zip"))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(pick(&serde_json::Value::Array(complete), server, true, None).map(|r| r.version))
+}
+
 pub(crate) fn download(url: &str) -> Result<Vec<u8>, String> {
     agent()
         .get(url)
