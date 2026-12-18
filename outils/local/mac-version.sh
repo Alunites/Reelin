@@ -44,7 +44,9 @@ codesign --force --deep -s - "$app"
 lipo -archs "$app/Contents/MacOS/reelin"
 mkdir "$out/dmg" && cp -R "$app" "$out/dmg/" && ln -s /Applications "$out/dmg/Applications"
 dmg="$out/Reelin-$v-$court-macos-apple-silicon.dmg"
-hdiutil create -quiet -volname Reelin -srcfolder "$out/dmg" -ov -format UDZO "$dmg"
+# hdiutil échoue parfois une fois par SSH (18/12/2026, 0.7.3) : un second essai.
+hdiutil create -quiet -volname Reelin -srcfolder "$out/dmg" -ov -format UDZO "$dmg" \
+  || { sleep 5; hdiutil create -quiet -volname Reelin -srcfolder "$out/dmg" -ov -format UDZO "$dmg"; }
 hdiutil verify -quiet "$dmg"
 rm -rf "$out/dmg"
 echo "MAC-OK $dmg"
