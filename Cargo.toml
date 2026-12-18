@@ -20,10 +20,10 @@ cleis-store = { path = "vendor/cleis/crates/cleis-store" }
 cleis-autofill = { path = "vendor/cleis/crates/cleis-autofill" }
 # Seamline, le serveur commun des applis (D-55) ; `outils/preparer-cleis.sh` met la copie de
 # Cleis sur la même étiquette.
-seamline-crypto = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.1" }
-seamline-net = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.1" }
-seamline-proto = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.1" }
-seamline-server = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.1" }
+seamline-crypto = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.4" }
+seamline-net = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.4" }
+seamline-proto = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.4" }
+seamline-server = { git = "https://github.com/matv-studio/Seamline", tag = "v0.5.4" }
 data-encoding = "2.11"
 zeroize = { version = "1.9", features = ["derive"] }
 sha2 = "0.11"

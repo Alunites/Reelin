@@ -10016,8 +10016,8 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
 name = "seamline-crypto"
-version = "0.5.1"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
+version = "0.5.4"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.4#83a2a84123a311d72ac6ce7fbfa2ee0704c48ab4"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -10038,8 +10038,8 @@ dependencies = [
 
 [[package]]
 name = "seamline-net"
-version = "0.5.1"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
+version = "0.5.4"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.4#83a2a84123a311d72ac6ce7fbfa2ee0704c48ab4"
 dependencies = [
  "rustls",
  "seamline-crypto",
@@ -10051,8 +10051,8 @@ dependencies = [
 
 [[package]]
 name = "seamline-proto"
-version = "0.5.1"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
+version = "0.5.4"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.4#83a2a84123a311d72ac6ce7fbfa2ee0704c48ab4"
 dependencies = [
  "data-encoding",
  "hmac 0.13.0",
@@ -10069,8 +10069,8 @@ dependencies = [
 
 [[package]]
 name = "seamline-server"
-version = "0.5.1"
-source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.1#b3fdfcedcb37eff679fc68b2024681152093ded4"
+version = "0.5.4"
+source = "git+https://github.com/matv-studio/Seamline?tag=v0.5.4#83a2a84123a311d72ac6ce7fbfa2ee0704c48ab4"
 dependencies = [
  "axum",
  "data-encoding",
@@ -10080,7 +10080,10 @@ dependencies = [
  "if-addrs",
  "rcgen",
  "rusqlite",
+ "russh",
+ "russh-sftp",
  "seamline-crypto",
+ "seamline-net",
  "seamline-proto",
  "serde",
  "serde_json",

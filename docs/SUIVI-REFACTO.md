@@ -58,6 +58,12 @@ Branche `refacto/independance`, partie de `main` au commit `a376cfb` (version 0.
 
 À brancher avec une maquette : ajouter une entreprise (Réglages › Entreprises et connexions), transférer la propriété d'un espace réservé, prochain numéro de chaque série (`/v1/counters`) dans Exercice et numérotation, séries dans l'export complet.
 
+## Seamline 0.5.4 et report de main (18/12)
+
+- Étiquette `v0.5.4` (0.5.2 : même code que 0.5.1, complet ; 0.5.3 : archive de mise à jour apportée par l'appli ; 0.5.4 : fichiers à la demande, stockage côté serveur). Seul changement pour Reelin : `Pull` reçoit `..Default::default()` ; Reelin ne demande pas les fichiers à la demande et garde tout sur le poste, comme avant.
+- Commit de `main` du 17/12 reporté (recherche d'une version plus récente de Seamline dans les réglages du serveur ; conflit des traductions résolu en gardant les deux).
+- Essais : tous verts (moteur, documents, socle, app, serveur local) ; captures Ma journée, Devis, devis créé, Pilotage, Catalogue, Commandes, Réglages.
+
 ## Étape 5 : logique pure dans le moteur
 
 - `reelin_core::catalogue` (types `r.catalog`, recherche, marges, `utilisee`, `devis_en_cours`, `changer_prix`, `ajuster`, jeu d'essai avec l'instant fourni), `couts` (`r.costs`, coût par jour, coefficients, `appliquer`, `poser_coef`), `commandes` (`r.order`, numéro, engagé), `pilotage` (exercice, quadrimestres, trois couches, marques : `calculer` sur des `Entrees` fournies), `texte` (pliage des recherches).

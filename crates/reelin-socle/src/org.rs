@@ -492,6 +492,9 @@ pub fn sync_job(
                     since: changes.seq,
                     full: std::mem::take(&mut full),
                     full_after: full_after.take(),
+                    // Reelin garde l'organisation sur le poste (fichiers compris) : tout vient
+                    // avec les fiches, comme avant Seamline 0.5.4 (S-13).
+                    ..Default::default()
                 },
             )?;
             let done = ch.full_rest.is_empty()
