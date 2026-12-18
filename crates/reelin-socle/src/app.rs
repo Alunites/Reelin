@@ -426,6 +426,8 @@ pub struct Session {
     /// organizations wait in `orgs_idle` and take its place while they are shown or synced (D-69).
     pub org: Option<crate::org::OrgSession>,
     pub orgs_idle: Vec<crate::org::OrgSession>,
+    /// Reelin (D-60): a test company. Its PDFs say "ESSAI" and nothing is sent outside.
+    pub essai: bool,
     /// Preferences › Vaults: the personal vault's name box, and its subscription.
     pub vault_name: Option<(Entity<InputState>, Subscription)>,
     /// What the Vault tab shows when the personal vault has its own tab (D-69).
@@ -2047,6 +2049,7 @@ impl CleisApp {
             after_password: None,
             ctx: None,
             orgs_idle: vec![],
+            essai: false,
             vault_name: None,
             scope: Scope::All,
             join: Default::default(),

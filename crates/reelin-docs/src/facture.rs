@@ -48,6 +48,25 @@ pub struct Labels {
 /// `attach`: the invoice, the settings and whether the invoice a credit note corrects was a
 /// deposit invoice (its BT-3), for the Factur-X XML.
 pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec<u8> {
+    let d = feuille(p);
+    let _ = p.currency;
+    let attachment = attach.map(|(inv, s, deposit_credited)| Attachment {
+        name: "factur-x.xml".into(),
+        mime: "text/xml".into(),
+        data: reelin_core::facturation::cii_xml_of(inv, s, deposit_credited).into_bytes(),
+        xmp: xmp(&p.title, p.number),
+    });
+    d.finish(attachment)
+}
+
+/// The pages of the document, as the PDF draws them: the preview of the quote editor
+/// (Reelin, 18/12/2026) draws the same operations, so what it shows is the PDF.
+pub fn pages(p: &Printed) -> Vec<Vec<crate::Op>> {
+    feuille(p).l.pages
+}
+
+/// The document laid out on its sheet.
+fn feuille(p: &Printed) -> Sheet {
     let mut d = Sheet::new();
     let ink = 0.1;
     let muted = 0.42;
@@ -139,7 +158,9 @@ pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec
         );
     }
     // The lines.
-    let cols = [LEFT, 300., 345., 395., 465., RIGHT];
+    // 18/12/2026 : la colonne Total HT élargie ; « — » de la remise recouvrait le début des
+    // montants à quatre chiffres (« 1 950,00 » barré en apparence).
+    let cols = [LEFT, 265., 293., 333., 415., RIGHT];
     let mut y = ct.max(top) + 40.;
     let head = |d: &mut Sheet, y: f32| {
         d.fill(LEFT - 6., y - 12., RIGHT - LEFT + 12., 18., 0.94);
@@ -264,14 +285,7 @@ pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec
         );
         d.text(false, 8., muted, LEFT, Sheet::H - 48., &bank);
     }
-    let _ = p.currency;
-    let attachment = attach.map(|(inv, s, deposit_credited)| Attachment {
-        name: "factur-x.xml".into(),
-        mime: "text/xml".into(),
-        data: reelin_core::facturation::cii_xml_of(inv, s, deposit_credited).into_bytes(),
-        xmp: xmp(&p.title, p.number),
-    });
-    d.finish(attachment)
+    d
 }
 
 /// The XMP of a Factur-X PDF/A-3b (with the PDF/A extension schema of the `fx` namespace).

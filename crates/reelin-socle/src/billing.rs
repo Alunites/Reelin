@@ -1019,6 +1019,17 @@ pub fn days_n(minutes: i64, mad: i64) -> String {
     }
 }
 
+/// `0,66 €`, `650 €`: the amount to the cent, `,00` left out. Prices and costs of the catalogue
+/// (18/12/2026: `whole` showed 0,66 € as 1 €, and a case validated again saved 1 €).
+pub fn exact(cents: i64, currency: &str) -> String {
+    let full = crate::format::money_cents(cents, currency);
+    if cents % 100 == 0 {
+        full.replace(",00", "").replace(".00", "")
+    } else {
+        full
+    }
+}
+
 /// `4 800 €`: whole units (tables, cards); documents keep the cents (`money_cents`).
 pub fn whole(cents: i64, currency: &str) -> String {
     let r = (cents + if cents < 0 { -50 } else { 50 }) / 100 * 100;
@@ -1369,4 +1380,22 @@ pub fn event_work(e: &cleis_core::work::Event) -> Vec<Work> {
         out.push(un(None));
     }
     out
+}
+
+#[cfg(test)]
+mod tests_exact {
+    use super::*;
+
+    /// 18/12/2026 : 0,66 € ne devient plus 1 € dans le catalogue ; relu, il garde ses centimes.
+    /// La langue n'est pas changée ici : les autres essais tournent en même temps.
+    #[test]
+    fn centimes_gardes() {
+        assert_eq!(exact(66, "EUR"), crate::format::money_cents(66, "EUR"));
+        assert_eq!(parse_cents(&exact(66, "EUR")), Some(66));
+        assert_eq!(parse_cents(&exact(65_000, "EUR")), Some(65_000));
+        let rond = exact(65_000, "EUR");
+        assert!(!rond.contains(",00") && !rond.contains(".00"));
+        assert_eq!(parse_cents(&exact(2_850, "EUR")), Some(2_850));
+        assert_eq!(whole(66, "EUR"), whole(100, "EUR"));
+    }
 }

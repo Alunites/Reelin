@@ -685,13 +685,14 @@ impl CleisApp {
         self.bill_go(View::Invoices, cx);
     }
 
-    /// The PDF of a quote, or an invoice's Factur-X: saved where the user chooses (tests and
-    /// the demo keep it in `last_pdf`).
+    /// The PDF of a quote, or an invoice's Factur-X: saved where the user chooses (tests keep it
+    /// in `last_pdf`). Reelin sets `no_shortcuts` for all its vaults: it no longer means "keep
+    /// it in memory" (18/12/2026, the PDF button did nothing in Reelin).
     pub fn bill_pdf(&mut self, id: DocId, cx: &mut Context<Self>) {
         let Some((name, pdf)) = self.session().and_then(|s| pdf_of(s, id)) else {
             return;
         };
-        if self.no_shortcuts {
+        if cfg!(test) {
             if let Some(s) = self.session() {
                 s.billing.ui.last_pdf = Some((name, pdf));
             }
@@ -734,6 +735,11 @@ impl CleisApp {
         cx: &mut Context<Self>,
     ) {
         let Some(s) = self.session() else { return };
+        // Reelin, entreprise d'essai (D-60) : rien ne part vers l'extérieur.
+        if s.essai {
+            self.toast("Entreprise d'essai : aucun envoi", cx);
+            return;
+        }
         let Some(m) = crate::mailbox::of_shown(s) else {
             self.toast(tr("Sign in with a work account in Settings › Server"), cx);
             return;
@@ -1207,6 +1213,26 @@ fn send_mail(
 
 /// A document's file name and PDF (an invoice's carries its Factur-X).
 pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
+    match rendu(s, id, false)? {
+        Rendu::Pdf(name, pdf) => Some((name, pdf)),
+        Rendu::Pages(_) => None,
+    }
+}
+
+/// The pages of a quote or an invoice, as its PDF draws them (the preview, 18/12/2026).
+pub fn pages_of(s: &Session, id: DocId) -> Option<Vec<Vec<reelin_docs::Op>>> {
+    match rendu(s, id, true)? {
+        Rendu::Pages(p) => Some(p),
+        Rendu::Pdf(..) => None,
+    }
+}
+
+enum Rendu {
+    Pdf(String, Vec<u8>),
+    Pages(Vec<Vec<reelin_docs::Op>>),
+}
+
+fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
     let st = b::settings(s);
     // Written in the documents' language, whatever the interface's (11/12/2026).
     let _lang = crate::i18n::scoped(&st.doc_language);
@@ -1241,6 +1267,17 @@ pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
         iban: "IBAN".into(),
     };
     let mut mentions = vec![];
+    // Reelin, entreprise d'essai (D-60) : le document le dit, sur le titre et dans les mentions.
+    if s.essai {
+        mentions.push("Document d'essai, sans valeur".to_owned());
+    }
+    let titre = |t: &str| {
+        if s.essai {
+            format!("{t} · ESSAI")
+        } else {
+            t.to_owned()
+        }
+    };
     if st.regime == Regime::Franchise {
         mentions.push(tr("VAT not applicable, art. 293 B of the CGI").to_owned());
     }
@@ -1254,7 +1291,7 @@ pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
             m.push(crate::trf!("Payment: {}", q.payment));
         }
         let p = crate::bill_pdf::Printed {
-            title: tr("Quote").to_owned(),
+            title: titre(tr("Quote")),
             number: &q.number,
             date: b::full_day(q.date),
             when: crate::trf!(
@@ -1273,7 +1310,10 @@ pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
             unit: &unit,
             pct: &pct,
         };
-        return Some((
+        if pages {
+            return Some(Rendu::Pages(crate::bill_pdf::pages(&p)));
+        }
+        return Some(Rendu::Pdf(
             format!("{}.pdf", q.number),
             crate::bill_pdf::document(&p, None),
         ));
@@ -1304,12 +1344,11 @@ pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
         i.number.clone()
     };
     let p = crate::bill_pdf::Printed {
-        title: match i.kind {
+        title: titre(match i.kind {
             InvoiceKind::Credit(_) => tr("Credit note"),
             InvoiceKind::Deposit(_) => tr("Deposit invoice"),
             _ => tr("Invoice"),
-        }
-        .to_owned(),
+        }),
         number: &number,
         date: b::full_day(i.date),
         when: if i.is_credit() {
@@ -1336,8 +1375,11 @@ pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
         }
         _ => false,
     };
+    if pages {
+        return Some(Rendu::Pages(crate::bill_pdf::pages(&p)));
+    }
     let attach = i.issued().then_some((i, &st, deposit_credited));
-    Some((
+    Some(Rendu::Pdf(
         format!("{number}.pdf"),
         crate::bill_pdf::document(&p, attach),
     ))
@@ -1644,13 +1686,13 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> A
     let price = |a: &Activity| {
         let mut v = vec![];
         if let Some(d) = a.day.filter(|_| a.unit != Unit::Flat) {
-            v.push(crate::trf!("{} / day", b::whole(d, &cur)));
+            v.push(crate::trf!("{} / day", b::exact(d, &cur)));
         }
         if let Some(h) = a.hour {
-            v.push(crate::trf!("{} / h", b::whole(h, &cur)));
+            v.push(crate::trf!("{} / h", b::exact(h, &cur)));
         }
         if a.unit == Unit::Flat {
-            v.push(crate::trf!("{} flat", b::whole(a.price(), &cur)));
+            v.push(crate::trf!("{} flat", b::exact(a.price(), &cur)));
         }
         v.join(" · ")
     };
@@ -1888,8 +1930,8 @@ fn forecast(s: &Session, q: &Quote, t: &Tokens) -> Div {
             Some(p) => {
                 let rate = p
                     .per_day
-                    .map(|d| crate::trf!("{} / day", b::whole(d, &cur)))
-                    .or(p.per_hour.map(|h| crate::trf!("{} / h", b::whole(h, &cur))))
+                    .map(|d| crate::trf!("{} / day", b::exact(d, &cur)))
+                    .or(p.per_hour.map(|h| crate::trf!("{} / h", b::exact(h, &cur))))
                     .unwrap_or_default();
                 let kind = if p.kind == CostKind::Staff {
                     tr("internal")
@@ -2103,19 +2145,41 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(
-            button("bq-preview", t, BtnKind::Ghost, false)
-                .when(s.billing.ui.preview, |d| d.bg(t.surface_hover))
-                .child(icon("eye", 14., t.text_muted))
-                .child(tr("Preview"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(s) = this.session() {
-                        s.billing.ui.preview = !s.billing.ui.preview;
-                    }
-                    cx.notify();
-                }))
-                .test_support(),
-        )
+        // Maquette « EditeurDevis » (validée le 18/12/2026) : Édition, Côte à côte, Aperçu.
+        .child({
+            let mode = if s.billing.ui.preview {
+                2
+            } else if s.billing.ui.edition_seule {
+                0
+            } else {
+                1
+            };
+            crate::ui::slide_seg(
+                "bq-mode",
+                t,
+                mode,
+                ["Édition", "Côte à côte", "Aperçu"]
+                    .iter()
+                    .enumerate()
+                    .map(|(n, l)| {
+                        crate::ui::seg_option(
+                            SharedString::from(format!("bq-mode-{n}")),
+                            t,
+                            mode == n,
+                        )
+                        .child(*l)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(s) = this.session() {
+                                s.billing.ui.preview = n == 2;
+                                s.billing.ui.edition_seule = n == 0;
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                    })
+                    .collect(),
+            )
+        })
         .child(
             button("bq-pdf", t, BtnKind::Default, false)
                 .child(icon("download", 14., t.text_muted))
@@ -2393,13 +2457,9 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                     div().child(q.notes.clone()).into_any_element()
                 }),
         );
+    // Prévision, mentions, paiement, acompte, validité : à droite en Édition ; sous la page en
+    // Côte à côte.
     let side = div()
-        .w(px(300.))
-        .flex_none()
-        .h_full()
-        .border_l_1()
-        .border_color(t.line)
-        .p(px(14.))
         .flex()
         .flex_col()
         .gap(px(14.))
@@ -2495,6 +2555,74 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                     cx,
                 ))
         });
+    // Aperçu seul : la page au centre, plus grande ; côte à côte : le devis et sa page.
+    if s.billing.ui.preview {
+        return div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(crate::scroll::area(
+                "bill-quote-apercu",
+                &s.scrolls,
+                div()
+                    .id("bill-quote-apercu")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .bg(t.chrome)
+                    .py(px(16.))
+                    .flex()
+                    .justify_center()
+                    .child(super::bill_apercu::panneau(s, id, 680., t, cx)),
+                t,
+                cx,
+            ));
+    }
+    let droite = if s.billing.ui.edition_seule {
+        div()
+            .w(px(300.))
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(t.line)
+            .p(px(14.))
+            .child(side)
+            .into_any_element()
+    } else {
+        crate::scroll::area(
+            "bill-quote-cote",
+            &s.scrolls,
+            div()
+                .id("bill-quote-cote")
+                .w(px(520.))
+                .flex_none()
+                .h_full()
+                .overflow_y_scroll()
+                .border_l_1()
+                .border_color(t.line)
+                .bg(t.chrome)
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(14.))
+                .child(super::bill_apercu::panneau(s, id, 476., t, cx))
+                .child(
+                    div()
+                        .w(px(476.))
+                        .p(px(14.))
+                        .rounded(RADIUS_LG)
+                        .bg(t.bg)
+                        .border_1()
+                        .border_color(t.line)
+                        .child(side),
+                ),
+            t,
+            cx,
+        )
+        .into_any_element()
+    };
     div().flex_1().min_h_0().flex().flex_col().child(top).child(
         div()
             .flex_1()
@@ -2512,7 +2640,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                 t,
                 cx,
             ))
-            .child(side),
+            .child(droite),
     )
 }
 

@@ -51,6 +51,48 @@ impl Onglet {
             Onglet::Pilotage => "Pilotage",
         }
     }
+    /// Le mot gardé dans `onglets.txt`.
+    pub fn cle(self) -> &'static str {
+        match self {
+            Onglet::Journee => "journee",
+            Onglet::Prospection => "prospection",
+            Onglet::Contacts => "contacts",
+            Onglet::Dossiers => "dossiers",
+            Onglet::Pilotage => "pilotage",
+        }
+    }
+
+    /// L'ordre des onglets relu sur ce poste : ceux qui manquent à la fin, dans l'ordre habituel.
+    pub fn ordre(lu: &str) -> Vec<Onglet> {
+        let mut v: Vec<Onglet> = vec![];
+        for o in lu.split(',').filter_map(|m| Onglet::depuis(m.trim())) {
+            if !v.contains(&o) {
+                v.push(o);
+            }
+        }
+        for o in Onglet::TOUS {
+            if !v.contains(&o) {
+                v.push(o);
+            }
+        }
+        v
+    }
+
+    /// `dragged` posé à la place de `cible` (glissé de gauche à droite : après elle ; de droite
+    /// à gauche : avant elle).
+    pub fn deplacer(ordre: &[Onglet], dragged: Onglet, cible: Onglet) -> Vec<Onglet> {
+        let mut v = ordre.to_vec();
+        let (Some(de), Some(vers)) = (
+            v.iter().position(|o| *o == dragged),
+            v.iter().position(|o| *o == cible),
+        ) else {
+            return v;
+        };
+        let o = v.remove(de);
+        v.insert(vers, o);
+        v
+    }
+
     pub fn depuis(s: &str) -> Option<Onglet> {
         Some(match s {
             "journee" => Onglet::Journee,
@@ -237,6 +279,8 @@ pub struct ReelinApp {
     /// qui le ferme ne le rouvre pas).
     pub menu_entreprise: bool,
     pub menu_ferme: Option<std::time::Instant>,
+    /// L'ordre des onglets du haut, changé en les glissant (comme dans Cleis), gardé sur ce poste.
+    pub ordre_onglets: Vec<Onglet>,
     pub _subs: Vec<Subscription>,
 }
 
@@ -376,6 +420,7 @@ impl ReelinApp {
             dlg_geste: None,
             menu_entreprise: false,
             menu_ferme: None,
+            ordre_onglets: Onglet::ordre(&crate::store::lire_onglets()),
             _subs: subs,
         };
         if let Some(c) = app.cleis.clone()
@@ -542,6 +587,29 @@ impl ReelinApp {
             }
             // Essai de bout en bout des devis : un devis neuf dans un dossier, par le chemin de
             // l'interface (numéro suivant de la série dans le bac à sable).
+            // Captures : le devis le plus long du jeu d'essai, avec son aperçu (maquette
+            // « EditeurDevis »).
+            Some(m @ ("devis-ouvert" | "devis-apercu")) => {
+                app.onglet = Onglet::Dossiers;
+                if let Some(c) = app.cleis.clone() {
+                    c.update(cx, |a, cx| {
+                        let id = a.session().and_then(|s| {
+                            reelin_socle::billing::quotes(s)
+                                .into_iter()
+                                .max_by_key(|q| q.lines.len())
+                                .map(|q| q.id)
+                        });
+                        if let Some(id) = id {
+                            a.bill_go(reelin_socle::screens::billing::View::Quote(id), cx);
+                            if m == "devis-apercu"
+                                && let Some(s) = a.session()
+                            {
+                                s.billing.ui.preview = true;
+                            }
+                        }
+                    });
+                }
+            }
             Some("devis-cree") => {
                 app.onglet = Onglet::Dossiers;
                 if let Some(c) = app.cleis.clone() {
@@ -796,6 +864,15 @@ impl ReelinApp {
         crate::entreprise::marquer_essai(id, essai);
         if id == self.coffre {
             self.fiche_entreprise.essai = essai;
+            if self.lieu == crate::entreprise::Lieu::Reel
+                && let Some(c) = self.cleis.clone()
+            {
+                c.update(cx, |a, _| {
+                    if let Some(s) = a.session() {
+                        s.essai = essai;
+                    }
+                });
+            }
         }
         cx.notify();
     }
@@ -832,6 +909,7 @@ impl ReelinApp {
         self.charge = true;
         let essai = self.lieu == crate::entreprise::Lieu::Essai;
         let coffre = self.coffre.clone();
+        let en_essai = self.en_essai();
         let mut base = Base {
             moi: self.base.moi.clone(),
             ..Default::default()
@@ -843,6 +921,8 @@ impl ReelinApp {
             let s = app
                 .session()
                 .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+            // Entreprise d'essai (D-60) : PDF marqués « ESSAI », aucun envoi.
+            s.essai = en_essai;
             // Vrai coffre : son organisation notée pour le menu d'entreprise (D-60).
             if !essai && let Some(o) = s.org.as_ref() {
                 crate::entreprise::noter(&coffre, &o.m.name, &o.m.address);
@@ -1838,7 +1918,14 @@ impl Render for ReelinApp {
             }
         };
         let dialogue = crate::screens::dialogues::render(self, &t, window, cx);
-        let toast = self.toast.clone();
+        // Les messages de la facturation (socle de Cleis : « PDF enregistré », erreurs…) sont
+        // montrés comme ceux de Reelin (18/12/2026 : ils ne s'affichaient nulle part).
+        let toast = self.toast.clone().or_else(|| {
+            self.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
+                reelin_socle::app::Phase::Main(s) => s.toast.as_ref().map(|m| m.to_string()),
+                _ => None,
+            })
+        });
         div()
             .size_full()
             .flex()
@@ -1886,6 +1973,13 @@ impl Render for ReelinApp {
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toast = None;
+                                            if let Some(c) = this.cleis.clone() {
+                                                c.update(cx, |a, _| {
+                                                    if let Some(s) = a.session() {
+                                                        s.toast = None;
+                                                    }
+                                                });
+                                            }
                                             cx.notify();
                                         }))
                                         .child(msg),
@@ -2134,7 +2228,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mut nav = div().flex().items_end().h_full().gap(px(2.));
     // Vrai coffre fermé : ni onglets ni réglages tant qu'il n'est pas ouvert.
     let ferme = app.coffre_ferme(cx);
-    for o in Onglet::TOUS {
+    for &o in &app.ordre_onglets {
         if ferme {
             break;
         }
@@ -2146,7 +2240,38 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             .flex()
             .items_center()
             .font_weight(W_MEDIUM)
-            .no_drag();
+            .no_drag()
+            // Glissés de côté, les onglets changent d'ordre (comme dans Cleis, D-161 de Cleis).
+            .on_drop(cx.listener(
+                move |this, dt: &reelin_socle::screens::dnd::DraggedTab, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(d) = Onglet::depuis(&dt.id) {
+                        this.ordre_onglets = Onglet::deplacer(&this.ordre_onglets, d, o);
+                        crate::store::ecrire_onglets(
+                            &this
+                                .ordre_onglets
+                                .iter()
+                                .map(|o| o.cle())
+                                .collect::<Vec<_>>()
+                                .join(","),
+                        );
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_drag(
+                reelin_socle::screens::dnd::DraggedTab {
+                    id: o.cle().into(),
+                    label: o.libelle().into(),
+                },
+                {
+                    let ghost = t.clone();
+                    move |d, _, _, cx| {
+                        let (l, tt) = (d.label.clone(), ghost.clone());
+                        cx.new(|_| reelin_socle::screens::dnd::TabGhost(l, tt))
+                    }
+                },
+            );
         let el = if active {
             base.h(px(33.))
                 .mb(px(-1.))
@@ -2206,6 +2331,15 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 cx.notify();
             }))
     });
+    // Le voyant de connexion au serveur, comme dans Cleis (retour du 18/12/2026) : vraies
+    // entreprises seulement, le bac à sable n'a pas de serveur.
+    let voyant = if app.lieu == crate::entreprise::Lieu::Reel && !ferme {
+        app.cleis
+            .clone()
+            .and_then(|c| crate::facturation::voyant(&c, cx))
+    } else {
+        None
+    };
     let right = div()
         .flex()
         .items_center()
@@ -2213,6 +2347,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
         .gap(px(6.))
         .pr(px(8.))
         .when_some(version, |d, b| d.child(b))
+        .when_some(voyant, |d, v| d.child(v))
         .when(!ferme, |d| {
             d.child(
                 div()
@@ -2321,4 +2456,52 @@ fn tab_shape(t: &Tokens) -> impl IntoElement {
 /// Bouton de la charte avec son libellé.
 pub fn bouton(id: &str, t: &Tokens, kind: BtnKind, texte: &str) -> gpui_kit::Stateful<Div> {
     ui::button(SharedString::from(id.to_owned()), t, kind, false).child(texte.to_owned())
+}
+
+#[cfg(test)]
+mod tests_onglets {
+    use super::Onglet;
+
+    #[test]
+    fn ordre_relu_et_complete() {
+        assert_eq!(Onglet::ordre(""), Onglet::TOUS.to_vec());
+        let o = Onglet::ordre("pilotage, journee,inconnu,pilotage");
+        assert_eq!(
+            o,
+            [
+                Onglet::Pilotage,
+                Onglet::Journee,
+                Onglet::Prospection,
+                Onglet::Contacts,
+                Onglet::Dossiers
+            ]
+        );
+    }
+
+    #[test]
+    fn glisser() {
+        let t = Onglet::TOUS.to_vec();
+        // Pilotage posé sur Prospection (de droite à gauche) : avant elle.
+        assert_eq!(
+            Onglet::deplacer(&t, Onglet::Pilotage, Onglet::Prospection),
+            [
+                Onglet::Journee,
+                Onglet::Pilotage,
+                Onglet::Prospection,
+                Onglet::Contacts,
+                Onglet::Dossiers
+            ]
+        );
+        // Ma journée posée sur Contacts (de gauche à droite) : après elle.
+        assert_eq!(
+            Onglet::deplacer(&t, Onglet::Journee, Onglet::Contacts),
+            [
+                Onglet::Prospection,
+                Onglet::Contacts,
+                Onglet::Journee,
+                Onglet::Dossiers,
+                Onglet::Pilotage
+            ]
+        );
+    }
 }

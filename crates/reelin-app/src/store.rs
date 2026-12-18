@@ -153,6 +153,27 @@ fn fichier_canal() -> Option<PathBuf> {
         .map(|d| d.config_dir().join("canal.txt"))
 }
 
+fn fichier_onglets() -> Option<PathBuf> {
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin")
+        .map(|d| d.config_dir().join("onglets.txt"))
+}
+
+/// L'ordre des onglets du haut sur ce poste (vide : l'ordre habituel).
+pub fn lire_onglets() -> String {
+    fichier_onglets()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default()
+}
+
+pub fn ecrire_onglets(ordre: &str) {
+    if let Some(f) = fichier_onglets() {
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, ordre);
+    }
+}
+
 /// Le circuit des versions de ce poste : bêta (pré-versions comprises) ou stable (D-47).
 pub fn lire_canal_beta() -> bool {
     fichier_canal()

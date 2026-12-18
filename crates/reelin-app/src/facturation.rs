@@ -189,6 +189,17 @@ pub fn dialogues(
     })
 }
 
+/// Le voyant de connexion au serveur de Cleis (vert : synchronisé, orange : serveur non joint,
+/// gris : connexion en cours ; un clic relance la synchronisation), pour la barre de Reelin.
+pub fn voyant(cleis: &Entity<CleisApp>, cx: &mut gpui_kit::App) -> Option<AnyElement> {
+    cleis.update(cx, |app, cx| {
+        let t = app.tokens(cx).clone();
+        let s = app.session()?;
+        s.org.as_ref()?;
+        Some(reelin_socle::screens::main::sync_status(s, &t, cx).into_any_element())
+    })
+}
+
 /// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
 pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
     cleis.update(cx, |app, cx| {

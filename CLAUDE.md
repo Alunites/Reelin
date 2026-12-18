@@ -116,6 +116,14 @@ Fait le 18/12 (version 0.7.2, décision privée D-60, codé sans maquette à la 
 - Barre de titre : l'entreprise est un bouton bordé avec ▾, qui ouvre le menu d'entreprise (les entreprises du poste, le bac à sable, « Ajouter une entreprise… », « Entreprises et connexions »), aussi depuis l'accueil et l'écran d'ouverture. Changer d'entreprise relance Reelin. Capture : `--menu menu-entreprise`.
 - Le bac à sable reste, en entrée du menu, tant que l'entreprise d'essai ne sait pas se remplir d'un jeu d'essai.
 
+Fait le 18/12 au soir (version 0.7.3, retours du propriétaire notés dans la mémoire privée) :
+- Catalogue et coût des personnes au centime (`billing::exact`) : 0,66 € ne s'affiche plus 1 €, et revalider une case n'enregistre plus le montant arrondi ; le coût se modifie dans une case bordée, comme le prix.
+- Bouton PDF : « Enregistrer sous » (le PDF n'est plus gardé en mémoire hors des essais) ; les messages de la facturation du socle (`Session::toast`) s'affichent dans Reelin.
+- Voyant de connexion au serveur dans la barre de titre (`screens::main::sync_status` de Cleis), vraies entreprises seulement.
+- Onglets du haut déplaçables en les glissant, ordre gardé sur le poste (`onglets.txt`).
+- Entreprise d'essai (bac à sable ou entreprise marquée « essai ») : PDF titrés « … · ESSAI » avec la mention « Document d'essai, sans valeur », envoi par e-mail refusé (`Session::essai`).
+- Devis, maquette « EditeurDevis » (aperçu) : Édition, Côte à côte (par défaut) et Aperçu ; la page est dessinée à partir des mêmes opérations que le PDF (`reelin_docs::facture::pages`, `screens/bill_apercu.rs`), à jour à chaque modification ; prévision et mentions sous la page en Côte à côte. Colonnes du tableau du PDF élargies (le « — » de la remise recouvrait les totaux). Captures : `--menu devis-ouvert`, `--menu devis-apercu`.
+
 Suite :
 1. Maquettes en attente : saisie au clavier avec suggestions dans le devis ; modèles de devis, habillage par marque, éditeur de devis et PDF. Puis PDF de la commande et coûts engagés dans les marges ; langue du devis (prend `nom_en`, `texte_en`) ; import de la paie (coefficient mesuré).
 2. Branchement : fait pour la session, les espaces Reelin et Prospection, le compteur des dossiers. Numéros des factures, avoirs, devis et commandes par le compteur du serveur, avec la clé de reprise de Seamline 0.5.1 (réponse perdue ou deux postes : même numéro, aucun trou) : faits sur la branche `refacto/independance`. Entreprise d'essai sur le serveur : Seamline prêt (S-08), rejointe par l'accueil actuel ; l'ajout d'une entreprise dans Réglages › Entreprises et connexions attend sa maquette. Restent : espace des coûts, robot.

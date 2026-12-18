@@ -45,7 +45,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let costs = b::costs(s).filter(|_| b::sees_costs(s));
     let edit = b::is_admin(s) && b::admin_space(s).is_some();
     let choisie = s.billing.ui.cout_sel.clone();
-    let money = |v: Option<i64>| v.map(|x| b::whole(x, &cur)).unwrap_or_else(|| "—".into());
+    let money = |v: Option<i64>| v.map(|x| b::exact(x, &cur)).unwrap_or_else(|| "—".into());
 
     // Personnes.
     let cols = [FILL, FILL, col(170.), num(150.), num(70.), num(100.)];
@@ -75,7 +75,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .collect::<Vec<_>>()
             .join(", ");
         let base_txt = match base.and_then(|b| b.montant) {
-            Some(m) => format!("{} {}", b::whole(m, &cur), st.base()),
+            Some(m) => format!("{} {}", b::exact(m, &cur), st.base()),
             None => "—".into(),
         };
         let coef = if base.and_then(|b| b.montant).is_some() {
@@ -228,7 +228,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .unwrap_or_else(|| c::statut_de(p.kind));
         let montant = base
             .and_then(|b| b.montant)
-            .map(|m| b::whole(m, &cur))
+            .map(|m| b::exact(m, &cur))
             .unwrap_or_default();
         let metiers = p
             .activities

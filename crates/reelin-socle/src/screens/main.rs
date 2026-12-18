@@ -979,8 +979,9 @@ fn topbar(
     title_bar(t, window, bar)
 }
 
-/// Top bar: where the vault lives and whether it is in step (mockup: "Synced").
-fn sync_status(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+/// Top bar: where the vault lives and whether it is in step (mockup: "Synced"). Also drawn by
+/// Reelin in its own title bar.
+pub fn sync_status(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
     let (dot, label, tip_text): (gpui_kit::Hsla, String, String) = match &s.org {
         // Mockup 37d: the dot alone; its tooltip names the connection ("Local", not "On this
         // computer"), or the place the personal vault syncs with.

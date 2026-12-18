@@ -303,8 +303,13 @@ pub struct BillingUi {
     /// The invoice and the purchase shown beside their lists.
     pub invoice: Option<DocId>,
     pub purchase: Option<DocId>,
-    /// The quote shown as it prints (Preview).
+    /// The quote shown as it prints, alone (Aperçu).
     pub preview: bool,
+    /// Reelin (maquette « EditeurDevis », 18/12/2026) : Édition seule ; sinon, hors Aperçu, le
+    /// devis et sa page côte à côte (par défaut).
+    pub edition_seule: bool,
+    /// La page montrée par l'aperçu (0 : la première).
+    pub apercu_page: usize,
     /// Projects grouped by client, or by status.
     pub group: Option<&'static str>,
     /// Columns hidden in the projects' table (70a).
@@ -543,6 +548,7 @@ impl CleisApp {
             let ui = &mut s.billing.ui;
             if ui.view != v {
                 ui.preview = false;
+                ui.apercu_page = 0;
             }
             if let View::Project(_) = v
                 && !matches!(ui.view, View::Project(_))
@@ -3324,7 +3330,7 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<CleisApp>) ->
             let bl = c.billing.clone().unwrap_or_default();
             let rate = bl
                 .rate_day
-                .map(|d| crate::trf!("{} / day", b::whole(d, &cur)))
+                .map(|d| crate::trf!("{} / day", b::exact(d, &cur)))
                 .or(bl
                     .rate_hour
                     .map(|h| crate::trf!("{} / h", b::whole(h, &cur))))

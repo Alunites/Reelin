@@ -9204,7 +9204,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-app"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "calamine",
@@ -9230,7 +9230,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-core"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "data-encoding",
  "serde",
@@ -9242,7 +9242,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-docs"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "flate2",
  "reelin-core",
@@ -9252,7 +9252,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-socle"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "async-channel",

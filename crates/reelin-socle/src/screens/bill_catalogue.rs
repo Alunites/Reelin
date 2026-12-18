@@ -130,11 +130,11 @@ fn apercu_prix(
                 .flex()
                 .gap(px(6.))
                 .child(div().text_color(t.text_muted).child(
-                    format!("{} →", avant.map(|v| b::whole(v, &cur)).unwrap_or_else(|| "—".into())),
+                    format!("{} →", avant.map(|v| b::exact(v, &cur)).unwrap_or_else(|| "—".into())),
                 ))
                 .child(
                     div().font_weight(W_STRONG).child(
-                        neuf.map(|v| b::whole(v, &cur))
+                        neuf.map(|v| b::exact(v, &cur))
                             .unwrap_or_else(|| "illisible".into()),
                     ),
                 )
@@ -221,7 +221,7 @@ fn cout_selon(
             )
             .child(
                 div().text_color(t.text_muted).child(
-                    cout.map(|v| b::whole(v, &cur))
+                    cout.map(|v| b::exact(v, &cur))
                         .unwrap_or_else(|| "—".into()),
                 ),
             )
@@ -268,12 +268,12 @@ fn cout_selon(
             .unwrap_or_else(|| crate::couts::statut_de(p.kind));
         let detail = match base.and_then(|b| b.montant) {
             Some(m) if st == crate::couts::Statut::Independant => {
-                format!("{} · {} HT", st.libelle(), b::whole(m, &cur))
+                format!("{} · {} HT", st.libelle(), b::exact(m, &cur))
             }
             Some(m) => format!(
                 "{} · {} {} {}",
                 st.libelle(),
-                b::whole(m, &cur),
+                b::exact(m, &cur),
                 st.base(),
                 crate::couts::ecrire_coef(couts.coef(st))
             ),
@@ -1200,7 +1200,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                                     "Prix changé le {} ({} avant)",
                                     b::short_day(h.quand.div_euclid(86_400)),
                                     h.avant
-                                        .map(|v| b::whole(v, &cur))
+                                        .map(|v| b::exact(v, &cur))
                                         .unwrap_or_else(|| "—".into())
                                 ))),
                         )
@@ -1221,7 +1221,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                                         field_box(
                                             s,
                                             key.clone(),
-                                            &p.map(|v| b::whole(v, &cur)).unwrap_or_default(),
+                                            &p.map(|v| b::exact(v, &cur)).unwrap_or_default(),
                                             "—",
                                             t,
                                             true,
@@ -1240,7 +1240,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                             .into_any_element()
                     } else {
                         div()
-                            .child(p.map(|v| b::whole(v, &cur)).unwrap_or_default())
+                            .child(p.map(|v| b::exact(v, &cur)).unwrap_or_default())
                             .into_any_element()
                     })),
             ));
@@ -1250,15 +1250,18 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                 div()
                     .w_full()
                     .text_color(t.text_muted)
+                    // Retour du 18/12/2026 : le coût se lit et se modifie comme le prix (case
+                    // bordée), au lieu d'un texte sans cadre.
                     .child(a_valider_case(
                         s,
                         format!("cat.{}.cout", a.id),
-                        bare_box(
+                        field_box(
                             s,
                             format!("cat.{}.cout", a.id),
-                            &cout.map(|v| b::whole(v, &cur)).unwrap_or_default(),
+                            &cout.map(|v| b::exact(v, &cur)).unwrap_or_default(),
                             "—",
                             t,
+                            true,
                         ),
                         t,
                         cx,
@@ -1526,7 +1529,7 @@ fn panneau(
                     .into_any_element()
             })
     };
-    let money = |v: Option<i64>| v.map(|x| b::whole(x, &cur)).unwrap_or_default();
+    let money = |v: Option<i64>| v.map(|x| b::exact(x, &cur)).unwrap_or_default();
     // Vendue au jour, à l'heure, au forfait.
     // FR ou EN : le nom et le texte du devis ; le reste ne dépend pas de la langue.
     let en = s.billing.ui.cat_en;
@@ -1678,7 +1681,7 @@ fn panneau(
                         .child(b::short_day(h.quand.div_euclid(86_400))),
                 )
                 .child(div().flex_1().child(match h.avant {
-                    Some(v) => format!("{} → {}", b::whole(v, &cur), money(h.apres)),
+                    Some(v) => format!("{} → {}", b::exact(v, &cur), money(h.apres)),
                     None => format!("Prix fixé à {}", money(h.apres)),
                 }))
                 .child(div().text_color(t.text_faint).child(h.qui.clone())),
@@ -1834,7 +1837,7 @@ fn panneau(
                             )
                             .child(match (prix, f.cout, mg) {
                                 (Some(p), Some(cc), Some(m)) => {
-                                    format!("{} · {m} %", b::whole(p - cc, &cur))
+                                    format!("{} · {m} %", b::exact(p - cc, &cur))
                                 }
                                 _ => "—".into(),
                             }),
