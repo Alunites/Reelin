@@ -3783,5 +3783,9 @@
   "Invoice not numbered yet: {}": "Facture pas encore numérotée : {}",
   "Not created: the server gave no number": "Non créé : le serveur n'a pas donné de numéro",
   "Not created: the server gave no number ({})": "Non créé : le serveur n'a pas donné de numéro ({})",
-  "The invoice is being numbered": "La facture est en cours de numérotation"
+  "The invoice is being numbered": "La facture est en cours de numérotation",
+  "Latest version": "Dernière version",
+  "No newer Seamline, pre-releases included": "Aucun Seamline plus récent, préversions comprises",
+  "Not checked": "Non vérifié",
+  "Check for a newer version, pre-releases included": "Rechercher une version plus récente, préversions comprises"
 }

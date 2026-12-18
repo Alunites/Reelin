@@ -42,6 +42,9 @@ pub struct SendingUi {
     /// Mockup 60a: the server's version, an update asked (its version, its state, what went
     /// wrong), the confirmation shown.
     pub server_version: Option<String>,
+    /// Versions de Seamline demandées à GitHub (pré-versions comprises) : en cours, puis la
+    /// réponse (la version plus récente, aucune, ou l'erreur).
+    pub server_check: Option<Option<Result<Option<String>, String>>>,
     pub updating: Option<(String, String, Option<String>)>,
     pub confirm_update: bool,
     /// Mockup 67b: the panel of the update open (till Close), what it did, line by line (the
@@ -113,6 +116,7 @@ impl SendingUi {
             tested: vec![],
             dialog: None,
             server_version: None,
+            server_check: None,
             updating: None,
             confirm_update: false,
             panel: false,
@@ -599,10 +603,18 @@ impl CleisApp {
             cx.spawn(async move |this, cx| {
                 let h = hello.await;
                 this.update(cx, |app, cx| {
+                    let admin =
+                        org_mut(app).is_some_and(|o| o.can(Perm::Admins) && !o.m.in_folder());
+                    let mut ask = false;
                     if let (Some(h), Some(ui)) =
                         (h, org_mut(app).and_then(|o| o.ui.sending.as_mut()))
                     {
                         ui.server_version = Some(h.version);
+                        // Une version plus récente de Seamline cherchée sans clic, à l'ouverture.
+                        ask = admin && ui.server_check.is_none();
+                    }
+                    if ask && !app.no_shortcuts {
+                        app.check_server_version(cx);
                     }
                     cx.notify();
                 })
@@ -1260,6 +1272,13 @@ pub fn latest_known(_app_update: Option<&str>) -> String {
 
 static SERVER_LATEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// Une version de Seamline trouvée par la vérification : proposée si plus récente.
+pub fn offer_server(v: &str) {
+    if crate::update::newer(v, &latest_known(None)) {
+        set_server_latest(Some(v.to_owned()));
+    }
+}
+
 /// Tests: a Seamline version newer than the app's (mockup 60a).
 pub fn set_server_latest(v: Option<String>) {
     if let Ok(mut l) = SERVER_LATEST.lock() {
@@ -1329,6 +1348,46 @@ pub fn version_row(
             );
         }
         None => {}
+    }
+    // Chercher maintenant une version plus récente de Seamline, pré-versions comprises.
+    if admin
+        && !newer
+        && ui
+            .updating
+            .as_ref()
+            .is_none_or(|u| u.2.is_some() || u.1 == "done")
+    {
+        match &ui.server_check {
+            Some(None) => {
+                r = r.child(chip(t, Tone::Auto, tr("Checking…"), false));
+            }
+            Some(Some(Ok(_))) => {
+                r = r.child(
+                    div()
+                        .id("server-check-none")
+                        .child(chip(t, Tone::Ok, tr("Latest version"), false))
+                        .tooltip(tip(tr("No newer Seamline, pre-releases included"))),
+                );
+            }
+            Some(Some(Err(e))) => {
+                r = r.child(
+                    div()
+                        .id("server-check-failed")
+                        .child(chip(t, Tone::Danger, tr("Not checked"), false))
+                        .tooltip(tip(e.clone())),
+                );
+            }
+            None => {}
+        }
+        let checking = matches!(ui.server_check, Some(None));
+        r = r.child(
+            icon_button("server-check", t, "refresh", true)
+                .tooltip(tip(tr("Check for a newer version, pre-releases included")))
+                .when(!checking, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.check_server_version(cx)))
+                })
+                .test_support(),
+        );
     }
     if newer && !updates_itself(&v) {
         r = r.child(
@@ -1447,6 +1506,51 @@ pub fn update_dialog(
 
 impl CleisApp {
     /// Asks the server to update itself, then follows it until it answers with the version.
+    /// Versions de Seamline lues sur GitHub (pré-versions comprises ; un substitut dans la
+    /// démonstration et les essais) ; une plus récente est proposée par Update.
+    pub fn check_server_version(&mut self, cx: &mut Context<Self>) {
+        let Some(ui) = org_mut(self).and_then(|o| o.ui.sending.as_mut()) else {
+            return;
+        };
+        let Some(server) = ui.server_version.clone() else {
+            return;
+        };
+        ui.server_check = Some(None);
+        cx.notify();
+        let stand_in = crate::update::SEAMLINE_STAND_IN
+            .lock()
+            .ok()
+            .is_some_and(|s| s.is_some());
+        if self.demo && !stand_in {
+            if let Some(ui) = org_mut(self).and_then(|o| o.ui.sending.as_mut()) {
+                ui.server_check = Some(Some(Ok(None)));
+            }
+            return;
+        }
+        let key = self
+            .session()
+            .and_then(|s| s.org.as_ref().map(|o| o.m.key()));
+        let task = cx.background_spawn(async move { crate::update::check_server(&server) });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(Some(v)) = &found {
+                    super::sending::offer_server(v);
+                }
+                let shown = this
+                    .session()
+                    .and_then(|s| s.org.as_ref().map(|o| o.m.key()));
+                if shown == key
+                    && let Some(ui) = org_mut(this).and_then(|o| o.ui.sending.as_mut())
+                {
+                    ui.server_check = Some(Some(found));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn update_server(&mut self, to: String, cx: &mut Context<Self>) {
         if let Some(ui) = org_mut(self).and_then(|o| o.ui.sending.as_mut()) {
             ui.confirm_update = false;
