@@ -395,8 +395,10 @@ pub fn page(
             }
         }
     }
-    // Mockup 32c: another organization, joined or created from here.
-    if s.org.is_some() {
+    // Mockup 32c: another organization, joined or created from here. Not in Reelin (D-60): one
+    // vault per company there, added from the company menu, so that two organizations' records
+    // never mix in one vault.
+    if s.org.is_some() && !reelin_mode() {
         let active = s.settings_page == "Add an organization";
         nav = nav.child(div().h(px(12.))).child(
             div()

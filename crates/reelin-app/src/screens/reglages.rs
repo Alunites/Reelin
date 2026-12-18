@@ -159,106 +159,10 @@ fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
         .child(connexion("ent-sage", "Comptabilité", "Fichiers", "export d'écritures, à importer dans un dossier d'essai"))
         .child(connexion("ent-paie", "Paie", "Fichiers", "export de la paie, jeu fictif"))
         .child(div().pt(px(6.)).child(reinitialiser(reinit, t, cx)));
-    // D-55 : le vrai coffre de ce poste (à mot de passe), qui rejoint l'organisation sur le
-    // serveur ; changer d'entreprise relance Reelin.
+    // D-55, D-60 : les vrais coffres de ce poste, un par entreprise (Alunites, l'entreprise
+    // d'essai…), chacun rejoint à son organisation ; changer d'entreprise relance Reelin.
     let reel = app.lieu == crate::entreprise::Lieu::Reel;
-    let coffre_reel = crate::entreprise::coffre_reel_existe();
-    let ajout = if reel {
-        let (nom, adresse) = app
-            .cleis
-            .as_ref()
-            .and_then(|c| match &c.read(cx).phase {
-                reelin_socle::app::Phase::Main(s) => s
-                    .org
-                    .as_ref()
-                    .map(|o| (o.m.name.clone(), o.m.address.clone())),
-                _ => None,
-            })
-            .unwrap_or_else(|| ("Mon coffre".into(), String::new()));
-        ui::section(t)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(div().font_weight(ui::W_STRONG).child(nom))
-                            .child(kit::faint(t, "Vraies données, sur le serveur · active")),
-                    )
-                    .child(
-                        clic(
-                            crate::app::bouton(
-                                "ent-essai",
-                                t,
-                                BtnKind::Default,
-                                "Ouvrir le bac à sable",
-                            ),
-                            cx,
-                            |this, _, cx| {
-                                this.changer_entreprise(crate::entreprise::Lieu::Essai, cx)
-                            },
-                        )
-                        .tooltip(ui::tip("Reelin redémarre sur le bac à sable")),
-                    ),
-            )
-            .when(!adresse.is_empty(), |d| {
-                d.child(ligne(
-                    "ent-serveur",
-                    "Serveur",
-                    div().child(adresse),
-                    "Le serveur Seamline de l'organisation, par le réseau du bureau ou le VPN",
-                ))
-            })
-    } else {
-        ui::section(t)
-            .child(ui::section_title(t, "Ajouter une entreprise"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(div().font_weight(ui::W_STRONG).child(if coffre_reel {
-                                "Mon coffre"
-                            } else {
-                                "Rejoindre l'organisation"
-                            }))
-                            .child(kit::faint(
-                                t,
-                                if coffre_reel {
-                                    "Vos vraies données, sur ce poste et le serveur"
-                                } else {
-                                    "Adresse du serveur et code d'invitation"
-                                },
-                            )),
-                    )
-                    .child(
-                        clic(
-                            crate::app::bouton(
-                                "ent-rejoindre",
-                                t,
-                                BtnKind::Primary,
-                                if coffre_reel { "Ouvrir" } else { "Ajouter une entreprise" },
-                            ),
-                            cx,
-                            |this, _, cx| this.changer_entreprise(crate::entreprise::Lieu::Reel, cx),
-                        )
-                        .tooltip(ui::tip(if coffre_reel {
-                            "Reelin redémarre sur votre coffre"
-                        } else {
-                            "Reelin redémarre : mot de passe de votre coffre, puis l'adresse du serveur et le code d'invitation donnés par un administrateur dans Cleis"
-                        })),
-                    ),
-            )
-    };
+    let ajout = liste_entreprises(app, t, cx);
     let beta = crate::store::lire_canal_beta();
     let canal = reelin_socle::ui::slide_seg(
         "ent-canal",
@@ -315,6 +219,127 @@ fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
         .when(!reel, |d| d.child(essai))
         .child(ajout)
         .child(versions)
+}
+
+/// Les vraies entreprises de ce poste : nom, serveur, marque « essai » (badge TEST), « Ouvrir » ;
+/// puis « Ajouter une entreprise » et le bac à sable.
+fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let reel = app.lieu == crate::entreprise::Lieu::Reel;
+    let mut sec = ui::section(t).child(ui::section_title(t, "Entreprises"));
+    for f in crate::entreprise::entreprises() {
+        let active = reel && f.id == app.coffre;
+        let nom = if active {
+            app.nom_entreprise(cx)
+        } else {
+            crate::app::nom_fiche(&f)
+        };
+        let detail = match (f.adresse.is_empty(), active) {
+            (true, true) => "Ouverte".to_owned(),
+            (true, false) => "Pas encore rejointe".to_owned(),
+            (false, true) => format!("{} · ouverte", f.adresse),
+            (false, false) => f.adresse.clone(),
+        };
+        let id = f.id.clone();
+        let id_essai = f.id.clone();
+        let essai = f.essai;
+        sec = sec.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(4.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().font_weight(ui::W_STRONG).child(nom))
+                                .when(essai, |d| {
+                                    d.child(
+                                        div()
+                                            .h(px(16.))
+                                            .px(px(5.))
+                                            .rounded(RADIUS_SM)
+                                            .bg(t.warning_bg)
+                                            .text_color(t.warning_text)
+                                            .text_size(TEXT_XS)
+                                            .font_weight(ui::W_STRONG)
+                                            .flex()
+                                            .items_center()
+                                            .child("TEST"),
+                                    )
+                                }),
+                        )
+                        .child(kit::faint(t, detail)),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("ent-essai-{}", f.id)))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(TEXT_SM)
+                        .text_color(t.text_muted)
+                        .child("Essai")
+                        .child(clic(
+                            ui::switch(SharedString::from(format!("ent-essai-sw-{}", f.id)), t, essai),
+                            cx,
+                            move |this, _, cx| this.marquer_essai(&id_essai, !essai, cx),
+                        ))
+                        .tooltip(ui::tip(
+                            "Entreprise d'essai : badge TEST, pour tester sans toucher aux vraies données",
+                        )),
+                )
+                .when(!active, |d| {
+                    d.child(
+                        clic(
+                            crate::app::bouton(
+                                &format!("ent-ouvrir-{}", f.id),
+                                t,
+                                BtnKind::Default,
+                                "Ouvrir",
+                            ),
+                            cx,
+                            move |this, _, cx| this.ouvrir_coffre(&id, cx),
+                        )
+                        .tooltip(ui::tip("Reelin redémarre sur cette entreprise")),
+                    )
+                }),
+        );
+    }
+    sec.child(
+        div()
+            .pt(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                clic(
+                    crate::app::bouton("ent-ajouter", t, BtnKind::Primary, "Ajouter une entreprise"),
+                    cx,
+                    |this, _, cx| this.ajouter_entreprise(cx),
+                )
+                .tooltip(ui::tip(
+                    "Reelin redémarre : mot de passe du nouveau coffre, puis l'adresse du serveur et le code d'invitation donnés par un administrateur",
+                )),
+            )
+            .when(reel, |d| {
+                d.child(
+                    clic(
+                        crate::app::bouton("ent-essai", t, BtnKind::Default, "Ouvrir le bac à sable"),
+                        cx,
+                        |this, _, cx| this.changer_entreprise(crate::entreprise::Lieu::Essai, cx),
+                    )
+                    .tooltip(ui::tip("Données fictives sur ce poste ; Reelin redémarre")),
+                )
+            }),
+    )
 }
 
 /// La réinitialisation des données d'essai, avec sa confirmation (D-37).

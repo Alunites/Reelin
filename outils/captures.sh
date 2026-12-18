@@ -33,6 +33,7 @@ essai() {
 }
 for theme in ${THEMES:-dark}; do
   shot "journee-$theme" --tab journee --theme $theme
+  shot "menu-entreprise-$theme" --tab journee --menu menu-entreprise --theme $theme
   shot "fiche-$theme" --tab prospection --menu fiche --theme $theme
   shot "prospection-$theme" --tab prospection --theme $theme
   shot "dossier-$theme" --tab dossiers --theme $theme

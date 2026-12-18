@@ -191,6 +191,10 @@ pub struct ReelinApp {
     pub demo: bool,
     /// L'entreprise ouverte : bac à sable ou vrai coffre (D-55).
     pub lieu: crate::entreprise::Lieu,
+    /// Le vrai coffre ouvert (vide : le premier ; D-60), et sa fiche du registre (nom, serveur,
+    /// marque « essai »), lue au démarrage.
+    pub coffre: String,
+    pub fiche_entreprise: crate::entreprise::Fiche,
     /// Les fiches de Reelin lues du coffre ouvert.
     pub charge: bool,
     /// Essai de l'export complet demandé au lancement (D-57, étape 11).
@@ -229,7 +233,21 @@ pub struct ReelinApp {
     pub dlg_geste: Option<(f32, f32)>,
     /// Réglages ouverts (page Réglages de Cleis, D-38) : l'état de la rubrique Prospection.
     pub reglages: Option<Dialogue>,
+    /// Le menu d'entreprise de la barre de titre (D-60), et l'instant où il s'est fermé (le clic
+    /// qui le ferme ne le rouvre pas).
+    pub menu_entreprise: bool,
+    pub menu_ferme: Option<std::time::Instant>,
     pub _subs: Vec<Subscription>,
+}
+
+/// Le nom d'une entreprise du registre ; « Nouvelle entreprise » tant qu'elle n'a pas été
+/// ouverte.
+pub fn nom_fiche(f: &crate::entreprise::Fiche) -> String {
+    if f.nom.trim().is_empty() {
+        "Nouvelle entreprise".into()
+    } else {
+        f.nom.clone()
+    }
 }
 
 /// Instant présent en millisecondes.
@@ -325,6 +343,8 @@ impl ReelinApp {
             base,
             demo: o.demo,
             lieu,
+            coffre: crate::entreprise::coffre_actif(),
+            fiche_entreprise: crate::entreprise::fiche(&crate::entreprise::coffre_actif()),
             charge: false,
             exporter: o.exporter.clone(),
             empreinte_contacts,
@@ -354,6 +374,8 @@ impl ReelinApp {
             pilotage_periode: 0,
             pilotage_n1: false,
             dlg_geste: None,
+            menu_entreprise: false,
+            menu_ferme: None,
             _subs: subs,
         };
         if let Some(c) = app.cleis.clone()
@@ -392,6 +414,7 @@ impl ReelinApp {
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
             Some("entreprises") => app.ouvrir_entreprises(window, cx),
+            Some("menu-entreprise") => app.menu_entreprise = true,
             Some("exercice") => {
                 app.ouvrir_page_reglages(crate::screens::reglages::EXERCICE, window, cx)
             }
@@ -730,8 +753,8 @@ impl ReelinApp {
             .is_some_and(|c| !matches!(c.read(cx).phase, reelin_socle::app::Phase::Main(_)))
     }
 
-    /// Le nom montré en haut à gauche : le bac à sable, l'organisation du vrai coffre, ou
-    /// « Mon coffre » sans organisation.
+    /// Le nom montré en haut à gauche : le bac à sable, l'organisation du vrai coffre ouvert, ou
+    /// celle notée à sa dernière ouverture.
     pub fn nom_entreprise(&self, cx: &gpui_kit::App) -> String {
         match self.lieu {
             crate::entreprise::Lieu::Essai if self.cleis.is_some() => "Bac à sable".into(),
@@ -743,7 +766,16 @@ impl ReelinApp {
                     reelin_socle::app::Phase::Main(s) => s.org.as_ref().map(|o| o.m.name.clone()),
                     _ => None,
                 })
-                .unwrap_or_else(|| "Mon coffre".into()),
+                .unwrap_or_else(|| nom_fiche(&self.fiche_entreprise)),
+        }
+    }
+
+    /// L'entreprise ouverte est une entreprise d'essai : le bac à sable, ou un vrai coffre marqué
+    /// « essai » (D-60).
+    pub fn en_essai(&self) -> bool {
+        match self.lieu {
+            crate::entreprise::Lieu::Essai => self.cleis.is_some(),
+            crate::entreprise::Lieu::Reel => self.fiche_entreprise.essai,
         }
     }
 
@@ -759,6 +791,37 @@ impl ReelinApp {
         }
     }
 
+    /// Marque l'entreprise `id` comme entreprise d'essai, ou l'inverse.
+    pub fn marquer_essai(&mut self, id: &str, essai: bool, cx: &mut Context<Self>) {
+        crate::entreprise::marquer_essai(id, essai);
+        if id == self.coffre {
+            self.fiche_entreprise.essai = essai;
+        }
+        cx.notify();
+    }
+
+    /// Ouvre le vrai coffre `id` (une autre entreprise) : Reelin redémarre.
+    pub fn ouvrir_coffre(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.lieu == crate::entreprise::Lieu::Reel && self.coffre == id {
+            return;
+        }
+        self.ecrire(cx);
+        match crate::entreprise::ecrire_coffre(id) {
+            Ok(()) => cx.restart(),
+            Err(e) => {
+                self.toast = Some(format!("Changement impossible : {e}"));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Ajoute une entreprise : un nouveau coffre, ouvert par l'accueil (mot de passe, adresse du
+    /// serveur, code d'invitation).
+    pub fn ajouter_entreprise(&mut self, cx: &mut Context<Self>) {
+        let id = crate::entreprise::nouvel_id();
+        self.ouvrir_coffre(&id, cx);
+    }
+
     /// Lit les fiches de Reelin et les contacts du coffre ouvert. Bac à sable : jeu fictif au
     /// premier lancement, recalé à la date du jour, projets d'exemple rattachés à une marque.
     /// Vrai coffre : ce qu'il contient, rien d'inventé.
@@ -768,6 +831,7 @@ impl ReelinApp {
         };
         self.charge = true;
         let essai = self.lieu == crate::entreprise::Lieu::Essai;
+        let coffre = self.coffre.clone();
         let mut base = Base {
             moi: self.base.moi.clone(),
             ..Default::default()
@@ -779,6 +843,10 @@ impl ReelinApp {
             let s = app
                 .session()
                 .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+            // Vrai coffre : son organisation notée pour le menu d'entreprise (D-60).
+            if !essai && let Some(o) = s.org.as_ref() {
+                crate::entreprise::noter(&coffre, &o.m.name, &o.m.address);
+            }
             // Vrai coffre : qui utilise l'app est un membre de l'organisation (D-57, A4).
             if !essai {
                 base.moi_id = s
@@ -1833,41 +1901,30 @@ impl Render for ReelinApp {
     }
 }
 
-/// L'entreprise ouverte. Une seule aujourd'hui, le bac à sable (D-47) : pas de menu (il
-/// n'apparaît qu'à partir de deux entreprises), un badge TEST ; un clic ouvre « Entreprises et
-/// connexions ».
+/// L'entreprise ouverte et son menu (D-60, retour du 18/12/2026 : on ne voyait pas si c'était un
+/// menu ou une session). Un bouton bordé, avec ▾ : les entreprises de ce poste, le bac à sable,
+/// « Ajouter une entreprise… ». Badge TEST pour une entreprise d'essai.
 fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
-    let essai = app.lieu == crate::entreprise::Lieu::Essai && app.cleis.is_some();
-    let ferme = app.coffre_ferme(cx);
+    let essai = app.en_essai();
     let nom = app.nom_entreprise(cx);
-    div()
+    let ouvert = app.menu_entreprise;
+    let bouton = div()
         .id("entreprise")
         .no_drag()
         .h(px(26.))
-        .px(px(8.))
+        .pl(px(8.))
+        .pr(px(6.))
         .min_w_0()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(6.))
         .rounded(RADIUS_MD)
+        .border_1()
+        .border_color(if ouvert { t.line_strong } else { t.line })
+        .when(ouvert, |d| d.bg(t.surface_hover))
         .cursor_pointer()
-        .hover(|d| d.bg(t.surface_hover))
-        .when(essai, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .h(px(18.))
-                    .px(px(6.))
-                    .rounded(RADIUS_SM)
-                    .bg(t.warning_bg)
-                    .text_color(t.warning_text)
-                    .text_size(TEXT_XS)
-                    .font_weight(ui::W_STRONG)
-                    .flex()
-                    .items_center()
-                    .child("TEST"),
-            )
-        })
+        .hover(|d| d.bg(t.surface_hover).border_color(t.line_strong))
+        .when(essai, |d| d.child(badge_test(t)))
         .child(
             div()
                 .min_w_0()
@@ -1879,22 +1936,162 @@ fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl 
                 .text_color(t.text)
                 .child(nom),
         )
+        .child(ui::icon("chevron", 12., t.text_muted))
         .tooltip(ui::tip(if essai {
-            "Entreprise d'essai : données fictives, rien ne part vers l'extérieur"
-        } else if ferme {
-            "Revenir au bac à sable (Reelin redémarre)"
-        } else if app.lieu == crate::entreprise::Lieu::Reel {
-            "Vos vraies données, sur le serveur de l'organisation"
+            "Entreprise d'essai : changer d'entreprise"
         } else {
-            "Le coffre n'a pas pu être ouvert"
+            "Changer d'entreprise"
         }))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            if ferme {
-                this.changer_entreprise(crate::entreprise::Lieu::Essai, cx);
-            } else {
-                this.ouvrir_entreprises(window, cx);
+        .on_click(cx.listener(|this, _, _, cx| {
+            let vient_de_fermer = this
+                .menu_ferme
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(300));
+            if !vient_de_fermer {
+                this.menu_entreprise = !this.menu_entreprise;
+            }
+            cx.notify();
+        }));
+    div().relative().min_w_0().child(bouton).when(ouvert, |d| {
+        d.child(ui::popup_below_left(menu_entreprise(app, t, cx), px(26.)))
+    })
+}
+
+/// Le badge des entreprises d'essai.
+fn badge_test(t: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .h(px(16.))
+        .px(px(5.))
+        .rounded(RADIUS_SM)
+        .bg(t.warning_bg)
+        .text_color(t.warning_text)
+        .text_size(TEXT_XS)
+        .font_weight(ui::W_STRONG)
+        .flex()
+        .items_center()
+        .child("TEST")
+}
+
+/// Le menu d'entreprise : une ligne par entreprise de ce poste (coche sur celle ouverte), le bac
+/// à sable, puis les actions.
+fn menu_entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let ferme = app.coffre_ferme(cx);
+    let reel = app.lieu == crate::entreprise::Lieu::Reel;
+    let ligne = |id: SharedString, nom: String, active: bool, essai: bool, aide: String| {
+        ui::menu_item(id, t, None, "", false)
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex_none()
+                    .when(active, |d| d.child(ui::icon("check", 14., t.accent_text))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .when(active, |d| d.font_weight(W_MEDIUM))
+                    .child(nom),
+            )
+            .when(essai, |d| d.child(badge_test(t)))
+            .tooltip(ui::tip(aide))
+    };
+    let mut m = ui::menu_box(t)
+        .relative()
+        .w(px(260.))
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            if this.menu_entreprise {
+                this.menu_entreprise = false;
+                this.menu_ferme = Some(std::time::Instant::now());
+                cx.notify();
             }
         }))
+        .child(
+            div()
+                .px(px(8.))
+                .pt(px(4.))
+                .pb(px(2.))
+                .text_size(TEXT_XS)
+                .text_color(t.text_faint)
+                .child("Entreprises"),
+        );
+    for f in crate::entreprise::entreprises() {
+        let active = reel && f.id == app.coffre;
+        let aide = if f.adresse.is_empty() {
+            "Vos données sur le serveur de l'entreprise".to_owned()
+        } else {
+            format!("Serveur {}", f.adresse)
+        };
+        let id = f.id.clone();
+        m = m.child(
+            ligne(
+                SharedString::from(format!("ent-menu-{}", f.id)),
+                nom_fiche(&f),
+                active,
+                f.essai,
+                aide,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.menu_entreprise = false;
+                this.ouvrir_coffre(&id, cx);
+                cx.notify();
+            })),
+        );
+    }
+    m = m.child(
+        ligne(
+            "ent-menu-bac".into(),
+            "Bac à sable".into(),
+            !reel,
+            false,
+            "Données fictives sur ce poste, pour essayer et développer".into(),
+        )
+        .child(
+            div()
+                .text_size(TEXT_XS)
+                .text_color(t.text_faint)
+                .child("local"),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.menu_entreprise = false;
+            if this.lieu != crate::entreprise::Lieu::Essai {
+                this.changer_entreprise(crate::entreprise::Lieu::Essai, cx);
+            }
+            cx.notify();
+        })),
+    );
+    m = m
+        .child(div().my(px(4.)).h(px(1.)).bg(t.line))
+        .child(
+            ui::menu_item("ent-menu-ajout", t, Some("plus"), "Ajouter une entreprise…", false)
+                .tooltip(ui::tip(
+                    "Reelin redémarre : mot de passe du nouveau coffre, adresse du serveur et code d'invitation",
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.menu_entreprise = false;
+                    this.ajouter_entreprise(cx);
+                    cx.notify();
+                })),
+        );
+    if !ferme {
+        m = m.child(
+            ui::menu_item(
+                "ent-menu-reglages",
+                t,
+                Some("building"),
+                "Entreprises et connexions",
+                false,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.menu_entreprise = false;
+                this.ouvrir_entreprises(window, cx);
+                cx.notify();
+            })),
+        );
+    }
+    m
 }
 
 /// Le symbole et le nom de Reelin (kit de marque du 14/12/2026), clairs sur fond sombre.
@@ -1989,7 +2186,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .w(px(1.))
                 .h(px(16.))
                 .mx(px(10.))
-                .bg(t.line),
+                .bg(t.line_strong),
         )
         .child(entreprise(app, t, cx));
     let version = app.mise_a_jour.as_ref().map(|r| {
