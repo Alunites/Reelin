@@ -1,0 +1,22 @@
+[package]
+name = "reelin-pipette"
+description = "Reelin : la couleur d'un point de l'écran (pipette de l'habillage), Mac et Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Appels au système (AppKit, GDI) : seule crate de Reelin où `unsafe` est permis, d'où des
+# règles propres au lieu de celles de l'espace de travail (`unsafe_code = "forbid"`).
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSColor", "NSColorSampler", "NSColorSpace"] }
+block2 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

@@ -43,16 +43,19 @@ for theme in ${THEMES:-dark}; do
   shot "couts-$theme" --tab dossiers --menu couts --theme $theme
   shot "entreprises-$theme" --menu entreprises --theme $theme
   shot "exercice-$theme" --menu exercice --theme $theme
+  shot "reglages-facturation-$theme" --menu reglages-facturation --theme $theme
   shot "achats-$theme" --tab dossiers --menu liste-achats --theme $theme
   shot "pilotage-$theme" --tab pilotage --theme $theme
   shot "nouveau-dossier-$theme" --tab dossiers --menu nouveau-dossier --theme $theme
   shot "nouveau-dossier-vide-$theme" --tab dossiers --menu nouveau-dossier-vide --theme $theme
   shot "dossier-cree-$theme" --tab prospection --menu dossier-cree --theme $theme
+  shot "deux-dossiers-$theme" --tab dossiers --menu deux-dossiers --theme $theme
   shot "contacts-$theme" --tab contacts --theme $theme
   shot "circulation-$theme" --tab contacts --menu dossier-cree-contacts --theme $theme
   shot "ventes-$theme" --tab dossiers --menu liste-devis --theme $theme
   shot "devis-cree-$theme" --tab dossiers --menu devis-cree --theme $theme
   shot "devis-ouvert-$theme" --tab dossiers --menu devis-ouvert --theme $theme
+  shot "devis-cote-$theme" --tab dossiers --menu devis-cote --theme $theme
   shot "devis-apercu-$theme" --tab dossiers --menu devis-apercu --theme $theme
   shot "habillage-$theme" --menu habillage-page --theme $theme
   shot "devis-habille-$theme" --tab dossiers --menu habillage-essai --theme $theme

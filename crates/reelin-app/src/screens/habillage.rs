@@ -7,7 +7,7 @@ use crate::habillage::Emplacement;
 use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use gpui_kit::{Context, Div, ExternalPaths, SharedString, Window, div, px};
 use reelin_core::facturation::{Line, LineKind, Party, Unit};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind};
@@ -15,9 +15,16 @@ use reelin_socle::ui::{self, BtnKind};
 pub fn render(
     app: &mut ReelinApp,
     t: &Tokens,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
+    // La couleur prise par la pipette va dans le champ (le dessin a la fenêtre, pas la pipette).
+    if let Some(u) = app.habillage_ui.as_mut()
+        && let Some(c) = u.pipette_prise.take()
+    {
+        let champ = u.couleur.clone();
+        champ.update(cx, |i, cx| i.set_value(reelin_pipette::hex(c), window, cx));
+    }
     let Some((marque, h)) = app.habillage_saisi(cx) else {
         return div();
     };
@@ -31,6 +38,85 @@ pub fn render(
         ui_h.cgv.clone(),
         ui_h.cgv_propres,
     );
+    let (pipette_vue, pipette_focus) = (ui_h.pipette_vue, ui_h.pipette_focus.clone());
+    // Le champ de la couleur et sa pipette (Mac : la loupe du système ; Windows : la couleur
+    // sous la souris, prise par Entrée).
+    let couleur_ligne = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().flex_1().child(Input::new(&couleur_in)))
+        .when(reelin_pipette::MODE != reelin_pipette::Mode::Aucune, |d| {
+            d.child(
+                clic(
+                    div()
+                        .id("hab-pipette")
+                        .size(px(28.))
+                        .flex_none()
+                        .rounded(RADIUS_MD)
+                        .border_1()
+                        .border_color(t.line_strong)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|d| d.bg(t.surface_hover))
+                        .child(reelin_socle::ui::icon("drop", 14., t.text_muted)),
+                    cx,
+                    |this, window, cx| this.habillage_pipette(window, cx),
+                )
+                .tooltip(ui::tip(match reelin_pipette::MODE {
+                    reelin_pipette::Mode::SousLaSouris => {
+                        "Pipette : pointez la couleur à l'écran, puis Entrée (Échap : annuler)"
+                    }
+                    _ => "Pipette : prendre une couleur à l'écran",
+                })),
+            )
+        });
+    let pipette_en_cours = pipette_vue.map(|rgb| {
+        let mut d = div()
+            .id("hab-pipette-vue")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .p(px(6.))
+            .rounded(RADIUS_MD)
+            .border_1()
+            .border_color(t.focus)
+            .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                match e.keystroke.key.as_str() {
+                    "enter" => this.habillage_pipette_fin(true, cx),
+                    "escape" => this.habillage_pipette_fin(false, cx),
+                    _ => {}
+                }
+            }))
+            .child(
+                div()
+                    .size(px(22.))
+                    .rounded(RADIUS_SM)
+                    .border_1()
+                    .border_color(t.line_strong)
+                    .when_some(rgb, |d, c| {
+                        d.bg(gpui_kit::rgb(
+                            (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]),
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(TEXT_SM)
+                    .child(rgb.map(reelin_pipette::hex).unwrap_or_else(|| "—".into())),
+            )
+            .child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(t.text_muted)
+                    .child("Entrée : prendre · Échap : annuler"),
+            );
+        if let Some(f) = &pipette_focus {
+            d = d.track_focus(f);
+        }
+        d
+    });
     // Les marques, Alunites d'abord.
     let mut marques: Vec<(String, String, String)> = app
         .base
@@ -84,7 +170,15 @@ pub fn render(
     }
     // Le logo.
     let logo = h.logo.as_deref().and_then(|id| app.image(id));
+    let survol = t.accent_soft;
     let vignette = div()
+        .id("hab-logo-zone")
+        .tooltip(ui::tip("Glissez ici un logo (PNG ou JPEG) ou une police"))
+        .drag_over::<ExternalPaths>(move |d, _, _, _| d.bg(survol))
+        .on_drop(cx.listener(|this, p: &ExternalPaths, _, cx| {
+            cx.stop_propagation();
+            this.habillage_glisses(p.paths().to_vec(), Emplacement::Police, cx)
+        }))
         .w(px(160.))
         .h(px(80.))
         .flex_none()
@@ -183,6 +277,12 @@ pub fn render(
         .and_then(|id| app.base.marques.get(id))
         .map(|m| m.nom.clone());
     let mut form = div()
+        .id("hab-form")
+        // Un fichier glissé n'importe où sur le formulaire : rangé selon son type (19/12/2026).
+        .drag_over::<ExternalPaths>(move |d, _, _, _| d.rounded(RADIUS_LG).bg(survol))
+        .on_drop(cx.listener(|this, p: &ExternalPaths, _, cx| {
+            this.habillage_glisses(p.paths().to_vec(), Emplacement::Police, cx)
+        }))
         .w(px(470.))
         .flex_none()
         .flex()
@@ -212,8 +312,9 @@ pub fn render(
                         .child(champ(
                             "Couleur des documents",
                             "#RRVVBB : filet sous l'en-tête, titres des sections ; vide : la couleur de la marque",
-                            Input::new(&couleur_in).into_any_element(),
+                            couleur_ligne.into_any_element(),
                         ))
+                        .children(pipette_en_cours)
                         .child(champ(
                             "Mention",
                             "Imprimée sous le logo et en pied de page",
@@ -337,7 +438,7 @@ fn police(
     cle: &str,
     t: &Tokens,
     cx: &mut Context<ReelinApp>,
-) -> Div {
+) -> impl IntoElement {
     let f = id.and_then(|i| app.base.fichiers.get(i));
     let etat = match f.map(|f| f.integrable) {
         None => None,
@@ -345,7 +446,18 @@ fn police(
         Some(_) => Some(("Intégrable", t.success_text)),
     };
     let nom_fichier = f.map(|f| f.nom.clone()).unwrap_or_else(|| "Geist".into());
+    let survol = t.accent_soft;
     div()
+        .id(SharedString::from(format!("hab-{cle}-zone")))
+        .px(px(6.))
+        .mx(px(-6.))
+        .rounded(RADIUS_MD)
+        // Une police glissée sur sa ligne va à cet emplacement (19/12/2026).
+        .drag_over::<ExternalPaths>(move |d, _, _, _| d.bg(survol))
+        .on_drop(cx.listener(move |this, p: &ExternalPaths, _, cx| {
+            cx.stop_propagation();
+            this.habillage_glisses(p.paths().to_vec(), e, cx)
+        }))
         .flex()
         .items_center()
         .gap(px(10.))

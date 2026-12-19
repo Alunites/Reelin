@@ -35,6 +35,11 @@ pub struct HabillageUi {
     pub pied: Entity<InputState>,
     pub cgv: Entity<TextareaState>,
     pub cgv_propres: bool,
+    /// Pipette (19/12/2026) : la couleur prise, posée dans le champ au prochain dessin.
+    pub pipette_prise: Option<[u8; 3]>,
+    /// Windows : pipette en cours, la couleur sous la souris ; Entrée la prend, Échap annule.
+    pub pipette_vue: Option<Option<[u8; 3]>>,
+    pub pipette_focus: Option<gpui_kit::FocusHandle>,
 }
 
 /// Ce que la facturation a reçu la dernière fois (les fiches n'ont pas changé depuis : rien à
@@ -117,6 +122,9 @@ impl ReelinApp {
             pied,
             cgv,
             cgv_propres: h.cgv_propres,
+            pipette_prise: None,
+            pipette_vue: None,
+            pipette_focus: None,
         });
         cx.notify();
     }
@@ -188,6 +196,129 @@ impl ReelinApp {
             .ok();
         })
         .detach();
+    }
+
+    /// La pipette : la loupe du système (Mac), ou la couleur sous la souris lue en continu
+    /// jusqu'à Entrée ou Échap (Windows).
+    pub fn habillage_pipette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match reelin_pipette::MODE {
+            reelin_pipette::Mode::Systeme => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                reelin_pipette::echantillonner(move |rgb| {
+                    let _ = tx.send(rgb);
+                });
+                cx.spawn(async move |this, cx| {
+                    // La loupe rend sa couleur sur le fil principal ; on la relève ici.
+                    for _ in 0..3000 {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                        match rx.try_recv() {
+                            Ok(rgb) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    if let (Some(u), Some(c)) = (this.habillage_ui.as_mut(), rgb) {
+                                        u.pipette_prise = Some(c);
+                                    }
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+                            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                        }
+                    }
+                })
+                .detach();
+            }
+            reelin_pipette::Mode::SousLaSouris => {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                if let Some(u) = self.habillage_ui.as_mut() {
+                    u.pipette_vue = Some(reelin_pipette::sous_la_souris());
+                    u.pipette_focus = Some(focus);
+                }
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(40))
+                            .await;
+                        let encore = this
+                            .update(cx, |this, cx| {
+                                let Some(u) = this.habillage_ui.as_mut() else {
+                                    return false;
+                                };
+                                if u.pipette_vue.is_none() {
+                                    return false;
+                                }
+                                let rgb = reelin_pipette::sous_la_souris();
+                                if u.pipette_vue != Some(rgb) {
+                                    u.pipette_vue = Some(rgb);
+                                    cx.notify();
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !encore {
+                            return;
+                        }
+                    }
+                })
+                .detach();
+            }
+            reelin_pipette::Mode::Aucune => {}
+        }
+        cx.notify();
+    }
+
+    /// Windows : Entrée prend la couleur montrée, Échap annule.
+    pub fn habillage_pipette_fin(&mut self, prendre: bool, cx: &mut Context<Self>) {
+        if let Some(u) = self.habillage_ui.as_mut() {
+            if prendre && let Some(Some(c)) = u.pipette_vue {
+                u.pipette_prise = Some(c);
+            }
+            u.pipette_vue = None;
+            u.pipette_focus = None;
+        }
+        cx.notify();
+    }
+
+    /// Des fichiers glissés depuis le Finder ou l'Explorateur (19/12/2026) : une image va au
+    /// logo, une police à `police` (celle du texte, sauf si la zone visée est celle des titres).
+    pub fn habillage_glisses(
+        &mut self,
+        chemins: Vec<std::path::PathBuf>,
+        police: Emplacement,
+        cx: &mut Context<Self>,
+    ) {
+        let marque = self.habillage_ui.as_ref().and_then(|u| u.marque.clone());
+        let mut rien = true;
+        for chemin in chemins {
+            let ext = chemin
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let e = match ext.as_str() {
+                "png" | "jpg" | "jpeg" => Emplacement::Logo,
+                "ttf" | "otf" => police,
+                _ => continue,
+            };
+            rien = false;
+            let nom = chemin
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match std::fs::read(&chemin) {
+                Ok(o) => self.habillage_fichier(e, marque.as_deref(), &nom, &o, cx),
+                Err(err) => {
+                    self.toast = Some(format!("Fichier illisible : {err}"));
+                    cx.notify();
+                }
+            }
+        }
+        if rien {
+            self.toast = Some("Logo : PNG ou JPEG ; police : TrueType ou OpenType".into());
+            cx.notify();
+        }
     }
 
     /// Range un fichier déposé, après l'avoir vérifié (logo : PNG ou JPEG ; police : lisible, et

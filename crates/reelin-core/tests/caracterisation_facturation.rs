@@ -46,6 +46,7 @@ fn ligne(
         price,
         discount,
         vat,
+        origine: String::new(),
     }
 }
 

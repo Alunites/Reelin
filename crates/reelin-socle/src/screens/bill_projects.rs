@@ -744,7 +744,10 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
                             .when(
                                 s.billing.ui.menu == Some(Menu::Pick(Field::ProjectLead(page))),
                                 |d| d.child(pick_menu(s, Field::ProjectLead(page), t, cx)),
-                            ),
+                            )
+                            .when(s.billing.ui.menu == Some(Menu::ProjectBrand(page)), |d| {
+                                d.child(menu_marque(s, page, t, cx))
+                            }),
                     ),
             )
             .child(pieces_a_creer(s, page, new_invoice_open, t, cx))
@@ -931,8 +934,67 @@ fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     row
 }
 
+/// Reelin (19/12/2026) : la marque d'un dossier, si l'on s'est trompé à sa création. Les pièces
+/// suivent la nouvelle marque (habillage, Pilotage).
+fn menu_marque(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+    let actuelle = s
+        .billing
+        .ui
+        .marque_dossier
+        .get(&page.to_string())
+        .map(|(n, _)| n.clone());
+    let mut m = menu_box(t)
+        .id("bill-brand-menu")
+        .min_w(px(220.))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .occlude();
+    let mut choix: Vec<(Option<String>, Option<gpui_kit::Hsla>)> = s
+        .billing
+        .ui
+        .marques
+        .iter()
+        .map(|(n, c)| (Some(n.clone()), Some(*c)))
+        .collect();
+    choix.push((None, None));
+    for (n, (nom, couleur)) in choix.into_iter().enumerate() {
+        let on = nom == actuelle;
+        let libelle = nom.clone().unwrap_or_else(|| "Sans marque".into());
+        m = m.child(
+            div()
+                .id(SharedString::from(format!("bbm-{n}")))
+                .h(px(30.))
+                .px(px(10.))
+                .rounded(RADIUS_SM)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .hover(|d| d.bg(t.surface_hover))
+                .child(
+                    div()
+                        .size(px(9.))
+                        .rounded_full()
+                        .when_some(couleur, |d, c| d.bg(c))
+                        .when(couleur.is_none(), |d| d.border_1().border_color(t.line)),
+                )
+                .child(div().flex_1().text_size(TEXT_SM).child(libelle))
+                .when(on, |d| d.child(icon("check", 12., t.text_muted)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(s) = this.session() {
+                        s.billing.ui.menu = None;
+                        s.billing.ui.reelin_marque = Some((page, nom.clone()));
+                    }
+                    cx.notify();
+                })),
+        );
+    }
+    popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
+}
+
 fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
-    let _ = s;
+    let avec_marques = !s.billing.ui.marques.is_empty();
     let m = menu_box(t)
         .id("bill-project-menu")
         .min_w(px(220.))
@@ -953,7 +1015,20 @@ fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp
                 cx.notify();
             }))
             .test_support(),
-        );
+        )
+        .when(avec_marques, |m| {
+            m.child(
+                menu_item("bpm-brand", t, Some("tag"), "Changer de marque…", false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(s) = this.session() {
+                            s.billing.ui.menu = Some(Menu::ProjectBrand(page));
+                        }
+                        cx.notify();
+                    }))
+                    .test_support(),
+            )
+        });
     popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
 }
 
@@ -2192,6 +2267,7 @@ impl CleisApp {
                     price,
                     discount: 0,
                     vat: st.charged_rate(),
+                    ..Default::default()
                 })
             })
             .collect();

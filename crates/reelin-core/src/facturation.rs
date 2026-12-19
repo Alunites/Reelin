@@ -418,6 +418,54 @@ pub struct Line {
     pub discount: u32,
     /// Basis points; the document's rate when it was made.
     pub vat: u32,
+    /// Reelin (D-65, 19/12/2026) : pour une section, le dossier du catalogue d'où elle vient.
+    /// Une activité de ce dossier s'y range, même si la section a été renommée. Vide : section
+    /// faite à la main, ou devis d'avant (rangement par le nom).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub origine: String,
+}
+
+/// D-65 : range une ligne d'activité dans un devis. `section` : le dossier du catalogue de
+/// l'activité (identifiant, nom), sinon `None`. La section de ce dossier est trouvée par son
+/// origine, sinon une section du même nom sans origine (devis d'avant) l'adopte, sinon elle est
+/// créée à la fin ; la ligne va après la dernière ligne de sa section.
+pub fn ranger_activite(lignes: &mut Vec<Line>, ligne: Line, section: Option<(&str, &str)>) {
+    let Some((origine, nom)) = section.filter(|(_, n)| !n.trim().is_empty()) else {
+        lignes.push(ligne);
+        return;
+    };
+    let est_section = |x: &Line| x.kind == LineKind::Section;
+    let i = lignes
+        .iter()
+        .position(|x| est_section(x) && !origine.is_empty() && x.origine == origine)
+        .or_else(|| {
+            lignes
+                .iter()
+                .position(|x| est_section(x) && x.origine.is_empty() && x.description == nom)
+        });
+    let i = match i {
+        Some(i) => {
+            if lignes[i].origine.is_empty() {
+                lignes[i].origine = origine.to_owned();
+            }
+            i
+        }
+        None => {
+            lignes.push(Line {
+                id: format!("{}-s", ligne.id),
+                kind: LineKind::Section,
+                description: nom.to_owned(),
+                origine: origine.to_owned(),
+                ..Default::default()
+            });
+            lignes.len() - 1
+        }
+    };
+    let mut j = i + 1;
+    while j < lignes.len() && !est_section(&lignes[j]) {
+        j += 1;
+    }
+    lignes.insert(j, ligne);
 }
 
 impl Line {
@@ -1106,6 +1154,7 @@ pub fn deposit_lines(q: &Quote, pct: u32, label: &str) -> Vec<Line> {
             price: (*base as i128 * pct as i128 / 100) as i64,
             discount: 0,
             vat: *rate,
+            origine: String::new(),
         });
     }
     out
@@ -1139,6 +1188,7 @@ pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> 
                 price: -base,
                 discount: 0,
                 vat: rate,
+                origine: String::new(),
             });
         }
     }
@@ -1629,6 +1679,7 @@ mod tests {
             price,
             discount: 0,
             vat,
+            origine: String::new(),
         }
     }
 

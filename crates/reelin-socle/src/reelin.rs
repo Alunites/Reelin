@@ -87,6 +87,12 @@ impl CleisApp {
         cx: &mut Context<Self>,
     ) -> Option<(PageId, u32)> {
         let table = self.reelin_table_id()?;
+        // Sans serveur : après le plus haut numéro de toute la facturation, pas seulement de
+        // cette table (19/12/2026 : un dossier 6000 en double dans le bac à sable).
+        let plancher = plus_haut_numero(self)
+            .map(|n| n + 1)
+            .unwrap_or(premier)
+            .max(premier);
         let s = self.session()?;
         let space = s.library.nodes.get(&table)?.space;
         let moi = crate::screens::library::me(s, space);
@@ -97,23 +103,11 @@ impl CleisApp {
         let row = self.new_row(table, values, cx)?;
         let titre = titre.trim().to_owned();
         self.lib_edit(row, false, |d| d.set_title(&titre), cx);
-        let s = self.session()?;
-        let no = match s.library.nodes.get(&row)?.cells.get("no") {
-            Some(Cell::Number(n)) => *n as u32,
-            _ => 0,
-        };
-        // Numéro donné par le compteur du serveur (D-55) : il remplace celui de la table.
-        if let Some(n) = numero {
-            self.set_cell(row, "no", Some(Cell::Number(f64::from(n))), cx);
-            return Some((row, n));
-        }
-        let no = if no < premier {
-            self.set_cell(row, "no", Some(Cell::Number(premier as f64)), cx);
-            premier
-        } else {
-            no
-        };
-        Some((row, no))
+        // Numéro donné par le compteur du serveur (D-55), sinon le suivant calculé ici : il
+        // remplace celui que la table a mis, qui ne voit que ses propres lignes.
+        let n = numero.unwrap_or(plancher);
+        self.set_cell(row, "no", Some(Cell::Number(f64::from(n))), cx);
+        Some((row, n))
     }
 }
 

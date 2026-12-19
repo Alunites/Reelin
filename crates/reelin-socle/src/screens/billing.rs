@@ -199,6 +199,8 @@ pub enum Menu {
     /// "…" of a project, a quote, an invoice.
     More(DocId),
     ProjectMore(PageId),
+    /// Reelin : « Changer de marque… » d'un dossier (19/12/2026).
+    ProjectBrand(PageId),
     Columns,
     /// Reelin : déplacer vers un dossier du catalogue (la sélection, ou l'activité ouverte).
     CatMove(bool),
@@ -308,6 +310,9 @@ pub struct BillingUi {
     pub marques: Vec<(String, Hsla)>,
     /// Reelin : la marque de chaque dossier (identifiant de page), donnée par Reelin.
     pub marque_dossier: std::collections::HashMap<String, (String, Hsla)>,
+    /// Reelin : la marque choisie pour un dossier (page, nom ; `None` : sans marque), que
+    /// Reelin enregistre sur sa fiche de dossier.
+    pub reelin_marque: Option<(PageId, Option<String>)>,
     /// Reelin (maquette « PdfDevis », 19/12/2026) : l'habillage des documents de chaque dossier
     /// (identifiant de page), et celui des documents sans dossier ou sans marque (Alunites).
     /// Aucun habillage par défaut : la mise en page d'avant (Cleis).
@@ -324,9 +329,9 @@ pub struct BillingUi {
     pub purchase: Option<DocId>,
     /// The quote shown as it prints, alone (Aperçu).
     pub preview: bool,
-    /// Reelin (maquette « EditeurDevis », 18/12/2026) : Édition seule ; sinon, hors Aperçu, le
-    /// devis et sa page côte à côte (par défaut).
-    pub edition_seule: bool,
+    /// Reelin (maquette « EditeurDevis », 18/12/2026) : le devis et sa page côte à côte ;
+    /// sinon, hors Aperçu, Édition seule, le mode d'ouverture (demande du 19/12/2026).
+    pub cote_a_cote: bool,
     /// La page montrée par l'aperçu (0 : la première).
     pub apercu_page: usize,
     /// Projects grouped by client, or by status.
@@ -2172,6 +2177,9 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
     // Retours du 14/12 : familles repliables (préférence gardée), liste qui défile, Tarifs et
     // coûts et Réglages toujours visibles en bas.
     let folded = |k: &str| s.prefs.folded_sections.contains(k);
+    // Côté client et Côté fournisseurs : repliés par défaut (19/12/2026) ; leur clé (« + »)
+    // présente veut dire ouvert.
+    let ferme = |k: &str| !s.prefs.folded_sections.contains(k);
     let mut doss = div().flex().flex_col().gap(px(2.));
     doss = doss.child(item(
         "bill-projects",
@@ -2437,25 +2445,25 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
                     "bill-g-client",
                     "bill-client",
                     "Côté client",
-                    folded("bill-client"),
+                    ferme("bill-client+"),
                     t,
                     cx,
                 ))
                 .children(fold_section(
                     s,
-                    "bill-client",
-                    folded("bill-client"),
+                    "bill-client+",
+                    ferme("bill-client+"),
                     client,
                 ))
                 .child(fold_head(
                     "bill-g-fourn",
                     "bill-fourn",
                     "Côté fournisseurs",
-                    folded("bill-fourn"),
+                    ferme("bill-fourn+"),
                     t,
                     cx,
                 ))
-                .children(fold_section(s, "bill-fourn", folded("bill-fourn"), fourn));
+                .children(fold_section(s, "bill-fourn+", ferme("bill-fourn+"), fourn));
         }
     }
     div()

@@ -80,16 +80,13 @@ impl Onglet {
 
     /// `dragged` posé à la place de `cible` (glissé de gauche à droite : après elle ; de droite
     /// à gauche : avant elle).
-    pub fn deplacer(ordre: &[Onglet], dragged: Onglet, cible: Onglet) -> Vec<Onglet> {
-        let mut v = ordre.to_vec();
-        let (Some(de), Some(vers)) = (
-            v.iter().position(|o| *o == dragged),
-            v.iter().position(|o| *o == cible),
-        ) else {
-            return v;
-        };
-        let o = v.remove(de);
-        v.insert(vers, o);
+    /// L'onglet glissé, posé avant `avant` (`None` : à la fin).
+    pub fn inserer(ordre: &[Onglet], glisse: Onglet, avant: Option<Onglet>) -> Vec<Onglet> {
+        let mut v: Vec<Onglet> = ordre.iter().copied().filter(|o| *o != glisse).collect();
+        let i = avant
+            .and_then(|a| v.iter().position(|o| *o == a))
+            .unwrap_or(v.len());
+        v.insert(i, glisse);
         v
     }
 
@@ -504,6 +501,27 @@ impl ReelinApp {
                 }
             }
             Some("reglages-general") => app.a_propos(window, cx),
+            // Capture : Réglages › Facturation de l'organisation (carte Envoi, Documents).
+            Some("reglages-facturation") => {
+                app.ouvrir_page_reglages("Billing", window, cx);
+                // Le bas de la page (Envoi, Documents), une fois dessinée.
+                if let Some(c) = app.cleis.clone() {
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(1500))
+                            .await;
+                        c.update(cx, |a, cx| {
+                            if let Some(s) = a.session() {
+                                let h = s.scrolls.handle("settings-body");
+                                let max = h.max_offset().y;
+                                h.set_offset(gpui_kit::point(px(0.), -max));
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
             Some("reglages-reinit") => {
                 app.dialogue_reglages(window, cx);
                 if let Some(Dialogue::Reglages { reinit, .. }) = &mut app.reglages {
@@ -520,6 +538,24 @@ impl ReelinApp {
                 app.dialogue_nouveau_dossier(p, window, cx)
             }
             Some("nouveau-dossier-vide") => app.dialogue_nouveau_dossier(None, window, cx),
+            // Essai de bout en bout (19/12/2026) : deux dossiers de suite, sans serveur, ont deux
+            // numéros (un 6000 en double dans le bac à sable).
+            Some("deux-dossiers") => {
+                for titre in ["Premier essai", "Second essai"] {
+                    app.dialogue_nouveau_dossier(None, window, cx);
+                    if let Some(Dialogue::NouveauDossier {
+                        titre: t, client, ..
+                    }) = &mut app.dialogue
+                    {
+                        t.update(cx, |s, cx| s.set_value(titre, window, cx));
+                        *client = Some(ChoixClient::Prospection("Roche Menuiserie".into()));
+                    }
+                    app.creer_dossier(window, cx);
+                    app.ecrire(cx);
+                }
+                app.onglet = Onglet::Dossiers;
+                app.vue_facturation(cx);
+            }
             // Essai de bout en bout : un dossier ouvert depuis une piste, jusqu'au projet.
             Some("dossier-cree") => {
                 let p = app
@@ -645,7 +681,7 @@ impl ReelinApp {
             }
             // Captures : le devis le plus long du jeu d'essai, avec son aperçu (maquette
             // « EditeurDevis »).
-            Some(m @ ("devis-ouvert" | "devis-apercu")) => {
+            Some(m @ ("devis-ouvert" | "devis-cote" | "devis-apercu")) => {
                 app.onglet = Onglet::Dossiers;
                 if let Some(c) = app.cleis.clone() {
                     c.update(cx, |a, cx| {
@@ -657,10 +693,9 @@ impl ReelinApp {
                         });
                         if let Some(id) = id {
                             a.bill_go(reelin_socle::screens::billing::View::Quote(id), cx);
-                            if m == "devis-apercu"
-                                && let Some(s) = a.session()
-                            {
-                                s.billing.ui.preview = true;
+                            if let Some(s) = a.session() {
+                                s.billing.ui.preview = m == "devis-apercu";
+                                s.billing.ui.cote_a_cote = m == "devis-cote";
                             }
                         }
                     });
@@ -1492,6 +1527,35 @@ impl ReelinApp {
         v
     }
 
+    /// La marque d'un dossier, changée après coup (19/12/2026 : « si on s'est trompé »).
+    /// `nom` : celui d'une marque, `None` : sans marque.
+    pub fn changer_marque_dossier(
+        &mut self,
+        page: &str,
+        nom: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut d) = self.base.dossiers.get(page).cloned() else {
+            self.toast =
+                Some("Ce dossier n'a pas de fiche Reelin : marque non enregistrée.".into());
+            cx.notify();
+            return;
+        };
+        let id = nom.and_then(|n| {
+            self.base
+                .marques
+                .values()
+                .find(|m| m.nom == n)
+                .map(|m| m.id.clone())
+        });
+        if d.marque == id {
+            return;
+        }
+        d.marque = id;
+        let r = self.base.modifier_dossier(d, maintenant());
+        self.apres(r, cx);
+    }
+
     pub fn creer_dossier(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Vrai coffre (D-55) : une organisation neuve n'a pas encore de table des projets ;
         // Reelin la fait avant le premier dossier.
@@ -1907,6 +1971,15 @@ impl Render for ReelinApp {
         if demande == Some("habillage") {
             self.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx);
         }
+        // « Changer de marque… » d'un dossier, choisi dans la facturation (19/12/2026).
+        let marque = self.cleis.clone().and_then(|c| {
+            c.update(cx, |a, _| {
+                a.session().and_then(|s| s.billing.ui.reelin_marque.take())
+            })
+        });
+        if let Some((page, nom)) = marque {
+            self.changer_marque_dossier(&page.to_string(), nom.as_deref(), cx);
+        }
         // Le contour du plateau suit la couleur d'accent (charte, D-47 revu le 16/12) ; le bac
         // à sable se signale par son badge TEST.
         let t = tokens(cx).clone();
@@ -2250,6 +2323,50 @@ fn menu_entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> 
 }
 
 /// Le symbole et le nom de Reelin (kit de marque du 14/12/2026), clairs sur fond sombre.
+/// La moitié gauche (ou droite) d'un onglet, pendant qu'on en glisse un : un trait à son bord
+/// montre où il ira ; lâché là, il passe avant `avant` (`None` : à la fin).
+fn zone_onglet(
+    id: &str,
+    gauche: bool,
+    avant: Option<Onglet>,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> impl IntoElement {
+    let trait_ = t.accent_text;
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(gpui_kit::relative(0.5))
+        .when(gauche, |d| d.left_0())
+        .when(!gauche, |d| d.right_0())
+        .drag_over::<reelin_socle::screens::dnd::DraggedTab>(move |d, _, _, _| {
+            if gauche {
+                d.border_l_2().border_color(trait_)
+            } else {
+                d.border_r_2().border_color(trait_)
+            }
+        })
+        .on_drop(cx.listener(
+            move |this, dt: &reelin_socle::screens::dnd::DraggedTab, _, cx| {
+                cx.stop_propagation();
+                if let Some(g) = Onglet::depuis(&dt.id) {
+                    this.ordre_onglets = Onglet::inserer(&this.ordre_onglets, g, avant);
+                    crate::store::ecrire_onglets(
+                        &this
+                            .ordre_onglets
+                            .iter()
+                            .map(|o| o.cle())
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    cx.notify();
+                }
+            },
+        ))
+}
+
 fn marque(t: &Tokens) -> Div {
     use std::sync::{Arc, OnceLock};
     static IMAGES: OnceLock<[Arc<gpui_kit::Image>; 4]> = OnceLock::new();
@@ -2302,24 +2419,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             .items_center()
             .font_weight(W_MEDIUM)
             .no_drag()
-            // Glissés de côté, les onglets changent d'ordre (comme dans Cleis, D-161 de Cleis).
-            .on_drop(cx.listener(
-                move |this, dt: &reelin_socle::screens::dnd::DraggedTab, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(d) = Onglet::depuis(&dt.id) {
-                        this.ordre_onglets = Onglet::deplacer(&this.ordre_onglets, d, o);
-                        crate::store::ecrire_onglets(
-                            &this
-                                .ordre_onglets
-                                .iter()
-                                .map(|o| o.cle())
-                                .collect::<Vec<_>>()
-                                .join(","),
-                        );
-                        cx.notify();
-                    }
-                },
-            ))
+            .relative()
             .on_drag(
                 reelin_socle::screens::dnd::DraggedTab {
                     id: o.cle().into(),
@@ -2354,6 +2454,17 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 }))
                 .child(o.libelle())
         };
+        // Glissés de côté, les onglets changent d'ordre (comme dans Cleis, D-161 de Cleis) ; un
+        // trait montre où l'onglet ira, extrémités comprises (19/12/2026).
+        let suivant = app
+            .ordre_onglets
+            .iter()
+            .skip_while(|x| **x != o)
+            .nth(1)
+            .copied();
+        let el = el
+            .child(zone_onglet(&format!("tab-g-{o:?}"), true, Some(o), t, cx))
+            .child(zone_onglet(&format!("tab-d-{o:?}"), false, suivant, t, cx));
         nav = nav.child(el);
     }
     // La barre de titre laisse déjà la place des boutons de fenêtre (78 px sur Mac, 12 ailleurs) :
@@ -2542,9 +2653,9 @@ mod tests_onglets {
     #[test]
     fn glisser() {
         let t = Onglet::TOUS.to_vec();
-        // Pilotage posé sur Prospection (de droite à gauche) : avant elle.
+        // Pilotage lâché avant Prospection.
         assert_eq!(
-            Onglet::deplacer(&t, Onglet::Pilotage, Onglet::Prospection),
+            Onglet::inserer(&t, Onglet::Pilotage, Some(Onglet::Prospection)),
             [
                 Onglet::Journee,
                 Onglet::Pilotage,
@@ -2553,9 +2664,9 @@ mod tests_onglets {
                 Onglet::Dossiers
             ]
         );
-        // Ma journée posée sur Contacts (de gauche à droite) : après elle.
+        // Ma journée lâchée entre Contacts et Dossiers.
         assert_eq!(
-            Onglet::deplacer(&t, Onglet::Journee, Onglet::Contacts),
+            Onglet::inserer(&t, Onglet::Journee, Some(Onglet::Dossiers)),
             [
                 Onglet::Prospection,
                 Onglet::Contacts,
@@ -2563,6 +2674,20 @@ mod tests_onglets {
                 Onglet::Dossiers,
                 Onglet::Pilotage
             ]
+        );
+        // Aux extrémités : en premier, et à la fin.
+        assert_eq!(
+            Onglet::inserer(&t, Onglet::Pilotage, Some(Onglet::Journee))[0],
+            Onglet::Pilotage
+        );
+        assert_eq!(
+            Onglet::inserer(&t, Onglet::Journee, None).last(),
+            Some(&Onglet::Journee)
+        );
+        // Lâché à sa place : rien ne bouge.
+        assert_eq!(
+            Onglet::inserer(&t, Onglet::Contacts, Some(Onglet::Dossiers)),
+            t
         );
     }
 }

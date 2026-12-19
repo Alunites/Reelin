@@ -561,21 +561,28 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
         let n = k::compte(&r, &c, &d.id);
         let rang = c.dossiers.iter().position(|x| x.id == d.id).unwrap_or(0);
         let on = sur_catalogue && choix.as_deref() == Some(d.id.as_str());
-        // Les sous-dossiers ne se montrent que sous le dossier choisi (des centaines d'activités).
-        if sous {
-            let parent = d.parent.as_deref();
-            let visible = choix.as_deref().is_some_and(|x| {
-                Some(x) == parent || c.dossier(x).and_then(|y| y.parent.as_deref()) == parent
-            });
-            if !visible {
-                continue;
-            }
+        // Sous-dossiers dépliables, un niveau (19/12/2026) : ouverts par leur chevron, ou quand
+        // le dossier (ou l'un de ses sous-dossiers) est choisi.
+        let ouvert = |id: &str| {
+            s.prefs
+                .folded_sections
+                .contains(&format!("cat-ouvert:{id}"))
+                || choix.as_deref().is_some_and(|x| {
+                    x == id || c.dossier(x).and_then(|y| y.parent.as_deref()) == Some(id)
+                })
+        };
+        if sous && !d.parent.as_deref().is_some_and(ouvert) {
+            continue;
         }
+        let a_des_sous = !sous
+            && c.dossiers
+                .iter()
+                .any(|x| x.parent.as_deref() == Some(&d.id));
         if admin && renomme.as_deref() == Some(d.id.as_str()) {
             let key = format!("catd.{}.side.nom", d.id);
             liste = liste.child(
                 div()
-                    .when(sous, |e| e.pl(px(18.)))
+                    .pl(px(if sous { 32. } else { 16. }))
                     .h(CONTROL_MD)
                     .px(px(4.))
                     .flex()
@@ -619,7 +626,51 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
             }))
         })
         .test_support();
-        liste = liste.child(div().when(sous, |e| e.pl(px(18.))).child(item));
+        let cle = format!("cat-ouvert:{}", d.id);
+        let ouvre = ouvert(&d.id);
+        let chevron = div()
+            .id(SharedString::from(format!("cat-chev-{}", d.id)))
+            .flex_none()
+            .w(px(16.))
+            .h(CONTROL_MD)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(a_des_sous, |e| {
+                e.cursor_pointer()
+                    .rounded(RADIUS_SM)
+                    .hover(|e| e.bg(t.surface_hover))
+                    .child(icon(
+                        if ouvre { "chevron" } else { "chevronR" },
+                        12.,
+                        t.text_muted,
+                    ))
+                    .tooltip(tip(if ouvre {
+                        "Replier les sous-dossiers"
+                    } else {
+                        "Déplier les sous-dossiers"
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let k = cle.clone();
+                        this.update_prefs(
+                            |p| {
+                                if !p.folded_sections.remove(&k) {
+                                    p.folded_sections.insert(k);
+                                }
+                            },
+                            cx,
+                        );
+                    }))
+            });
+        liste = liste.child(
+            div()
+                .flex()
+                .items_center()
+                .when(sous, |e| e.pl(px(32.)))
+                .when(!sous, |e| e.child(chevron))
+                .child(div().flex_1().min_w_0().child(item)),
+        );
     }
     if admin {
         liste = liste.child(
@@ -1557,14 +1608,7 @@ fn panneau(
     let ch_hour = champ("Prix heure HT", "hour", money(a.hour), "—", true, cx);
     let ch_flat = champ("Forfait HT", "flat", money(a.flat), "—", true, cx);
     let ch_cout = champ("Coût par unité", "cout", money(f.cout), "—", true, cx);
-    let ch_section = champ(
-        "Section du devis",
-        "section",
-        a.section.clone(),
-        "Titre de section",
-        false,
-        cx,
-    );
+    // D-65 (19/12/2026) : plus de champ « Section du devis » ; la section est le dossier.
     let ch_texte = if en {
         champ(
             "Texte sur le devis (anglais)",
@@ -1852,7 +1896,6 @@ fn panneau(
             )
         })
         .children(simulation)
-        .child(ch_section)
         .child(ch_texte)
         .child(
             div()

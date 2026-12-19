@@ -68,6 +68,13 @@ impl Catalogue {
     pub fn fiche(&self, id: &str) -> Option<&Fiche> {
         self.fiches.iter().find(|f| f.id == id)
     }
+    /// D-65 : la section d'une activité dans un devis, celle de son dossier (ou sous-dossier)
+    /// du catalogue : (identifiant du dossier, nom).
+    pub fn section_de(&self, activite: &str) -> Option<(String, String)> {
+        let id = self.fiche(activite)?.dossier.clone()?;
+        let d = self.dossiers.iter().find(|d| d.id == id)?;
+        Some((d.id.clone(), d.nom.clone()))
+    }
     /// La fiche d'une activité, créée vide au besoin.
     pub fn fiche_mut(&mut self, id: &str) -> &mut Fiche {
         if let Some(i) = self.fiches.iter().position(|f| f.id == id) {
@@ -626,6 +633,79 @@ pub fn demo(mut r: Rates, maintenant: Timestamp) -> (Rates, Catalogue) {
     f.dossier = Some("trn-mat".into());
     f.archivee = true;
     (r, c)
+}
+
+#[cfg(test)]
+mod tests_sections {
+    use super::*;
+    use crate::facturation::ranger_activite;
+
+    fn ligne(id: &str) -> Line {
+        Line {
+            id: id.into(),
+            kind: LineKind::Activity(id.into()),
+            description: id.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn section_du_dossier_avec_memoire() {
+        let mut c = Catalogue::default();
+        c.dossiers.push(DossierCat {
+            id: "d1".into(),
+            nom: "Tournage".into(),
+            parent: None,
+        });
+        c.dossiers.push(DossierCat {
+            id: "d2".into(),
+            nom: "Drone".into(),
+            parent: Some("d1".into()),
+        });
+        c.fiche_mut("cadreur").dossier = Some("d1".into());
+        c.fiche_mut("droniste").dossier = Some("d2".into());
+        let mut l = vec![];
+        let sec = c.section_de("cadreur");
+        ranger_activite(
+            &mut l,
+            ligne("cadreur"),
+            sec.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
+        );
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].kind, LineKind::Section);
+        assert_eq!(l[0].description, "Tournage");
+        // La section renommée garde son dossier : le cadreur suivant s'y range.
+        l[0].description = "Tournage à Lille".into();
+        ranger_activite(&mut l, ligne("cadreur2"), Some(("d1", "Tournage")));
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[2].id, "cadreur2");
+        // Un sous-dossier donne sa propre section, à son nom.
+        let sec = c.section_de("droniste");
+        assert_eq!(sec.as_ref().map(|s| s.1.as_str()), Some("Drone"));
+        ranger_activite(
+            &mut l,
+            ligne("droniste"),
+            sec.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
+        );
+        assert_eq!(l.len(), 5);
+        // Une ligne de plus pour Tournage va avant la section Drone.
+        ranger_activite(&mut l, ligne("cadreur3"), Some(("d1", "Tournage")));
+        assert_eq!(l[3].id, "cadreur3");
+        assert_eq!(l[4].description, "Drone");
+        // Devis d'avant : une section du même nom, sans origine, est adoptée.
+        let mut v = vec![Line {
+            id: "s".into(),
+            kind: LineKind::Section,
+            description: "Tournage".into(),
+            ..Default::default()
+        }];
+        ranger_activite(&mut v, ligne("x"), Some(("d1", "Tournage")));
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].origine, "d1");
+        // Sans dossier : à la fin, sans section.
+        ranger_activite(&mut v, ligne("libre"), None);
+        assert_eq!(v.last().map(|x| x.id.as_str()), Some("libre"));
+    }
 }
 
 #[cfg(test)]

@@ -9204,7 +9204,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-app"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "calamine",
@@ -9218,6 +9218,7 @@ dependencies = [
  "png 0.17.16",
  "reelin-core",
  "reelin-docs",
+ "reelin-pipette",
  "reelin-socle",
  "rust_xlsxwriter",
  "seamline-crypto",
@@ -9232,7 +9233,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-core"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "data-encoding",
  "serde",
@@ -9244,7 +9245,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-docs"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "flate2",
  "png 0.17.16",
@@ -9254,8 +9255,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "reelin-pipette"
+version = "0.7.5"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "reelin-socle"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "async-channel",

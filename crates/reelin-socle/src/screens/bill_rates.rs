@@ -742,36 +742,39 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div
                         .child(icon("mail", 16., t.text_muted)),
                 )
                 .child(
+                    // Le compte, sur une ligne ; ce qu'il fait en info-bulle (peu de texte
+                    // visible) : la pastille et le bouton restent dans la carte (19/12/2026).
                     div()
+                        .id("bset-from")
                         .flex_1()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .id("bset-from")
-                                .font_weight(W_MEDIUM)
-                                .child(if from.is_empty() {
-                                    tr("No account signed in").to_owned()
-                                } else {
-                                    from.to_string()
-                                })
-                                .test_support(),
-                        )
-                        .child(div().text_size(TEXT_SM).text_color(t.text_muted).child(tr(
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .font_weight(W_MEDIUM)
+                        .child(if from.is_empty() {
+                            tr("No sending account").to_owned()
+                        } else {
+                            from.to_string()
+                        })
+                        .tooltip(tip(tr(
                             "Quotes, invoices and reminders go by e-mail from this account",
-                        ))),
+                        )))
+                        .test_support(),
                 )
-                .child(if from.is_empty() {
+                .child(div().flex_shrink_0().child(if from.is_empty() {
                     chip(t, Tone::Warn, tr("To set up").to_owned(), false)
                 } else {
                     chip(t, Tone::Ok, tr("Signed in").to_owned(), false)
-                })
+                }))
                 .child(
+                    // Le compte d'envoi est la boîte mail de l'organisation (`mailbox::of_shown`).
                     button("bset-server", t, BtnKind::Default, true)
-                        .child(tr("Settings › Server"))
+                        .flex_shrink_0()
+                        .child(tr("Settings › Mailbox"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(s) = this.session() {
-                                s.settings_page = "Server";
+                                s.settings_page = super::org_contacts::ORG_CONTACTS;
                             }
                             cx.notify();
                         }))

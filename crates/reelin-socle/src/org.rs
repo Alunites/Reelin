@@ -617,9 +617,28 @@ pub fn answers_at(address: &str, trust: &Trust) -> bool {
     c.get::<Hello>("/v1/hello").is_ok()
 }
 
+/// L'adresse saisie d'un serveur, ponctuation finale retirée (19/12/2026 : « …/o/crayon. »
+/// copié d'une phrase). Un nom d'entreprise hébergée invalide après `/o/` est refusé :
+/// `server_address` l'abandonnerait et l'organisation principale répondrait à sa place.
+pub fn adresse(input: &str) -> Result<String, String> {
+    let s = input
+        .trim()
+        .trim_end_matches(|c: char| c.is_whitespace() || ".,;:".contains(c));
+    let reste = s.strip_prefix("https://").unwrap_or(s);
+    if let Some((_, nom)) = reste.split_once("/o/") {
+        let nom = nom.trim_end_matches('/');
+        if !seamline_proto::org::hosted_name_ok(nom) {
+            return Err(
+                tr("The name after /o/ is not valid (lower-case letters, digits and -)").into(),
+            );
+        }
+    }
+    server_address(s).ok_or_else(|| tr("Enter the server address").into())
+}
+
 /// What an invitation code is for (first launch, Settings › Organization).
 pub fn lookup(address: &str, code: &str) -> Result<InviteInfo, String> {
-    let mut addr = server_address(address).ok_or("Enter the server address")?;
+    let mut addr = adresse(address)?;
     let inv = Invitation::parse(code).ok_or("Invitation code incomplete")?;
     let req = InviteLookup {
         token: inv.token.to_vec(),
@@ -645,7 +664,7 @@ pub fn join(
     account_public: [u8; 32],
     signing: &SigningKeyPair,
 ) -> Result<Membership, String> {
-    let addr = server_address(address).ok_or("Enter the server address")?;
+    let addr = adresse(address)?;
     let inv = Invitation::parse(code).ok_or("Invitation code incomplete")?;
     let mut req = JoinRequest {
         token: inv.token.to_vec(),
@@ -4702,5 +4721,26 @@ pub fn apply_change(m: &mut MemberView, c: &MemberChange) {
     }
     if let Some(n) = &c.name {
         m.name = n.clone();
+    }
+}
+
+#[cfg(test)]
+mod adresse_tests {
+    use super::adresse;
+
+    #[test]
+    fn ponctuation_finale_et_nom_heberge() {
+        assert_eq!(
+            adresse("192.168.5.5:8443/o/crayon.").unwrap(),
+            "192.168.5.5:8443/o/crayon"
+        );
+        assert_eq!(
+            adresse(" 192.168.5.5:8443/o/crayon/ ").unwrap(),
+            "192.168.5.5:8443/o/crayon"
+        );
+        assert_eq!(adresse("192.168.5.5").unwrap(), "192.168.5.5:8443");
+        assert!(adresse("192.168.5.5:8443/o/Crayon").is_err());
+        assert!(adresse("192.168.5.5:8443/o/cra yon").is_err());
+        assert!(adresse("").is_err());
     }
 }

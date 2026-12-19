@@ -17,6 +17,8 @@ reelin-core.workspace = true
 reelin-docs.workspace = true
 # Logo fictif des captures (`--menu habillage-essai`).
 png = "0.17"
+# Pipette de l'habillage (couleur prise à l'écran, Mac et Windows).
+reelin-pipette = { path = "../reelin-pipette" }
 cleis-core.workspace = true
 cleis-store.workspace = true
 seamline-crypto.workspace = true

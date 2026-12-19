@@ -1092,6 +1092,10 @@ impl CleisApp {
             s.billing.ui.menu = None;
             s.billing.ui.boxes.map.remove(&format!("add.{id}"));
         }
+        // D-65 : la section d'une activité est son dossier du catalogue.
+        let section = self
+            .session()
+            .and_then(|s| crate::catalogue::catalogue(s).section_de(&what));
         let mut empty_rebill = false;
         self.bill_lines(id, cx, |l, st, r| {
             let vat = st.charged_rate();
@@ -1133,19 +1137,6 @@ impl CleisApp {
                 }
                 a => {
                     if let Some(a) = r.activity(a) {
-                        // Under its section, made if the quote has none of that name.
-                        if !a.section.is_empty()
-                            && !l
-                                .iter()
-                                .any(|x| x.kind == LineKind::Section && x.description == a.section)
-                        {
-                            l.push(Line {
-                                id: uid(),
-                                kind: LineKind::Section,
-                                description: a.section.clone(),
-                                ..Default::default()
-                            });
-                        }
                         let line = Line {
                             id: uid(),
                             kind: LineKind::Activity(a.id.clone()),
@@ -1155,22 +1146,18 @@ impl CleisApp {
                             price: a.price(),
                             discount: 0,
                             vat,
+                            ..Default::default()
                         };
-                        // After the last line of its section.
-                        let at = l
-                            .iter()
-                            .position(|x| x.kind == LineKind::Section && x.description == a.section)
-                            .map(|i| {
-                                let mut j = i + 1;
-                                while j < l.len() && l[j].kind != LineKind::Section {
-                                    j += 1;
-                                }
-                                j
-                            });
-                        match at {
-                            Some(j) => l.insert(j, line),
-                            None => l.push(line),
-                        }
+                        // Sous la section de son dossier du catalogue (D-65) ; une activité
+                        // d'avant, sans dossier, garde sa section de la facturation.
+                        let section = section.clone().or_else(|| {
+                            (!a.section.is_empty()).then(|| (String::new(), a.section.clone()))
+                        });
+                        reelin_core::facturation::ranger_activite(
+                            l,
+                            line,
+                            section.as_ref().map(|(o, n)| (o.as_str(), n.as_str())),
+                        );
                     }
                 }
             }
@@ -2337,10 +2324,10 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
         .child({
             let mode = if s.billing.ui.preview {
                 2
-            } else if s.billing.ui.edition_seule {
-                0
-            } else {
+            } else if s.billing.ui.cote_a_cote {
                 1
+            } else {
+                0
             };
             crate::ui::slide_seg(
                 "bq-mode",
@@ -2359,7 +2346,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(s) = this.session() {
                                 s.billing.ui.preview = n == 2;
-                                s.billing.ui.edition_seule = n == 0;
+                                s.billing.ui.cote_a_cote = n == 1;
                             }
                             cx.notify();
                         }))
@@ -2767,7 +2754,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                 cx,
             ));
     }
-    let droite = if s.billing.ui.edition_seule {
+    let droite = if !s.billing.ui.cote_a_cote {
         div()
             .w(px(300.))
             .flex_none()
