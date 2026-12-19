@@ -58,6 +58,7 @@ fn rapport() -> String {
             nom: "Marque Exemple".into(),
             site: "https://example-marque.com".into(),
             couleur: "#153229".into(),
+            habillage: Default::default(),
             modifie: 1,
         },
     );
@@ -185,7 +186,41 @@ fn rapport() -> String {
             debut_exercice: 11,
             objectifs: [("2026-27/1".to_string(), 1_000_000)].into_iter().collect(),
             jour_essai: "2027-01-01".into(),
+            habillage: Default::default(),
             modifie: 11,
+        },
+    );
+    // Habillage des documents (19/12/2026) : un fichier, une marque habillée.
+    ligne(
+        &mut r,
+        &Fichier {
+            id: "logo-m1".into(),
+            nom: "logo.png".into(),
+            mime: "image/png".into(),
+            donnees: "iVBORw0KGgo=".into(),
+            taille: 8,
+            integrable: None,
+            modifie: 12,
+        },
+    );
+    ligne(
+        &mut r,
+        &Marque {
+            id: "m2".into(),
+            nom: "Marque habillée".into(),
+            site: String::new(),
+            couleur: "#f3aa55".into(),
+            habillage: Habillage {
+                logo: Some("logo-m1".into()),
+                couleur: String::new(),
+                mention: "Marque by Exemple Studio".into(),
+                pied: "example-marque.com".into(),
+                cgv_propres: true,
+                cgv: "Article 1.".into(),
+                police: None,
+                police_titres: None,
+            },
+            modifie: 13,
         },
     );
     // Identifiants de membres (D-57, A4, ajoutés le 15/12/2026) : écrits seulement s'ils sont

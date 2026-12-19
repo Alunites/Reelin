@@ -11,6 +11,8 @@ publish.workspace = true
 reelin-core.workspace = true
 ttf-parser = "0.25"
 flate2 = "1"
+# Logos des marques (PNG) dans les PDF, décodés sans E/S (WebAssembly compris).
+png = "0.17"
 sha2.workspace = true
 
 [lints]

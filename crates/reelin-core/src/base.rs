@@ -15,6 +15,8 @@ pub struct Base {
     pub echanges: BTreeMap<String, Echange>,
     pub faits: BTreeMap<String, Fait>,
     pub dossiers: BTreeMap<String, Dossier>,
+    /// Fichiers de l'habillage (logos, polices).
+    pub fichiers: BTreeMap<String, Fichier>,
     /// Fiches changées, à sceller et enregistrer : (sorte, id, contenu).
     pub a_ecrire: Vec<(&'static str, String, serde_json::Value)>,
     /// Qui agit (nom affiché), pour l'historique.
@@ -56,6 +58,7 @@ impl Base {
             "r.activity" => put(&mut self.echanges, v),
             "r.fact" => put(&mut self.faits, v),
             "r.dossier" => put(&mut self.dossiers, v),
+            "r.asset" => put(&mut self.fichiers, v),
             "r.settings" => {
                 if let Ok(r) = serde_json::from_value(v) {
                     self.reglages = r;
@@ -65,7 +68,7 @@ impl Base {
         }
     }
 
-    pub const SORTES: [&'static str; 8] = [
+    pub const SORTES: [&'static str; 9] = [
         "r.settings",
         "r.brand",
         "r.company",
@@ -74,6 +77,7 @@ impl Base {
         "r.activity",
         "r.fact",
         "r.dossier",
+        "r.asset",
     ];
 
     pub fn prendre_a_ecrire(&mut self) -> Vec<(&'static str, String, serde_json::Value)> {
@@ -327,6 +331,59 @@ impl Base {
         id
     }
 
+    /// Range un fichier de l'habillage à l'emplacement `id` (`logo-<marque>`…), en remplaçant
+    /// celui qui y était.
+    pub fn deposer_fichier(
+        &mut self,
+        id: &str,
+        nom: &str,
+        mime: &str,
+        octets: &[u8],
+        integrable: Option<bool>,
+        quand: i64,
+    ) -> Result<(), Refus> {
+        // 4 Mo au plus : la fiche part au serveur avec les autres.
+        if octets.len() > 4 * 1024 * 1024 {
+            return Err(Refus::Champ("Fichier trop lourd (4 Mo au plus)".into()));
+        }
+        let f = Fichier {
+            id: id.to_owned(),
+            nom: nom.to_owned(),
+            mime: mime.to_owned(),
+            donnees: data_encoding::BASE64.encode(octets),
+            taille: octets.len() as u64,
+            integrable,
+            modifie: quand,
+        };
+        note(&mut self.a_ecrire, &f);
+        self.fichiers.insert(f.id.clone(), f);
+        Ok(())
+    }
+
+    /// L'habillage d'une marque (`Some(id)`) ou d'Alunites (`None`).
+    pub fn enregistrer_habillage(
+        &mut self,
+        marque: Option<&str>,
+        h: Habillage,
+        quand: i64,
+    ) -> Result<(), Refus> {
+        match marque {
+            Some(id) => {
+                let mut m = self.marques.get(id).cloned().ok_or(Refus::Introuvable)?;
+                m.habillage = h;
+                self.enregistrer_marque(m, quand);
+            }
+            None => {
+                let mut r = self.reglages.clone();
+                r.habillage = h;
+                r.modifie = quand;
+                note(&mut self.a_ecrire, &r);
+                self.reglages = r;
+            }
+        }
+        Ok(())
+    }
+
     pub fn enregistrer_reglages(&mut self, mut r: Reglages, quand: i64) {
         r.premier_dossier = self.reglages.premier_dossier;
         r.modifie = quand;
@@ -358,5 +415,63 @@ impl Base {
         let mut v: Vec<&Echange> = self.echanges.values().filter(|e| f(e)).collect();
         v.sort_by_key(|e| std::cmp::Reverse(e.modifie));
         v
+    }
+}
+
+#[cfg(test)]
+mod tests_habillage {
+    use super::*;
+
+    /// 19/12/2026 : un logo déposé se relit à l'octet près ; l'habillage d'une marque et celui
+    /// d'Alunites sont notés à écrire ; un fichier de plus de 4 Mo est refusé.
+    #[test]
+    fn logo_et_habillage() {
+        let mut b = Base::default();
+        let m = b.enregistrer_marque(
+            Marque {
+                nom: "Superficiel".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let octets = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+        b.deposer_fichier(
+            &format!("logo-{m}"),
+            "logo.png",
+            "image/png",
+            &octets,
+            None,
+            2,
+        )
+        .unwrap();
+        assert_eq!(b.fichiers[&format!("logo-{m}")].octets(), Some(octets));
+        let h = Habillage {
+            logo: Some(format!("logo-{m}")),
+            mention: "Superficiel by Alunites".into(),
+            ..Default::default()
+        };
+        b.enregistrer_habillage(Some(&m), h.clone(), 3).unwrap();
+        assert_eq!(b.marques[&m].habillage, h);
+        b.enregistrer_habillage(
+            None,
+            Habillage {
+                cgv: "Article 1.".into(),
+                ..Default::default()
+            },
+            4,
+        )
+        .unwrap();
+        assert_eq!(b.reglages.habillage.cgv, "Article 1.");
+        let a = b.prendre_a_ecrire();
+        assert!(a.iter().any(|(s, _, _)| *s == "r.asset"));
+        assert!(a.iter().any(|(s, _, _)| *s == "r.settings"));
+        assert!(
+            b.deposer_fichier("x", "gros", "image/png", &vec![0; 5 * 1024 * 1024], None, 5)
+                .is_err()
+        );
+        assert!(
+            b.enregistrer_habillage(Some("inconnue"), Habillage::default(), 6)
+                .is_err()
+        );
     }
 }

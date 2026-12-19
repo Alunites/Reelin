@@ -62,6 +62,133 @@ impl Font {
     }
 }
 
+/// A picture of the document (a brand's logo, 19/12/2026): the file as given, PNG or JPEG, and
+/// its size in pixels, read from its header. Decoded only when the PDF is written.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub data: std::sync::Arc<[u8]>,
+    pub jpeg: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Picture {
+    /// A PNG or a JPEG, by its header; `None` for anything else (SVG, GIF…).
+    pub fn read(data: std::sync::Arc<[u8]>) -> Option<Picture> {
+        let d = &data[..];
+        if d.len() > 24 && d.starts_with(b"\x89PNG\r\n\x1a\n") && &d[12..16] == b"IHDR" {
+            let width = u32::from_be_bytes(d[16..20].try_into().ok()?);
+            let height = u32::from_be_bytes(d[20..24].try_into().ok()?);
+            return (width > 0 && height > 0).then_some(Picture {
+                data,
+                jpeg: false,
+                width,
+                height,
+            });
+        }
+        if d.starts_with(&[0xFF, 0xD8]) {
+            // The frame's header (SOF0 to SOF15, not DHT, JPG or DAC) gives the size.
+            let mut i = 2;
+            while i + 9 < d.len() {
+                if d[i] != 0xFF {
+                    return None;
+                }
+                let m = d[i + 1];
+                let len = usize::from(u16::from_be_bytes([d[i + 2], d[i + 3]]));
+                if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+                    let height = u32::from(u16::from_be_bytes([d[i + 5], d[i + 6]]));
+                    let width = u32::from(u16::from_be_bytes([d[i + 7], d[i + 8]]));
+                    let comps = d[i + 9];
+                    return (width > 0 && height > 0 && matches!(comps, 1 | 3)).then_some(
+                        Picture {
+                            data,
+                            jpeg: true,
+                            width,
+                            height,
+                        },
+                    );
+                }
+                i += 2 + len;
+            }
+        }
+        None
+    }
+
+    /// For the PDF: color space, data, filter and the alpha channel if any.
+    fn for_pdf(&self) -> Option<ForPdf> {
+        if self.jpeg {
+            // Gray or RGB, as the JPEG says (its frame header, read again).
+            let gray = {
+                let d = &self.data[..];
+                let mut i = 2;
+                let mut g = false;
+                while i + 9 < d.len() {
+                    let m = d[i + 1];
+                    let len = usize::from(u16::from_be_bytes([d[i + 2], d[i + 3]]));
+                    if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+                        g = d[i + 9] == 1;
+                        break;
+                    }
+                    i += 2 + len;
+                }
+                g
+            };
+            let cs = if gray { "/DeviceGray" } else { "/DeviceRGB" };
+            return Some((cs, self.data.to_vec(), "/DCTDecode", None));
+        }
+        let mut dec = png::Decoder::new(std::io::Cursor::new(&self.data[..]));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut r = dec.read_info().ok()?;
+        let mut buf = vec![0; r.output_buffer_size()];
+        let info = r.next_frame(&mut buf).ok()?;
+        buf.truncate(info.buffer_size());
+        let (rgb, alpha) = match info.color_type {
+            png::ColorType::Rgba => {
+                let mut rgb = Vec::with_capacity(buf.len() / 4 * 3);
+                let mut a = Vec::with_capacity(buf.len() / 4);
+                for p in buf.chunks_exact(4) {
+                    rgb.extend_from_slice(&p[..3]);
+                    a.push(p[3]);
+                }
+                (rgb, Some(a))
+            }
+            png::ColorType::GrayscaleAlpha => {
+                let mut rgb = Vec::with_capacity(buf.len() / 2 * 3);
+                let mut a = Vec::with_capacity(buf.len() / 2);
+                for p in buf.chunks_exact(2) {
+                    rgb.extend_from_slice(&[p[0], p[0], p[0]]);
+                    a.push(p[1]);
+                }
+                (rgb, Some(a))
+            }
+            png::ColorType::Grayscale => (buf.iter().flat_map(|g| [*g, *g, *g]).collect(), None),
+            _ => (buf, None),
+        };
+        // An alpha channel that is fully opaque is left out.
+        let alpha = alpha.filter(|a| a.iter().any(|v| *v != 255));
+        Some((
+            "/DeviceRGB",
+            deflate(&rgb),
+            "/FlateDecode",
+            alpha.map(|a| deflate(&a)),
+        ))
+    }
+}
+
+/// Reelin (19/12/2026) : la licence d'une police permet-elle de l'intégrer dans un PDF ? Son
+/// champ `fsType` le dit (« Restricted » : non) ; la licence du fabricant prime sur lui. `None` :
+/// ce n'est pas une police TrueType ou OpenType lisible.
+pub fn police_integrable(data: &[u8]) -> Option<bool> {
+    let face = ttf_parser::Face::parse(data, 0).ok()?;
+    Some(!matches!(
+        face.permissions(),
+        Some(ttf_parser::Permissions::Restricted)
+    ))
+}
+
+/// A picture as the PDF writes it: color space, data, filter, alpha channel.
+type ForPdf = (&'static str, Vec<u8>, &'static str, Option<Vec<u8>>);
+
 /// What a page draws, in its order.
 pub enum Op {
     Text {
@@ -71,6 +198,24 @@ pub enum Op {
         x: f32,
         y: f32,
         text: String,
+        /// A colour (the brand's) in place of the grey.
+        rgb: Option<[f32; 3]>,
+    },
+    /// A colored rectangle (the brand's rule under the head, 19/12/2026).
+    Fill {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rgb: [f32; 3],
+    },
+    /// The picture `index` of the layout, in the box (x, y bottom-left, w, h) in points.
+    Image {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        index: usize,
     },
     Rect {
         x: f32,
@@ -95,6 +240,8 @@ pub struct Layout {
     pub fonts: [Font; 3],
     pub pages: Vec<Vec<Op>>,
     pub y: f32,
+    /// The pictures the pages draw (`Op::Image`).
+    pub images: Vec<Picture>,
 }
 
 impl Layout {
@@ -175,6 +322,7 @@ impl Layout {
                 x,
                 y,
                 text: l,
+                rgb: None,
             });
         }
         used
@@ -253,6 +401,7 @@ impl Sheet {
                 fonts: [Font::new(REGULAR), Font::new(BOLD), Font::new(MONO)],
                 pages: vec![vec![]],
                 y: PAGE_H - MARGIN,
+                images: vec![],
             },
         }
     }
@@ -273,6 +422,42 @@ impl Sheet {
             x,
             y: PAGE_H - top,
             text: text.to_owned(),
+            rgb: None,
+        });
+    }
+    /// [`Self::text`] in a colour (the brand's).
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_rgb(&mut self, bold: bool, size: f32, rgb: [f32; 3], x: f32, top: f32, text: &str) {
+        self.l.page().push(Op::Text {
+            face: if bold { Face::Bold } else { Face::Regular },
+            size,
+            grey: 0.,
+            x,
+            y: PAGE_H - top,
+            text: text.to_owned(),
+            rgb: Some(rgb),
+        });
+    }
+    /// A coloured band, `top` points under the page's top.
+    pub fn fill_rgb(&mut self, x: f32, top: f32, w: f32, h: f32, rgb: [f32; 3]) {
+        self.l.page().push(Op::Fill {
+            x,
+            y: PAGE_H - top - h,
+            w,
+            h,
+            rgb,
+        });
+    }
+    /// A picture in the box whose top-left corner is `top` points under the page's top.
+    pub fn image(&mut self, p: &Picture, x: f32, top: f32, w: f32, h: f32) {
+        let index = self.l.images.len();
+        self.l.images.push(p.clone());
+        self.l.page().push(Op::Image {
+            x,
+            y: PAGE_H - top - h,
+            w,
+            h,
+            index,
         });
     }
     /// Text ending at `right`.
@@ -344,6 +529,7 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
             x: (PAGE_W - w) / 2.,
             y: 32.,
             text,
+            rgb: None,
         });
     }
     // The content of each page; the glyphs used noted per font.
@@ -359,6 +545,7 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
                     x,
                     y,
                     text,
+                    rgb,
                 } => {
                     let f = &mut l.fonts[*face as usize];
                     let mut hex = String::new();
@@ -371,11 +558,30 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
                     if hex.is_empty() {
                         continue;
                     }
+                    let ink = match rgb {
+                        Some([r, g, b]) => format!("{r:.3} {g:.3} {b:.3} rg"),
+                        None => format!("{grey:.2} g"),
+                    };
                     let _ = writeln!(
                         c,
-                        "BT {grey:.2} g /F{} {size:.2} Tf {x:.2} {y:.2} Td <{hex}> Tj ET",
+                        "BT {ink} /F{} {size:.2} Tf {x:.2} {y:.2} Td <{hex}> Tj ET",
                         *face as usize + 1
                     );
+                }
+                Op::Fill {
+                    x,
+                    y,
+                    w,
+                    h,
+                    rgb: [r, g, b],
+                } => {
+                    let _ = writeln!(
+                        c,
+                        "{r:.3} {g:.3} {b:.3} rg {x:.2} {y:.2} {w:.2} {h:.2} re f"
+                    );
+                }
+                Op::Image { x, y, w, h, index } => {
+                    let _ = writeln!(c, "q {w:.2} 0 0 {h:.2} {x:.2} {y:.2} cm /Im{index} Do Q");
                 }
                 Op::Rect {
                     x,
@@ -411,7 +617,16 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
     // file attached (PDF/A-3): its stream, its specification, the XMP, the output intent's ICC.
     let first_page = 3 + 5 * 3;
     let extra = if attach.is_some() { 4 } else { 0 };
-    let count = first_page + 2 * total + extra;
+    // The pictures, after the attachment: each one an object, and one more for its alpha channel.
+    let pictures: Vec<_> = l.images.iter().map(Picture::for_pdf).collect();
+    let mut image_objs = vec![];
+    let mut next = first_page + 2 * total + extra;
+    for p in &pictures {
+        let n = next;
+        next += 1 + usize::from(p.as_ref().is_some_and(|x| x.3.is_some()));
+        image_objs.push(n);
+    }
+    let count = next;
     let mut w = Writer {
         out: b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec(),
         offsets: vec![0; count],
@@ -518,16 +733,56 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
         cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
         w.stream(base + 4, "", cmap.as_bytes());
     }
+    let xobjects = if image_objs.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = image_objs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| pictures[*i].is_some())
+            .map(|(i, n)| format!("/Im{i} {n} 0 R"))
+            .collect();
+        format!(" /XObject << {} >>", list.join(" "))
+    };
     for (i, c) in contents.iter().enumerate() {
         let n = first_page + 2 * i;
         w.obj(
             n,
             &format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W:.2} {PAGE_H:.2}] /Resources << /Font << /F1 3 0 R /F2 8 0 R /F3 13 0 R >> >> /Contents {} 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W:.2} {PAGE_H:.2}] /Resources << /Font << /F1 3 0 R /F2 8 0 R /F3 13 0 R >>{xobjects} >> /Contents {} 0 R >>",
                 n + 1
             ),
         );
         w.stream(n + 1, "/Filter /FlateDecode", c);
+    }
+    for ((pic, made), n) in l.images.iter().zip(&pictures).zip(&image_objs) {
+        let Some((cs, data, filter, alpha)) = made else {
+            // Unreadable: an empty object keeps the numbering.
+            w.obj(*n, "null");
+            continue;
+        };
+        let smask = match alpha {
+            Some(a) => {
+                w.stream(
+                    n + 1,
+                    &format!(
+                        "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+                        pic.width, pic.height
+                    ),
+                    a,
+                );
+                format!(" /SMask {} 0 R", n + 1)
+            }
+            None => String::new(),
+        };
+        w.stream(
+            *n,
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {cs} /BitsPerComponent 8 /Filter {filter}{smask}",
+                pic.width, pic.height
+            ),
+            data,
+        );
     }
     let xref = w.out.len();
     let _ = write!(w.out, "xref\n0 {count}\n0000000000 65535 f \n");

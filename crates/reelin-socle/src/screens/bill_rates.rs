@@ -662,6 +662,12 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div
             "Legal name",
             bx("legal_name", &st.legal_name, "Example Studio SAS"),
         ))
+        // Reelin (19/12/2026) : pied de page des documents.
+        .child(row(
+            "Forme juridique",
+            bx("legal_form", &st.legal_form, "SAS"),
+        ))
+        .child(row("Capital", bx("capital", &st.capital, "10 000 €")))
         .child(row(
             "SIREN · SIRET",
             bx(

@@ -15,8 +15,35 @@ use reelin_docs::{Face, Op, PAGE_H, PAGE_W};
 /// Où se trouve la ligne de base d'un texte dans sa boîte : la police est Geist, comme le PDF.
 const ASCENT: f32 = 0.93;
 
-/// Une page du document, `largeur` pixels de large.
-pub fn page(ops: &[Op], largeur: f32) -> Div {
+/// Le logo d'une page, prêt pour l'écran (gardé d'un dessin à l'autre : l'image n'est décodée
+/// qu'une fois).
+pub fn image_de(p: &reelin_docs::Picture) -> std::sync::Arc<gpui_kit::Image> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static VUES: RefCell<HashMap<usize, std::sync::Arc<gpui_kit::Image>>> = RefCell::new(HashMap::new());
+    }
+    let cle = p.data.as_ptr() as usize ^ p.data.len();
+    VUES.with(|v| {
+        v.borrow_mut()
+            .entry(cle)
+            .or_insert_with(|| {
+                std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                    if p.jpeg {
+                        gpui_kit::ImageFormat::Jpeg
+                    } else {
+                        gpui_kit::ImageFormat::Png
+                    },
+                    p.data.to_vec(),
+                ))
+            })
+            .clone()
+    })
+}
+
+/// Une page du document, `largeur` pixels de large ; `images` : celles que dessinent ses
+/// opérations.
+pub fn page(ops: &[Op], images: &[reelin_docs::Picture], largeur: f32) -> Div {
     let k = largeur / PAGE_W;
     let gris = |g: f32| hsla(0., 0., g.clamp(0., 1.), 1.);
     let mut d = div()
@@ -35,7 +62,18 @@ pub fn page(ops: &[Op], largeur: f32) -> Div {
                 x,
                 y,
                 text,
+                rgb,
             } => {
+                let couleur = match rgb {
+                    Some([r, g, b]) => gpui_kit::Rgba {
+                        r: *r,
+                        g: *g,
+                        b: *b,
+                        a: 1.,
+                    }
+                    .into(),
+                    None => gris(*grey),
+                };
                 let taille = size * k;
                 let haut = (PAGE_H - y) * k - taille * ASCENT;
                 d = d.child(
@@ -47,7 +85,7 @@ pub fn page(ops: &[Op], largeur: f32) -> Div {
                         .line_height(px(taille * 1.2))
                         .whitespace_nowrap()
                         .text_size(px(taille))
-                        .text_color(gris(*grey))
+                        .text_color(couleur)
                         .font_family(match face {
                             Face::Mono => FONT_MONO,
                             _ => FONT,
@@ -98,6 +136,40 @@ pub fn page(ops: &[Op], largeur: f32) -> Div {
                         .bg(gris(*grey)),
                 );
             }
+            Op::Fill {
+                x,
+                y,
+                w,
+                h,
+                rgb: [r, g, b],
+            } => {
+                d = d.child(
+                    div()
+                        .absolute()
+                        .left(px(x * k))
+                        .top(px((PAGE_H - y - h) * k))
+                        .w(px(w * k))
+                        .h(px((h * k).max(1.)))
+                        .bg(gpui_kit::Rgba {
+                            r: *r,
+                            g: *g,
+                            b: *b,
+                            a: 1.,
+                        }),
+                );
+            }
+            Op::Image { x, y, w, h, index } => {
+                if let Some(p) = images.get(*index) {
+                    d = d.child(
+                        gpui_kit::img(image_de(p))
+                            .absolute()
+                            .left(px(x * k))
+                            .top(px((PAGE_H - y - h) * k))
+                            .w(px(w * k))
+                            .h(px(h * k)),
+                    );
+                }
+            }
             // Formules (pages de la bibliothèque) : absentes des devis et des factures.
             Op::Path { .. } => {}
         }
@@ -113,7 +185,7 @@ pub fn panneau(
     t: &Tokens,
     cx: &mut Context<CleisApp>,
 ) -> Div {
-    let pages = crate::screens::bill_docs::pages_of(s, id).unwrap_or_default();
+    let (pages, images) = crate::screens::bill_docs::pages_of(s, id).unwrap_or_default();
     let n = pages.len().max(1);
     let i = s.billing.ui.apercu_page.min(n - 1);
     let haut = div()
@@ -175,8 +247,8 @@ pub fn panneau(
         });
     let feuille = pages
         .get(i)
-        .map(|ops| page(ops, largeur))
-        .unwrap_or_else(|| page(&[], largeur));
+        .map(|ops| page(ops, &images, largeur))
+        .unwrap_or_else(|| page(&[], &[], largeur));
     div()
         .flex()
         .flex_col()

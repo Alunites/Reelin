@@ -281,6 +281,9 @@ pub struct ReelinApp {
     pub menu_ferme: Option<std::time::Instant>,
     /// L'ordre des onglets du haut, changé en les glissant (comme dans Cleis), gardé sur ce poste.
     pub ordre_onglets: Vec<Onglet>,
+    /// Réglages › Habillage des marques (19/12/2026), et ce que la facturation en a reçu.
+    pub habillage_ui: Option<crate::habillage::HabillageUi>,
+    pub habillage_cache: crate::habillage::Cache,
     pub _subs: Vec<Subscription>,
 }
 
@@ -421,6 +424,8 @@ impl ReelinApp {
             menu_entreprise: false,
             menu_ferme: None,
             ordre_onglets: Onglet::ordre(&crate::store::lire_onglets()),
+            habillage_ui: None,
+            habillage_cache: Default::default(),
             _subs: subs,
         };
         if let Some(c) = app.cleis.clone()
@@ -459,6 +464,9 @@ impl ReelinApp {
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
             Some("entreprises") => app.ouvrir_entreprises(window, cx),
+            Some("habillage") => {
+                app.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx)
+            }
             Some("menu-entreprise") => app.menu_entreprise = true,
             Some("exercice") => {
                 app.ouvrir_page_reglages(crate::screens::reglages::EXERCICE, window, cx)
@@ -587,6 +595,54 @@ impl ReelinApp {
             }
             // Essai de bout en bout des devis : un devis neuf dans un dossier, par le chemin de
             // l'interface (numéro suivant de la série dans le bac à sable).
+            // Captures : un logo fictif et une mention pour toutes les marques, puis l'aperçu.
+            Some(m @ ("habillage-essai" | "habillage-page")) => {
+                let logo = crate::habillage::logo_essai();
+                let mut ids: Vec<Option<String>> =
+                    app.base.marques.keys().cloned().map(Some).collect();
+                ids.push(None);
+                for id in ids {
+                    app.habillage_fichier(
+                        crate::habillage::Emplacement::Logo,
+                        id.as_deref(),
+                        "logo-essai.png",
+                        &logo,
+                        cx,
+                    );
+                    let mut h = app.habillage_de(id.as_deref());
+                    h.mention = "Marque by Exemple Studio".into();
+                    h.pied = "example-studio.com · Studio de production".into();
+                    h.cgv =
+                        "Article 1. Objet. Les présentes conditions s'appliquent à toute commande."
+                            .into();
+                    let _ = app
+                        .base
+                        .enregistrer_habillage(id.as_deref(), h, maintenant());
+                }
+                app.ecrire(cx);
+                app.toast = None;
+                if m == "habillage-page" {
+                    app.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx);
+                } else {
+                    app.onglet = Onglet::Dossiers;
+                    if let Some(c) = app.cleis.clone() {
+                        c.update(cx, |a, cx| {
+                            let id = a.session().and_then(|s| {
+                                reelin_socle::billing::quotes(s)
+                                    .into_iter()
+                                    .max_by_key(|q| q.lines.len())
+                                    .map(|q| q.id)
+                            });
+                            if let Some(id) = id {
+                                a.bill_go(reelin_socle::screens::billing::View::Quote(id), cx);
+                                if let Some(s) = a.session() {
+                                    s.billing.ui.preview = true;
+                                }
+                            }
+                        });
+                    }
+                }
+            }
             // Captures : le devis le plus long du jeu d'essai, avec son aperçu (maquette
             // « EditeurDevis »).
             Some(m @ ("devis-ouvert" | "devis-apercu")) => {
@@ -1848,6 +1904,9 @@ impl Render for ReelinApp {
         if demande == Some("nouveau-dossier") {
             self.dialogue_nouveau_dossier(None, window, cx);
         }
+        if demande == Some("habillage") {
+            self.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx);
+        }
         // Le contour du plateau suit la couleur d'accent (charte, D-47 revu le 16/12) ; le bac
         // à sable se signale par son badge TEST.
         let t = tokens(cx).clone();
@@ -1877,7 +1936,7 @@ impl Render for ReelinApp {
                     Some(c) => crate::facturation::contacts(c, window, cx),
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },
-                Onglet::Dossiers => match &self.cleis {
+                Onglet::Dossiers => match self.cleis.clone() {
                     Some(c) => {
                         // Le catalogue montre les marques de Reelin (D-43).
                         let m: Vec<_> = self
@@ -1902,13 +1961,15 @@ impl Render for ReelinApp {
                         reelin_socle::reelin::regler_debut_exercice(
                             self.base.reglages.debut_exercice,
                         );
+                        // L'habillage des documents de chaque dossier (« PdfDevis »).
+                        self.habillages_pour_facturation(cx);
                         c.update(cx, |a, _| {
                             if let Some(s) = a.session() {
                                 s.billing.ui.marques = m;
                                 s.billing.ui.marque_dossier = md;
                             }
                         });
-                        crate::facturation::vue(c, window, cx)
+                        crate::facturation::vue(&c, window, cx)
                     }
                     None => crate::screens::a_venir(self, &t).into_any_element(),
                 },

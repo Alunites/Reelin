@@ -1,0 +1,411 @@
+//! Habillage des documents (maquettes « Habillage » et « PdfDevis », 19/12/2026) : l'état de la
+//! page Réglages › Habillage des marques, le dépôt des logos et des polices (fiches `r.asset`),
+//! et l'habillage de chaque dossier donné à la facturation pour ses PDF et son aperçu.
+
+use crate::app::{ReelinApp, maintenant};
+use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::{AppContext, Context, Entity, Window};
+use reelin_core::Habillage;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Un emplacement de fichier de l'habillage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emplacement {
+    Logo,
+    Police,
+    PoliceTitres,
+}
+
+impl Emplacement {
+    fn prefixe(self) -> &'static str {
+        match self {
+            Emplacement::Logo => "logo",
+            Emplacement::Police => "police",
+            Emplacement::PoliceTitres => "police-titres",
+        }
+    }
+}
+
+/// La page ouverte : la marque choisie (aucune : Alunites) et ses champs.
+pub struct HabillageUi {
+    pub marque: Option<String>,
+    pub couleur: Entity<InputState>,
+    pub mention: Entity<InputState>,
+    pub pied: Entity<InputState>,
+    pub cgv: Entity<TextareaState>,
+    pub cgv_propres: bool,
+}
+
+/// Ce que la facturation a reçu la dernière fois (les fiches n'ont pas changé depuis : rien à
+/// renvoyer).
+#[derive(Default)]
+pub struct Cache {
+    pub signature: u64,
+    /// Les logos lus, par fiche : (date de la fiche, image).
+    pub images: HashMap<String, (i64, Option<reelin_docs::Picture>)>,
+}
+
+/// L'emplacement d'un fichier : `logo-<marque>` ou `logo-alunites`.
+pub fn id_fichier(e: Emplacement, marque: Option<&str>) -> String {
+    format!("{}-{}", e.prefixe(), marque.unwrap_or("alunites"))
+}
+
+/// `#rrggbb` en couleur du PDF.
+fn rgb(hex: &str) -> Option<[f32; 3]> {
+    let c = reelin_socle::theme::parse_hex(hex)?;
+    Some([c.r, c.g, c.b])
+}
+
+/// La licence d'une police permet-elle de l'intégrer dans un PDF ? `None` : ce n'est pas une
+/// police lisible.
+pub fn police_integrable(octets: &[u8]) -> Option<bool> {
+    reelin_docs::police_integrable(octets)
+}
+
+impl ReelinApp {
+    /// L'habillage enregistré d'une marque (aucune : Alunites).
+    pub fn habillage_de(&self, marque: Option<&str>) -> Habillage {
+        match marque {
+            Some(id) => self
+                .base
+                .marques
+                .get(id)
+                .map(|m| m.habillage.clone())
+                .unwrap_or_default(),
+            None => self.base.reglages.habillage.clone(),
+        }
+    }
+
+    /// Ouvre la page sur une marque (aucune : Alunites), ses champs remplis.
+    pub fn habillage_choisir(
+        &mut self,
+        marque: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let h = self.habillage_de(marque.as_deref());
+        let couleur_marque = marque
+            .as_deref()
+            .and_then(|id| self.base.marques.get(id))
+            .map(|m| m.couleur.clone())
+            .unwrap_or_default();
+        let champ = |v: String, ph: String, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
+        };
+        let couleur = champ(
+            h.couleur.clone(),
+            if couleur_marque.is_empty() {
+                "#494A6A".into()
+            } else {
+                couleur_marque
+            },
+            window,
+            cx,
+        );
+        let mention = champ(h.mention.clone(), "Marque by Alunites".into(), window, cx);
+        let pied = champ(h.pied.clone(), "site.fr · activité".into(), window, cx);
+        let cgv = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(8, 18)
+                .default_value(h.cgv.clone())
+        });
+        self.habillage_ui = Some(HabillageUi {
+            marque,
+            couleur,
+            mention,
+            pied,
+            cgv,
+            cgv_propres: h.cgv_propres,
+        });
+        cx.notify();
+    }
+
+    /// L'habillage tel que la page le montre (champs en cours de saisie compris).
+    pub fn habillage_saisi(&self, cx: &gpui_kit::App) -> Option<(Option<String>, Habillage)> {
+        let ui = self.habillage_ui.as_ref()?;
+        let mut h = self.habillage_de(ui.marque.as_deref());
+        h.couleur = ui.couleur.read(cx).value().trim().to_owned();
+        h.mention = ui.mention.read(cx).value().trim().to_owned();
+        h.pied = ui.pied.read(cx).value().trim().to_owned();
+        h.cgv = ui.cgv.read(cx).value().to_string();
+        h.cgv_propres = ui.marque.is_some() && ui.cgv_propres;
+        Some((ui.marque.clone(), h))
+    }
+
+    /// « Enregistrer » : l'habillage de la marque choisie.
+    pub fn habillage_enregistrer(&mut self, cx: &mut Context<Self>) {
+        let Some((marque, h)) = self.habillage_saisi(cx) else {
+            return;
+        };
+        if !h.couleur.is_empty() && rgb(&h.couleur).is_none() {
+            self.toast = Some("Couleur illisible : #RRVVBB".into());
+            cx.notify();
+            return;
+        }
+        let r = self
+            .base
+            .enregistrer_habillage(marque.as_deref(), h, maintenant());
+        if r.is_ok() {
+            self.toast = Some("Habillage enregistré".into());
+        }
+        self.apres(r, cx);
+        self.ecrire(cx);
+    }
+
+    /// Choisir un fichier (logo, police) : déposé dans le coffre, rattaché à l'habillage.
+    pub fn habillage_deposer(&mut self, e: Emplacement, cx: &mut Context<Self>) {
+        let marque = self.habillage_ui.as_ref().and_then(|u| u.marque.clone());
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let lu = std::fs::read(&path);
+            this.update(cx, |this, cx| {
+                let octets = match lu {
+                    Ok(o) => o,
+                    Err(err) => {
+                        this.toast = Some(format!("Fichier illisible : {err}"));
+                        cx.notify();
+                        return;
+                    }
+                };
+                let nom = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                this.habillage_fichier(e, marque.as_deref(), &nom, &octets, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Range un fichier déposé, après l'avoir vérifié (logo : PNG ou JPEG ; police : lisible, et
+    /// ce que dit sa licence de l'intégration dans un PDF).
+    pub fn habillage_fichier(
+        &mut self,
+        e: Emplacement,
+        marque: Option<&str>,
+        nom: &str,
+        octets: &[u8],
+        cx: &mut Context<Self>,
+    ) {
+        let (mime, integrable) = match e {
+            Emplacement::Logo => {
+                let Some(p) = reelin_docs::Picture::read(Arc::from(octets)) else {
+                    self.toast = Some("Logo : PNG ou JPEG seulement".into());
+                    cx.notify();
+                    return;
+                };
+                (if p.jpeg { "image/jpeg" } else { "image/png" }, None)
+            }
+            Emplacement::Police | Emplacement::PoliceTitres => {
+                let Some(ok) = police_integrable(octets) else {
+                    self.toast = Some("Police illisible : TrueType ou OpenType".into());
+                    cx.notify();
+                    return;
+                };
+                let mime = if nom.to_lowercase().ends_with(".otf") {
+                    "font/otf"
+                } else {
+                    "font/ttf"
+                };
+                (mime, Some(ok))
+            }
+        };
+        let id = id_fichier(e, marque);
+        let quand = maintenant();
+        let r = self
+            .base
+            .deposer_fichier(&id, nom, mime, octets, integrable, quand);
+        if let Err(err) = r {
+            self.apres(Err(err), cx);
+            return;
+        }
+        let mut h = self.habillage_de(marque);
+        match e {
+            Emplacement::Logo => h.logo = Some(id),
+            Emplacement::Police => h.police = Some(id),
+            Emplacement::PoliceTitres => h.police_titres = Some(id),
+        }
+        let r = self.base.enregistrer_habillage(marque, h, quand);
+        if r.is_ok() {
+            self.toast = Some(match integrable {
+                Some(false) => {
+                    "Police rangée ; sa licence interdit de l'intégrer dans un PDF".to_owned()
+                }
+                _ => format!("{nom} rangé"),
+            });
+        }
+        self.apres(r, cx);
+        self.ecrire(cx);
+    }
+
+    /// Retire le fichier d'un emplacement de l'habillage (la fiche du fichier reste).
+    pub fn habillage_retirer(&mut self, e: Emplacement, cx: &mut Context<Self>) {
+        let marque = self.habillage_ui.as_ref().and_then(|u| u.marque.clone());
+        let mut h = self.habillage_de(marque.as_deref());
+        match e {
+            Emplacement::Logo => h.logo = None,
+            Emplacement::Police => h.police = None,
+            Emplacement::PoliceTitres => h.police_titres = None,
+        }
+        let r = self
+            .base
+            .enregistrer_habillage(marque.as_deref(), h, maintenant());
+        self.apres(r, cx);
+        self.ecrire(cx);
+    }
+
+    /// Le logo d'une fiche, lu une fois par version de la fiche.
+    pub fn image(&mut self, id: &str) -> Option<reelin_docs::Picture> {
+        let f = self.base.fichiers.get(id)?;
+        if let Some((quand, p)) = self.habillage_cache.images.get(id)
+            && *quand == f.modifie
+        {
+            return p.clone();
+        }
+        let p = f
+            .octets()
+            .and_then(|o| reelin_docs::Picture::read(Arc::from(o.into_boxed_slice())));
+        self.habillage_cache
+            .images
+            .insert(id.to_owned(), (f.modifie, p.clone()));
+        p
+    }
+
+    /// L'habillage d'un document, pour la facturation : celui de `h`, la couleur de la marque à
+    /// défaut de la sienne, les CGV d'Alunites à défaut des siennes.
+    pub fn pour_document(
+        &mut self,
+        h: &Habillage,
+        couleur_marque: &str,
+        dossier: Option<&reelin_core::Dossier>,
+    ) -> reelin_socle::screens::billing::Habillage {
+        let logo = h.logo.as_deref().and_then(|id| self.image(id));
+        let cgv = if h.cgv_propres {
+            h.cgv.clone()
+        } else {
+            self.base.reglages.habillage.cgv.clone()
+        };
+        reelin_socle::screens::billing::Habillage {
+            logo,
+            mention: h.mention.clone(),
+            couleur: rgb(if h.couleur.is_empty() {
+                couleur_marque
+            } else {
+                &h.couleur
+            }),
+            pied: h.pied.clone(),
+            cgv,
+            dossier: dossier
+                .filter(|d| d.numero > 0)
+                .map(|d| d.numero.to_string())
+                .unwrap_or_default(),
+            responsable: dossier.map(|d| d.responsable.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Donne à la facturation l'habillage de chaque dossier, quand les fiches ont changé.
+    pub fn habillages_pour_facturation(&mut self, cx: &mut Context<Self>) {
+        use std::hash::{Hash, Hasher};
+        let mut sig = std::collections::hash_map::DefaultHasher::new();
+        self.base.reglages.modifie.hash(&mut sig);
+        for m in self.base.marques.values() {
+            (&m.id, m.modifie).hash(&mut sig);
+        }
+        for d in self.base.dossiers.values() {
+            (&d.id, d.modifie, d.numero).hash(&mut sig);
+        }
+        for f in self.base.fichiers.values() {
+            (&f.id, f.modifie).hash(&mut sig);
+        }
+        let sig = sig.finish();
+        if sig == self.habillage_cache.signature {
+            return;
+        }
+        let Some(c) = self.cleis.clone() else {
+            return;
+        };
+        let alunites = self.base.reglages.habillage.clone();
+        let defaut = self.pour_document(&alunites, "", None);
+        let dossiers: Vec<reelin_core::Dossier> = self.base.dossiers.values().cloned().collect();
+        let mut carte = HashMap::new();
+        for d in &dossiers {
+            let (h, couleur) = match d.marque.as_deref().and_then(|m| self.base.marques.get(m)) {
+                Some(m) => (m.habillage.clone(), m.couleur.clone()),
+                None => (alunites.clone(), String::new()),
+            };
+            carte.insert(d.id.clone(), self.pour_document(&h, &couleur, Some(d)));
+        }
+        c.update(cx, |a, _| {
+            if let Some(s) = a.session() {
+                s.billing.ui.habillages = carte;
+                s.billing.ui.habillage_defaut = Some(defaut);
+            }
+        });
+        self.habillage_cache.signature = sig;
+    }
+}
+
+/// Un logo fictif (captures, `--menu habillage-essai`) : un bloc de couleur et trois barres.
+pub fn logo_essai() -> Vec<u8> {
+    let (w, h) = (240u32, 80u32);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let bloc = x < 70 && (8..72).contains(&y);
+            let barre = x >= 86
+                && [(14, 30), (38, 50), (58, 66)]
+                    .iter()
+                    .any(|(a, b)| (*a..*b).contains(&y))
+                && x < 86 + 150 - y;
+            let c = if bloc {
+                [243, 170, 85, 255]
+            } else if barre {
+                [40, 40, 52, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            px.extend_from_slice(&c);
+        }
+    }
+    let mut out = vec![];
+    {
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        if let Ok(mut wr) = e.write_header() {
+            let _ = wr.write_image_data(&px);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emplacements() {
+        assert_eq!(id_fichier(Emplacement::Logo, Some("m1")), "logo-m1");
+        assert_eq!(
+            id_fichier(Emplacement::PoliceTitres, None),
+            "police-titres-alunites"
+        );
+        assert_eq!(rgb("#ff0000").map(|c| c[0]), Some(1.));
+        assert_eq!(rgb("rouge"), None);
+        let l = reelin_docs::Picture::read(Arc::from(logo_essai())).expect("un PNG");
+        assert_eq!((l.width, l.height), (240, 80));
+    }
+}

@@ -999,6 +999,53 @@ impl CleisApp {
             }
         });
     }
+    /// La ligne `from` posée à la place `to` (glisser-déposer, Alt+↑ et Alt+↓ ; 19/12/2026).
+    pub fn bill_line_move_to(&mut self, id: DocId, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from == to {
+            return;
+        }
+        self.bill_lines(id, cx, |l, _, _| {
+            if from < l.len() && to < l.len() {
+                let x = l.remove(from);
+                l.insert(to, x);
+            }
+        });
+    }
+
+    /// Alt (ou Ctrl) + ↑ / ↓ dans une ligne du devis : la ligne monte ou descend, et la saisie
+    /// la suit (sa description reçoit le focus à sa nouvelle place).
+    #[allow(clippy::too_many_arguments)]
+    fn bill_line_key(
+        &mut self,
+        id: DocId,
+        key: &str,
+        i: usize,
+        n: usize,
+        ev: &gpui_kit::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &ev.keystroke.modifiers;
+        if !(m.alt || m.control) || m.shift {
+            return false;
+        }
+        let j = match ev.keystroke.key.as_str() {
+            "up" if i > 0 => i - 1,
+            "down" if i + 1 < n => i + 1,
+            "up" | "down" => return true,
+            _ => return false,
+        };
+        self.bill_line_move_to(id, i, j, cx);
+        let k = format!("{key}.{id}.l.{j}.desc");
+        if let Some(input) = self
+            .session()
+            .and_then(|s| s.billing.ui.boxes.map.get(&k).map(|b| b.input.clone()))
+        {
+            input.update(cx, |st, cx| st.focus(window, cx));
+        }
+        true
+    }
+
     pub fn bill_line_dup(&mut self, id: DocId, i: usize, cx: &mut Context<Self>) {
         self.bill_lines(id, cx, |l, _, _| {
             if let Some(x) = l.get(i).cloned() {
@@ -1215,21 +1262,99 @@ fn send_mail(
 pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
     match rendu(s, id, false)? {
         Rendu::Pdf(name, pdf) => Some((name, pdf)),
-        Rendu::Pages(_) => None,
+        Rendu::Pages(..) => None,
     }
 }
 
 /// The pages of a quote or an invoice, as its PDF draws them (the preview, 18/12/2026).
-pub fn pages_of(s: &Session, id: DocId) -> Option<Vec<Vec<reelin_docs::Op>>> {
+pub fn pages_of(s: &Session, id: DocId) -> Option<Apercu> {
     match rendu(s, id, true)? {
-        Rendu::Pages(p) => Some(p),
+        Rendu::Pages(p, i) => Some((p, i)),
         Rendu::Pdf(..) => None,
     }
 }
 
+/// The pages and the pictures they draw.
+pub type Apercu = (Vec<Vec<reelin_docs::Op>>, Vec<reelin_docs::Picture>);
+
 enum Rendu {
     Pdf(String, Vec<u8>),
-    Pages(Vec<Vec<reelin_docs::Op>>),
+    Pages(Vec<Vec<reelin_docs::Op>>, Vec<reelin_docs::Picture>),
+}
+
+/// Reelin : l'habillage d'un document de `project`, en français ou en anglais.
+fn en_tete<'a>(
+    s: &'a Session,
+    st: &Settings,
+    project: Option<reelin_core::ids::PageId>,
+) -> Option<crate::bill_pdf::EnTete<'a>> {
+    let ui = &s.billing.ui;
+    let h = project
+        .and_then(|p| ui.habillages.get(&p.0.to_string()))
+        .or(ui.habillage_defaut.as_ref())?;
+    let fr = st.doc_language != "en";
+    let dossier = match (h.dossier.is_empty(), h.responsable.is_empty(), fr) {
+        (true, _, _) => String::new(),
+        (false, true, true) => format!("Dossier {}", h.dossier),
+        (false, true, false) => format!("Project {}", h.dossier),
+        (false, false, true) => format!("Dossier {} · Responsable : {}", h.dossier, h.responsable),
+        (false, false, false) => format!("Project {} · Manager: {}", h.dossier, h.responsable),
+    };
+    let forme = match (st.legal_form.is_empty(), st.capital.is_empty(), fr) {
+        (true, true, _) => String::new(),
+        (false, true, _) => st.legal_form.clone(),
+        (true, false, true) => format!("Capital de {}", st.capital),
+        (true, false, false) => format!("Capital {}", st.capital),
+        (false, false, true) => format!("{} au capital de {}", st.legal_form, st.capital),
+        (false, false, false) => format!("{} with a capital of {}", st.legal_form, st.capital),
+    };
+    let adresse = st
+        .address
+        .split('\n')
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let legal = [
+        st.legal_name.clone(),
+        forme,
+        if st.siren.is_empty() {
+            String::new()
+        } else {
+            format!("SIREN {}", st.siren)
+        },
+        if st.vat_number.is_empty() {
+            String::new()
+        } else {
+            format!("{} {}", if fr { "TVA" } else { "VAT" }, st.vat_number)
+        },
+        adresse,
+    ]
+    .into_iter()
+    .filter(|x| !x.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let pied = [h.mention.as_str(), h.pied.as_str()]
+        .into_iter()
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(crate::bill_pdf::EnTete {
+        logo: h.logo.clone(),
+        mention: &h.mention,
+        couleur: h.couleur,
+        dossier,
+        pied,
+        legal,
+        cgv: &h.cgv,
+        emetteur: if fr { "Émetteur" } else { "Issuer" }.into(),
+        cgv_titre: if fr {
+            "Conditions générales de vente"
+        } else {
+            "Terms and conditions"
+        }
+        .into(),
+    })
 }
 
 fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
@@ -1309,9 +1434,11 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
             qty: &qty,
             unit: &unit,
             pct: &pct,
+            en_tete: en_tete(s, &st, q.project),
         };
         if pages {
-            return Some(Rendu::Pages(crate::bill_pdf::pages(&p)));
+            let (p, i) = crate::bill_pdf::pages(&p);
+            return Some(Rendu::Pages(p, i));
         }
         return Some(Rendu::Pdf(
             format!("{}.pdf", q.number),
@@ -1367,6 +1494,7 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         qty: &qty,
         unit: &unit,
         pct: &pct,
+        en_tete: en_tete(s, &st, i.project),
     };
     // A credit note on a deposit invoice is a 503 (BT-3).
     let deposit_credited = match i.kind {
@@ -1376,7 +1504,8 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         _ => false,
     };
     if pages {
-        return Some(Rendu::Pages(crate::bill_pdf::pages(&p)));
+        let (p, i) = crate::bill_pdf::pages(&p);
+        return Some(Rendu::Pages(p, i));
     }
     let attach = i.issued().then_some((i, &st, deposit_credited));
     Some(Rendu::Pdf(
@@ -1510,6 +1639,13 @@ pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 }
 
 /// A document's lines: editable boxes, or the text as printed.
+/// Une ligne du devis ou de la facture glissée par sa poignée (19/12/2026).
+pub struct LigneGlissee {
+    pub doc: DocId,
+    pub from: usize,
+    pub nom: SharedString,
+}
+
 fn lines_table(
     s: &Session,
     id: DocId,
@@ -1533,9 +1669,12 @@ fn lines_table(
             "Total excl. VAT",
         ],
     ));
+    let n = lines.len();
+    let accent = t.focus;
     for (i, l) in lines.iter().enumerate() {
         let k = |f: &str| format!("{key}.{id}.l.{i}.{f}");
         let rowid = SharedString::from(format!("bl-{i}"));
+        let cle = key.to_owned();
         let base = div()
             .id(rowid)
             .flex()
@@ -1547,15 +1686,64 @@ fn lines_table(
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
                 on_right(BillTarget::Line(id, i), cx),
-            );
+            )
+            // 19/12/2026 : déplacer une ligne sans passer par le clic droit.
+            .when(edit, |d| {
+                d.capture_key_down(cx.listener(
+                    move |this, ev: &gpui_kit::KeyDownEvent, window, cx| {
+                        if this.bill_line_key(id, &cle, i, n, ev, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    },
+                ))
+                .drag_over::<LigneGlissee>(move |d, g, _, _| {
+                    if g.from == i {
+                        d
+                    } else if g.from > i {
+                        d.border_t_2().border_color(accent)
+                    } else {
+                        d.border_b_2().border_color(accent)
+                    }
+                })
+                .on_drop(cx.listener(move |this, g: &LigneGlissee, _, cx| {
+                    cx.stop_propagation();
+                    if g.doc == id {
+                        this.bill_line_move_to(id, g.from, i, cx);
+                    }
+                }))
+            });
+        let nom: SharedString = if l.description.trim().is_empty() {
+            "Ligne".into()
+        } else {
+            l.description.clone().into()
+        };
+        let ghost_t = t.clone();
         let grip = div()
             .id(SharedString::from(format!("bl-grip-{i}")))
             .w(px(14.))
             .flex_none()
             .invisible()
             .group_hover("bline", |d| d.visible())
+            .when(edit, |d| d.cursor_grab())
             .child(icon("grip", 12., t.text_faint))
-            .tooltip(tip(tr("Right click: move, duplicate, delete")));
+            .tooltip(tip(if edit {
+                "Glisser pour déplacer · Alt+↑ / Alt+↓ · clic droit : dupliquer, supprimer"
+            } else {
+                tr("Right click: move, duplicate, delete")
+            }))
+            .when(edit, |d| {
+                d.on_drag(
+                    LigneGlissee {
+                        doc: id,
+                        from: i,
+                        nom,
+                    },
+                    move |g, _, _, cx| {
+                        let (l, tt) = (g.nom.clone(), ghost_t.clone());
+                        cx.new(|_| super::dnd::TabGhost(l, tt))
+                    },
+                )
+            });
         match l.kind {
             LineKind::Section => {
                 d = d.child(base.pt(px(6.)).child(grip).child(cell(

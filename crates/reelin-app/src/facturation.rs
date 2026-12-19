@@ -287,6 +287,7 @@ pub fn reglages(
                 ("user", crate::screens::reglages::PROFIL),
                 ("target", crate::screens::reglages::PAGE),
                 ("palette", crate::screens::reglages::MARQUES),
+                ("image", crate::screens::reglages::HABILLAGE),
                 ("calendar", crate::screens::reglages::EXERCICE),
                 ("building", crate::screens::reglages::ENTREPRISES),
             ],

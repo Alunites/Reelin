@@ -13,6 +13,7 @@ use reelin_socle::ui::{self, BtnKind};
 pub const PAGE: &str = "Prospection";
 pub const PROFIL: &str = "Mon profil";
 pub const MARQUES: &str = "Marques";
+pub const HABILLAGE: &str = "Habillage des marques";
 /// Exercice comptable, objectifs, numérotation des dossiers : la vie comptable de l'entreprise.
 pub const EXERCICE: &str = "Exercice et numérotation";
 /// La page des entreprises (D-45, D-47, D-48, maquette « Réglages · entreprises et connexions »).
@@ -33,6 +34,19 @@ pub fn render(
     };
     let corps = if page == ENTREPRISES {
         Some(entreprises(app, t, cx).into_any_element())
+    } else if page == HABILLAGE {
+        if app.habillage_ui.is_none() {
+            app.habillage_choisir(None, window, cx);
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(ui::page_heading(HABILLAGE))
+                .child(crate::screens::habillage::render(app, t, window, cx))
+                .into_any_element(),
+        )
     } else {
         let page = [PROFIL, PAGE, MARQUES, EXERCICE]
             .into_iter()

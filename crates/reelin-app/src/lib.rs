@@ -8,6 +8,7 @@ pub mod contacts;
 pub mod entreprise;
 pub mod export;
 pub mod facturation;
+pub mod habillage;
 pub mod import;
 pub mod kit;
 pub mod menu;

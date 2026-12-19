@@ -264,6 +264,20 @@ impl Boxes {
     }
 }
 
+/// L'habillage d'un document, donné par Reelin : logo, mention, couleur, pied de page, CGV, et
+/// le dossier avec son responsable.
+#[derive(Clone, Debug, Default)]
+pub struct Habillage {
+    pub logo: Option<reelin_docs::Picture>,
+    pub mention: String,
+    pub couleur: Option<[f32; 3]>,
+    pub pied: String,
+    pub cgv: String,
+    /// « 6010 », et le responsable du dossier.
+    pub dossier: String,
+    pub responsable: String,
+}
+
 #[derive(Default)]
 pub struct BillingUi {
     pub view: View,
@@ -294,6 +308,11 @@ pub struct BillingUi {
     pub marques: Vec<(String, Hsla)>,
     /// Reelin : la marque de chaque dossier (identifiant de page), donnée par Reelin.
     pub marque_dossier: std::collections::HashMap<String, (String, Hsla)>,
+    /// Reelin (maquette « PdfDevis », 19/12/2026) : l'habillage des documents de chaque dossier
+    /// (identifiant de page), et celui des documents sans dossier ou sans marque (Alunites).
+    /// Aucun habillage par défaut : la mise en page d'avant (Cleis).
+    pub habillages: std::collections::HashMap<String, Habillage>,
+    pub habillage_defaut: Option<Habillage>,
     pub period: Period,
     pub proj_tab: ProjTab,
     pub bought: Bought,
@@ -671,6 +690,8 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
     let v = v.trim().to_owned();
     match f {
         "legal_name" => st.legal_name = v,
+        "legal_form" => st.legal_form = v,
+        "capital" => st.capital = v,
         "ids" => {
             // "SIREN · SIRET" in one box (70h).
             let mut it = v.split(['·', '/', '|']).map(str::trim);

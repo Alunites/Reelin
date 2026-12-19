@@ -31,9 +31,69 @@ pub struct Marque {
     pub site: String,
     /// Couleur de la marque, `#rrggbb` (le logo est cosmétique, D-15).
     pub couleur: String,
+    /// Habillage de ses devis et factures (maquette « Habillage », 19/12/2026). Vide : absent
+    /// de la fiche, qui garde son format d'avant.
+    #[serde(skip_serializing_if = "Habillage::est_vide")]
+    pub habillage: Habillage,
     pub modifie: i64,
 }
 fiche!(Marque, "r.brand");
+
+/// L'habillage des documents d'une marque, ou d'Alunites (`Reglages::habillage`, documents sans
+/// marque) : logo, couleur, mention, pied de page, CGV, polices. Le juridique (raison sociale,
+/// SIREN, TVA, adresse, forme, capital, RIB) reste celui de l'entreprise, pour toutes (D-15).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Habillage {
+    /// Le logo (fiche `r.asset`, PNG ou JPEG).
+    pub logo: Option<String>,
+    /// Couleur des documents, `#rrggbb` ; vide : celle de la marque.
+    pub couleur: String,
+    /// « Superficiel by Alunites » : sous le logo et en pied de page.
+    pub mention: String,
+    /// Pied de page : site, activité…
+    pub pied: String,
+    /// Une marque : ses propres CGV, à la place de celles d'Alunites.
+    pub cgv_propres: bool,
+    /// Le texte des CGV, imprimé à la suite des documents.
+    pub cgv: String,
+    /// Polices du texte et des titres (fiches `r.asset`, TrueType ou OpenType).
+    pub police: Option<String>,
+    pub police_titres: Option<String>,
+}
+
+/// Un fichier de l'habillage (logo, police), rangé avec les fiches de Reelin : chiffré et partagé
+/// par le serveur comme elles (19/12/2026). Une fiche par emplacement (`logo-<marque>`…) : le
+/// remplacer réécrit la même fiche.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fichier {
+    pub id: String,
+    /// Le nom du fichier déposé.
+    pub nom: String,
+    /// `image/png`, `image/jpeg`, `font/ttf`, `font/otf`.
+    pub mime: String,
+    /// Son contenu, en base64.
+    pub donnees: String,
+    pub taille: u64,
+    /// Une police : sa licence permet-elle de l'intégrer dans un PDF (champ `fsType`) ?
+    pub integrable: Option<bool>,
+    pub modifie: i64,
+}
+fiche!(Fichier, "r.asset");
+
+impl Habillage {
+    pub fn est_vide(&self) -> bool {
+        *self == Habillage::default()
+    }
+}
+
+impl Fichier {
+    /// Les octets du fichier.
+    pub fn octets(&self) -> Option<Vec<u8>> {
+        data_encoding::BASE64.decode(self.donnees.as_bytes()).ok()
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -291,6 +351,9 @@ pub struct Reglages {
     pub objectifs: std::collections::BTreeMap<String, i64>,
     /// Bac à sable : jour (`AAAA-MM-JJ`) où les échéances du jeu d'essai ont été recalées.
     pub jour_essai: String,
+    /// L'habillage d'Alunites : documents sans marque, et CGV par défaut de toutes les marques.
+    #[serde(skip_serializing_if = "Habillage::est_vide")]
+    pub habillage: Habillage,
     pub modifie: i64,
 }
 fiche!(Reglages, "r.settings");
@@ -309,6 +372,7 @@ impl Default for Reglages {
             debut_exercice: 11,
             objectifs: Default::default(),
             jour_essai: String::new(),
+            habillage: Habillage::default(),
             modifie: 0,
         }
     }

@@ -1,7 +1,7 @@
 //! Quotes and invoices as PDF (D-245): the company and the client, the lines by section, the
 //! totals by VAT rate, the mentions; an invoice carries its Factur-X XML (EN 16931) in a PDF/A-3.
 
-use crate::{Attachment, Sheet};
+use crate::{Attachment, Face, Op, PAGE_H, Picture, Sheet};
 use reelin_core::facturation::*;
 
 const LEFT: f32 = 50.;
@@ -25,6 +25,29 @@ pub struct Printed<'a> {
     pub qty: &'a dyn Fn(i64) -> String,
     pub unit: &'a dyn Fn(Unit) -> String,
     pub pct: &'a dyn Fn(u32) -> String,
+    /// Reelin (maquette « PdfDevis », 19/12/2026) : l'habillage de la marque. Aucun : la mise en
+    /// page d'avant (société en haut à gauche, sans logo ni pied de page).
+    pub en_tete: Option<EnTete<'a>>,
+}
+
+/// L'habillage d'un document : le logo et la mention de la marque en haut à gauche, sa couleur
+/// (filet sous l'en-tête, titres des sections, filet du total), le dossier et son responsable
+/// sous les dates, un pied de page sur chaque page (mention de la marque, ligne légale), les CGV
+/// imprimées à la suite.
+pub struct EnTete<'a> {
+    pub logo: Option<Picture>,
+    pub mention: &'a str,
+    pub couleur: Option<[f32; 3]>,
+    /// « Dossier 6010 · Responsable : … » (vide : rien).
+    pub dossier: String,
+    /// Pied de page, première ligne : la mention et le pied de page de la marque.
+    pub pied: String,
+    /// Pied de page, seconde ligne : raison sociale, forme, capital, SIREN, TVA, adresse.
+    pub legal: String,
+    pub cgv: &'a str,
+    /// « Émetteur », « Conditions générales de vente ».
+    pub emetteur: String,
+    pub cgv_titre: String,
 }
 
 /// The words of the document, in the user's language.
@@ -61,8 +84,9 @@ pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec
 
 /// The pages of the document, as the PDF draws them: the preview of the quote editor
 /// (Reelin, 18/12/2026) draws the same operations, so what it shows is the PDF.
-pub fn pages(p: &Printed) -> Vec<Vec<crate::Op>> {
-    feuille(p).l.pages
+pub fn pages(p: &Printed) -> (Vec<Vec<crate::Op>>, Vec<Picture>) {
+    let l = feuille(p).l;
+    (l.pages, l.images)
 }
 
 /// The document laid out on its sheet.
@@ -70,10 +94,49 @@ fn feuille(p: &Printed) -> Sheet {
     let mut d = Sheet::new();
     let ink = 0.1;
     let muted = 0.42;
-    // The company, at the left.
     let c = p.company;
+    let couleur = p.en_tete.as_ref().and_then(|e| e.couleur);
+    // Reelin, habillage de la marque : logo et mention à gauche, documents à droite, filet de
+    // couleur, puis émetteur et client côte à côte.
     let mut top = 60.;
-    d.text(true, 13., ink, LEFT, top, &c.legal_name);
+    let mut client_top = None;
+    if let Some(e) = &p.en_tete {
+        let mut ly = 40.;
+        match &e.logo {
+            Some(pic) => {
+                let r = (150. / pic.width as f32).min(46. / pic.height as f32);
+                let (w, h) = (pic.width as f32 * r, pic.height as f32 * r);
+                d.image(pic, LEFT, ly, w, h);
+                ly += h + 14.;
+            }
+            None => {
+                ly += 14.;
+                d.text(true, 13., ink, LEFT, ly, &c.legal_name);
+                ly += 16.;
+            }
+        }
+        if !e.mention.is_empty() {
+            d.text(false, 9., muted, LEFT, ly, e.mention);
+            ly += 6.;
+        }
+        if !e.dossier.is_empty() {
+            let t = if p.when.is_empty() { 109. } else { 122. };
+            d.text_right(false, 9., muted, RIGHT, t, &e.dossier);
+        }
+        let rule = ly.max(132.);
+        match couleur {
+            Some(rgb) => d.fill_rgb(LEFT, rule, RIGHT - LEFT, 2., rgb),
+            None => d.fill(LEFT, rule, RIGHT - LEFT, 1.2, 0.25),
+        }
+        top = rule + 24.;
+        client_top = Some(top);
+        d.text(false, 8.5, muted, LEFT, top, &e.emetteur.to_uppercase());
+        top += 15.;
+        d.text(true, 11., ink, LEFT, top, &c.legal_name);
+    } else {
+        // The company, at the left.
+        d.text(true, 13., ink, LEFT, top, &c.legal_name);
+    }
     for l in c
         .address
         .split([',', '\n'])
@@ -111,7 +174,7 @@ fn feuille(p: &Printed) -> Sheet {
         d.text_right(false, 9., muted, RIGHT, 109., &p.when);
     }
     // The client.
-    let mut ct = top.max(120.) + 28.;
+    let mut ct = client_top.unwrap_or(top.max(120.) + 28.);
     let cx = 330.;
     d.text(false, 8.5, muted, cx, ct, &p.labels.client.to_uppercase());
     ct += 15.;
@@ -181,7 +244,7 @@ fn feuille(p: &Printed) -> Sheet {
             cols[1] - cols[0] - 10.,
         );
         let h = 14. * rows.len().max(1) as f32 + 4.;
-        if y + h > Sheet::H - 150. {
+        if y + h > Sheet::H - if p.en_tete.is_some() { 170. } else { 150. } {
             d.new_page();
             y = 70.;
             head(&mut d, y);
@@ -190,7 +253,10 @@ fn feuille(p: &Printed) -> Sheet {
         match l.kind {
             LineKind::Section => {
                 y += 4.;
-                d.text(true, 10., ink, cols[0], y, &l.description);
+                match couleur {
+                    Some(rgb) => d.text_rgb(true, 10., rgb, cols[0], y, &l.description),
+                    None => d.text(true, 10., ink, cols[0], y, &l.description),
+                }
                 y += 18.;
                 continue;
             }
@@ -249,7 +315,10 @@ fn feuille(p: &Printed) -> Sheet {
         d.text_right(false, 10., ink, RIGHT, y, &(p.money)(*vat));
     }
     y += 8.;
-    d.line(tx, y, RIGHT, y, 0.6);
+    match couleur {
+        Some(rgb) => d.fill_rgb(tx, y - 0.5, RIGHT - tx, 1., rgb),
+        None => d.line(tx, y, RIGHT, y, 0.6),
+    }
     y += 18.;
     d.text(true, 12., ink, tx, y, &p.labels.incl);
     d.text_right(true, 12., ink, RIGHT, y, &(p.money)(t.incl));
@@ -262,15 +331,93 @@ fn feuille(p: &Printed) -> Sheet {
         }
         fy += 6.;
     }
-    for m in &p.mentions {
+    // With a footer, the mentions stop above it, and the bank details join them.
+    let fin = if p.en_tete.is_some() {
+        Sheet::H - 92.
+    } else {
+        Sheet::H - 60.
+    };
+    let mut mentions = p.mentions.clone();
+    if p.en_tete.is_some() && !c.iban.is_empty() {
+        mentions.push(format!(
+            "{} {}{}",
+            p.labels.iban,
+            c.iban,
+            if c.bic.is_empty() {
+                String::new()
+            } else {
+                format!(" · BIC {}", c.bic)
+            }
+        ));
+    }
+    for m in &mentions {
         for r in d.wrap(false, 8., m, RIGHT - LEFT) {
-            if fy > Sheet::H - 60. {
+            if fy > fin {
                 d.new_page();
                 fy = 70.;
             }
             d.text(false, 8., muted, LEFT, fy, &r);
             fy += 11.;
         }
+    }
+    if let Some(e) = &p.en_tete {
+        // Les CGV, à la suite, sur une nouvelle page.
+        if !e.cgv.trim().is_empty() {
+            d.new_page();
+            let mut cy = 70.;
+            match couleur {
+                Some(rgb) => d.text_rgb(true, 12., rgb, LEFT, cy, &e.cgv_titre),
+                None => d.text(true, 12., ink, LEFT, cy, &e.cgv_titre),
+            }
+            cy += 20.;
+            for para in e.cgv.lines() {
+                if para.trim().is_empty() {
+                    cy += 6.;
+                    continue;
+                }
+                for r in d.wrap(false, 8., para, RIGHT - LEFT) {
+                    if cy > fin {
+                        d.new_page();
+                        cy = 70.;
+                    }
+                    d.text(false, 8., ink, LEFT, cy, &r);
+                    cy += 11.;
+                }
+            }
+        }
+        // Le pied de page, sur chaque page : un filet, la mention de la marque, la ligne légale.
+        let widths = |d: &Sheet, size: f32, text: &str| d.wrap(false, size, text, RIGHT - LEFT);
+        let pied = widths(&d, 7.5, &e.pied);
+        let legal = widths(&d, 7., &e.legal);
+        let lignes: Vec<(f32, f32, String)> = pied
+            .into_iter()
+            .map(|t| (7.5, 0.42, t))
+            .chain(legal.into_iter().map(|t| (7., 0.5, t)))
+            .collect();
+        if !lignes.is_empty() {
+            let first = Sheet::H - 46. - 10. * (lignes.len() as f32 - 1.);
+            for page in d.l.pages.iter_mut() {
+                page.push(Op::Line {
+                    x1: LEFT,
+                    y1: PAGE_H - (first - 12.),
+                    x2: RIGHT,
+                    y2: PAGE_H - (first - 12.),
+                    grey: 0.88,
+                });
+                for (i, (size, grey, t)) in lignes.iter().enumerate() {
+                    page.push(Op::Text {
+                        face: Face::Regular,
+                        size: *size,
+                        grey: *grey,
+                        x: LEFT,
+                        y: PAGE_H - (first + 10. * i as f32),
+                        text: t.clone(),
+                        rgb: None,
+                    });
+                }
+            }
+        }
+        return d;
     }
     if !c.iban.is_empty() {
         let bank = format!(
@@ -440,6 +587,7 @@ mod tests {
             qty: &qty,
             unit: &unit,
             pct: &pct,
+            en_tete: None,
         };
         let pdf = document(&p, Some((&inv, &s, false)));
         if let Ok(out) = std::env::var("CLEIS_BILL_OUT") {
@@ -457,5 +605,112 @@ mod tests {
             (p.number.as_str(), p.excl, p.vat),
             ("F-2027-0012", 195_000, 39_000)
         );
+    }
+
+    /// Reelin, habillage d'une marque (19/12/2026) : logo PNG à transparence, couleur, pied de
+    /// page sur chaque page, CGV à la suite ; le PDF reste lisible et garde son XML.
+    #[test]
+    fn habillage_de_marque() {
+        // Un logo de 4 × 2 pixels, à moitié transparent.
+        let mut png = vec![];
+        {
+            let mut e = png::Encoder::new(&mut png, 4, 2);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            let mut w = e.write_header().unwrap();
+            let px: Vec<u8> = (0..8)
+                .flat_map(|i| [200, 120, 40, if i % 2 == 0 { 255 } else { 0 }])
+                .collect();
+            w.write_image_data(&px).unwrap();
+        }
+        let logo = Picture::read(png.into()).expect("un PNG");
+        assert_eq!((logo.width, logo.height, logo.jpeg), (4, 2, false));
+        let s = Settings {
+            legal_name: "Example Studio SAS".into(),
+            ..Default::default()
+        };
+        let client = Party {
+            name: "Example Bank".into(),
+            ..Default::default()
+        };
+        let lines = vec![
+            Line {
+                kind: LineKind::Section,
+                description: "Tournage".into(),
+                ..Default::default()
+            },
+            Line {
+                description: "Cadreur".into(),
+                qty: 2000,
+                price: 65_000,
+                ..Default::default()
+            },
+        ];
+        let money = |c: i64| format!("{}.{:02} EUR", c / 100, c % 100);
+        let qty = |q: i64| (q / 1000).to_string();
+        let unit = |_: Unit| "Day".to_owned();
+        let pct = |p: u32| format!("{} %", p / 100);
+        let cgv = "Article 1. Objet.\nLes présentes conditions s'appliquent à toute commande.";
+        let p = Printed {
+            title: "Devis".into(),
+            number: "D-2027-0001",
+            date: "2 janv. 2027".into(),
+            when: "Valable jusqu'au 1 févr. 2027".into(),
+            company: &s,
+            client: &client,
+            lines: &lines,
+            labels: Labels {
+                client: "Client".into(),
+                description: "Description".into(),
+                unit: "Unité".into(),
+                qty: "Qté".into(),
+                price: "PU HT".into(),
+                discount: "Remise".into(),
+                total: "Total HT".into(),
+                excl: "Total HT".into(),
+                vat: "TVA".into(),
+                incl: "Total TTC".into(),
+                page: "Page".into(),
+                siren: "SIREN".into(),
+                vat_number: "TVA".into(),
+                iban: "IBAN".into(),
+            },
+            notes: "",
+            mentions: vec![],
+            currency: "EUR",
+            money: &money,
+            qty: &qty,
+            unit: &unit,
+            pct: &pct,
+            en_tete: Some(EnTete {
+                logo: Some(logo),
+                mention: "Marque by Example Studio",
+                couleur: Some([0.95, 0.67, 0.33]),
+                dossier: "Dossier 6010 · Responsable : Sam".into(),
+                pied: "Marque by Example Studio · example-studio.com".into(),
+                legal: "Example Studio SAS · SAS au capital de 10 000 € · SIREN 900 990 042".into(),
+                cgv,
+                emetteur: "Émetteur".into(),
+                cgv_titre: "Conditions générales de vente".into(),
+            }),
+        };
+        let (pages, images) = pages(&p);
+        assert_eq!(pages.len(), 2, "le devis, puis les CGV");
+        assert_eq!(images.len(), 1);
+        // Le pied de page est sur chaque page.
+        for page in &pages {
+            assert!(
+                page.iter().any(
+                    |o| matches!(o, Op::Text { text, .. } if text.contains("SIREN 900 990 042"))
+                )
+            );
+        }
+        let pdf = document(&p, None);
+        if let Ok(out) = std::env::var("REELIN_HABILLAGE_OUT") {
+            std::fs::write(out, &pdf).unwrap();
+        }
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/XObject << /Im0"));
+        assert!(text.contains("/SMask"));
     }
 }

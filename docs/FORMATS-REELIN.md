@@ -14,8 +14,9 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 | Sorte | Type | Espace | Contenu |
 |---|---|---|---|
-| `r.settings` | `reelin_core::Reglages` | Reelin | Premier numéro de dossier, client dormant, exercice, objectifs |
-| `r.brand` | `reelin_core::Marque` | Reelin | Nom, site, couleur |
+| `r.settings` | `reelin_core::Reglages` | Reelin | Premier numéro de dossier, client dormant, exercice, objectifs ; `habillage` d'Alunites (documents sans marque, CGV par défaut) |
+| `r.brand` | `reelin_core::Marque` | Reelin | Nom, site, couleur ; `habillage` de ses documents (logo, couleur, mention, pied de page, CGV, polices) |
+| `r.asset` | `reelin_core::Fichier` | Reelin | Fichier de l'habillage, un par emplacement (`logo-<marque>`, `police-<marque>`, `police-titres-<marque>`, `…-alunites`) : nom, type, contenu en base64, taille, police intégrable ou non (4 Mo au plus) |
 | `r.company` | `reelin_core::Societe` | Reelin | Compagne d'un contact société (secteur, client) |
 | `r.person` | `reelin_core::Personne` | Reelin | Compagne d'un contact personne (« Ne plus contacter » daté, définitif) |
 | `r.lead` | `reelin_core::Piste` | Reelin | Piste de prospection : personne, marque, statut, responsable et compte d'envoi (prénom affiché, identifiant de membre `responsable_id`, `envoi_id`), prochaine action, message |
@@ -36,6 +37,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **19/12/2026** : habillage des documents. Nouvelle sorte `r.asset` ; champ `habillage` sur `r.brand` et `r.settings`, absent tant qu'il est vide (les fiches d'avant gardent leur format) ; `legal_form` et `capital` sur la fiche `bset` de la facturation (format partagé avec Cleis), absents tant qu'ils sont vides.
 - **15/12/2026** : formats figés par les essais (D-57). Nouvelle sorte `r.emission` (numérotation des factures par le compteur du serveur, émission en deux temps).
 - **15/12/2026, soir** : `r.catalog`, `r.costs` et `r.order` passent dans `reelin-core` (même format). Identifiants de membres (D-57, A4) : `responsable_id` et `envoi_id` sur `r.lead`, `auteur_id` sur `r.activity`, `responsable_id` sur `r.dossier` ; écrits seulement quand ils sont connus (organisation), les fiches d'avant restent identiques ; la comparaison se fait par identifiant quand les deux côtés en ont un, sinon par prénom (`reelin_core::Qui`).
 - **15/12/2026, soir** : archive d'une entreprise, format 1.

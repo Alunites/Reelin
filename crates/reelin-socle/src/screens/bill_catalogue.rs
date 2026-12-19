@@ -702,8 +702,15 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
                     None,
                     false,
                 )
-                .opacity(0.5)
-                .tooltip(tip("Prévu : maquette à valider")),
+                .tooltip(tip(
+                    "Logo, couleur, mention, pied de page, CGV et polices de chaque marque",
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(s) = this.session() {
+                        s.billing.ui.reelin_demande = Some("habillage");
+                    }
+                    cx.notify();
+                })),
             )
             .child(
                 side_item(

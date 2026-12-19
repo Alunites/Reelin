@@ -234,6 +234,12 @@ impl Operation {
 pub struct Settings {
     pub space: SpaceId,
     pub legal_name: String,
+    /// Reelin (19/12/2026), pied de page des documents : forme juridique (« SAS ») et capital
+    /// (« 10 000 € »). Absents des anciennes fiches : vides ; vides, absents de la fiche.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub legal_form: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub capital: String,
     pub siren: String,
     pub siret: String,
     pub vat_number: String,
@@ -268,6 +274,8 @@ impl Default for Settings {
         Self {
             space: SpaceId::default(),
             legal_name: String::new(),
+            legal_form: String::new(),
+            capital: String::new(),
             siren: String::new(),
             siret: String::new(),
             vat_number: String::new(),

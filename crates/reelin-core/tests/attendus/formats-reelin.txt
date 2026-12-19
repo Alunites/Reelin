@@ -40,6 +40,10 @@ r.dossier: {"action":"Envoyer le devis","contact":"p1","cree":9,"echeance":"2027
 r.dossier vide: {"action":"","contact":null,"cree":0,"echeance":null,"etape":"avant_vente","id":"","marque":null,"modifie":0,"numero":0,"probabilite":0,"responsable":"","signature_visee":null,"societe":null,"titre":""}
 r.settings: {"adresse":"8 rue de l'Exemple, 69002 Lyon","debut_exercice":11,"dormant_jours":365,"entreprise":"Exemple Studio","iban":"FR76 9999","id":"reglages","jour_essai":"2027-01-01","modifie":11,"objectifs":{"2026-27/1":1000000},"premier_dossier":6000,"siren":"900990042","tva_intra":"FR34900990042"}
 r.settings vide: {"adresse":"","debut_exercice":11,"dormant_jours":365,"entreprise":"Alunites","iban":"","id":"reglages","jour_essai":"","modifie":0,"objectifs":{},"premier_dossier":6000,"siren":"","tva_intra":""}
+r.asset: {"donnees":"iVBORw0KGgo=","id":"logo-m1","integrable":null,"mime":"image/png","modifie":12,"nom":"logo.png","taille":8}
+r.asset vide: {"donnees":"","id":"","integrable":null,"mime":"","modifie":0,"nom":"","taille":0}
+r.brand: {"couleur":"#f3aa55","habillage":{"cgv":"Article 1.","cgv_propres":true,"couleur":"","logo":"logo-m1","mention":"Marque by Exemple Studio","pied":"example-marque.com","police":null,"police_titres":null},"id":"m2","modifie":13,"nom":"Marque habillée","site":""}
+r.brand vide: {"couleur":"","id":"","modifie":0,"nom":"","site":""}
 r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"Alex","envoi_id":"00000000-0000-0000-0000-000000000007","id":"l9","marque":"","message":"","modifie":0,"personne":"","responsable":"Alex","responsable_id":"00000000-0000-0000-0000-000000000007","statut":"a_inviter"}
 r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
 r.activity: {"auteur":"Alex","auteur_id":"00000000-0000-0000-0000-000000000007","date":"","dossier":null,"id":"e9","modifie":0,"personne":null,"piste":null,"texte":""}
@@ -60,5 +64,5 @@ r.company: {"client":false,"id":"s8","modifie":0,"nom":"","note":"","origine":"i
 r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
 r.fact: {"id":"f8","modifie":0,"origine":"ia","personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
 r.fact vide: {"id":"","modifie":0,"personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
-sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier"]
+sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier", "r.asset"]
 pistes chargées: ["l3"]

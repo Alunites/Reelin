@@ -9204,7 +9204,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-app"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "calamine",
@@ -9215,7 +9215,9 @@ dependencies = [
  "directories",
  "embed-resource",
  "gpui-kit",
+ "png 0.17.16",
  "reelin-core",
+ "reelin-docs",
  "reelin-socle",
  "rust_xlsxwriter",
  "seamline-crypto",
@@ -9230,7 +9232,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-core"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "data-encoding",
  "serde",
@@ -9242,9 +9244,10 @@ dependencies = [
 
 [[package]]
 name = "reelin-docs"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "flate2",
+ "png 0.17.16",
  "reelin-core",
  "sha2 0.11.1",
  "ttf-parser",
@@ -9252,7 +9255,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-socle"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "async-channel",

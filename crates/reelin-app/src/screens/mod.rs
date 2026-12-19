@@ -1,5 +1,6 @@
 pub mod dialogues;
 pub mod fiche_piste;
+pub mod habillage;
 pub mod journee;
 pub mod pilotage;
 pub mod prospection;

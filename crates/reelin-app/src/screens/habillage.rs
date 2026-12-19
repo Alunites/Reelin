@@ -1,0 +1,473 @@
+//! Réglages › Habillage des marques (maquette « Habillage », 19/12/2026) : pour Alunites et chaque
+//! marque, le logo, la couleur des documents, la mention, le pied de page, les CGV et les polices ;
+//! à droite, l'aperçu d'un devis d'exemple, à jour pendant la saisie.
+
+use crate::app::ReelinApp;
+use crate::habillage::Emplacement;
+use crate::kit::{self, clic};
+use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use reelin_core::facturation::{Line, LineKind, Party, Unit};
+use reelin_socle::theme::*;
+use reelin_socle::ui::{self, BtnKind};
+
+pub fn render(
+    app: &mut ReelinApp,
+    t: &Tokens,
+    _window: &mut Window,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let Some((marque, h)) = app.habillage_saisi(cx) else {
+        return div();
+    };
+    let Some(ui_h) = app.habillage_ui.as_ref() else {
+        return div();
+    };
+    let (couleur_in, mention_in, pied_in, cgv_in, propres) = (
+        ui_h.couleur.clone(),
+        ui_h.mention.clone(),
+        ui_h.pied.clone(),
+        ui_h.cgv.clone(),
+        ui_h.cgv_propres,
+    );
+    // Les marques, Alunites d'abord.
+    let mut marques: Vec<(String, String, String)> = app
+        .base
+        .marques
+        .values()
+        .map(|m| (m.id.clone(), m.nom.clone(), m.couleur.clone()))
+        .collect();
+    marques.sort_by_key(|a| a.1.to_lowercase());
+    let mut puces = div().flex().flex_wrap().gap(px(6.));
+    let puce = |id: Option<String>, nom: String, couleur: String, on: bool| {
+        div()
+            .id(SharedString::from(format!(
+                "hab-m-{}",
+                id.as_deref().unwrap_or("alunites")
+            )))
+            .h(px(28.))
+            .px(px(10.))
+            .rounded(RADIUS_MD)
+            .border_1()
+            .border_color(if on { t.accent_text } else { t.line })
+            .when(on, |d| d.bg(t.accent_soft))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(10.))
+                    .rounded_full()
+                    .bg(kit::brand_color(t, &couleur)),
+            )
+            .child(nom)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.habillage_choisir(id.clone(), window, cx);
+            }))
+    };
+    puces = puces.child(
+        puce(
+            None,
+            "Par défaut".into(),
+            app.base.reglages.habillage.couleur.clone(),
+            marque.is_none(),
+        )
+        .tooltip(ui::tip(
+            "Maison mère : documents sans marque, CGV par défaut",
+        )),
+    );
+    for (id, nom, couleur) in marques {
+        let on = marque.as_deref() == Some(id.as_str());
+        puces = puces.child(puce(Some(id), nom, couleur, on));
+    }
+    // Le logo.
+    let logo = h.logo.as_deref().and_then(|id| app.image(id));
+    let vignette = div()
+        .w(px(160.))
+        .h(px(80.))
+        .flex_none()
+        .rounded(RADIUS_MD)
+        .border_1()
+        .border_color(t.line_strong)
+        .bg(gpui_kit::white())
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .child(match &logo {
+            Some(p) => gpui_kit::img(reelin_socle::screens::bill_apercu::image_de(p))
+                .max_w(px(150.))
+                .max_h(px(70.))
+                .into_any_element(),
+            None => div()
+                .text_size(TEXT_SM)
+                .text_color(gpui_kit::hsla(0., 0., 0.55, 1.))
+                .child("Aucun logo")
+                .into_any_element(),
+        });
+    let champ = |nom: &'static str, aide: &'static str, el: gpui_kit::AnyElement| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("hab-l-{nom}")))
+                    .child(kit::label(t, nom))
+                    .tooltip(ui::tip(aide)),
+            )
+            .child(el)
+    };
+    let logo_boutons = boutons(Emplacement::Logo, logo.is_some(), "logo", t, cx);
+    let polices = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(police(
+            app,
+            Emplacement::Police,
+            "Texte",
+            h.police.as_ref(),
+            "police",
+            t,
+            cx,
+        ))
+        .child(police(
+            app,
+            Emplacement::PoliceTitres,
+            "Titres",
+            h.police_titres.as_ref(),
+            "police-titres",
+            t,
+            cx,
+        ));
+    let enregistrer = clic(
+        crate::app::bouton("hab-enregistrer", t, BtnKind::Primary, "Enregistrer"),
+        cx,
+        |this, _, cx| this.habillage_enregistrer(cx),
+    );
+    let cgv_choix = |propre: bool, texte: String| {
+        let on = propres == propre;
+        div()
+            .id(SharedString::from(format!("hab-cgv-{propre}")))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(28.))
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(14.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on { t.accent_text } else { t.line_strong })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(on, |d| {
+                        d.child(div().size(px(6.)).rounded_full().bg(t.accent_text))
+                    }),
+            )
+            .child(texte)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(u) = this.habillage_ui.as_mut() {
+                    u.cgv_propres = propre;
+                }
+                cx.notify();
+            }))
+    };
+    let nom_marque = marque
+        .as_deref()
+        .and_then(|id| app.base.marques.get(id))
+        .map(|m| m.nom.clone());
+    let mut form = div()
+        .w(px(470.))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(puces)
+        .child(
+            div()
+                .flex()
+                .gap(px(14.))
+                .items_start()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(kit::label(t, "Logo"))
+                        .child(vignette)
+                        .child(logo_boutons),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(champ(
+                            "Couleur des documents",
+                            "#RRVVBB : filet sous l'en-tête, titres des sections ; vide : la couleur de la marque",
+                            Input::new(&couleur_in).into_any_element(),
+                        ))
+                        .child(champ(
+                            "Mention",
+                            "Imprimée sous le logo et en pied de page",
+                            Input::new(&mention_in).into_any_element(),
+                        )),
+                ),
+        )
+        .child(champ(
+            "Pied de page",
+            "Après la mention, en bas de chaque page ; la ligne légale suit",
+            Input::new(&pied_in).into_any_element(),
+        ));
+    // Les CGV : celles d'Alunites, ou celles de la marque.
+    form = form.child(kit::label(t, "Conditions générales de vente"));
+    if let Some(n) = &nom_marque {
+        form = form
+            .child(cgv_choix(false, "Celles d'Alunites".into()))
+            .child(cgv_choix(true, format!("Propres à {n}")));
+    }
+    if marque.is_none() || propres {
+        form = form.child(
+            div()
+                .id("hab-cgv")
+                .child(Textarea::new(&cgv_in))
+                .tooltip(ui::tip("Imprimées à la suite de chaque devis et facture")),
+        );
+    }
+    form = form
+        .child(kit::label(t, "Polices"))
+        .child(polices)
+        .child(
+            div()
+                .id("hab-polices-aide")
+                .text_size(TEXT_SM)
+                .text_color(t.text_faint)
+                .child("Rangées et vérifiées ; les PDF les utiliseront dans une prochaine version")
+                .tooltip(ui::tip("Le PDF est aujourd'hui écrit en Geist, pour toutes les marques")),
+        )
+        .child(
+            div()
+                .p(px(12.))
+                .rounded(RADIUS_MD)
+                .bg(t.surface_raised)
+                .border_1()
+                .border_color(t.line)
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(div().font_weight(ui::W_STRONG).child("Mentions légales d'Alunites"))
+                .child(kit::faint(
+                    t,
+                    "Raison sociale, forme, capital, SIREN, TVA, adresse et RIB : Dossiers › Réglages de facturation › Entreprise et mentions, pour toutes les marques",
+                )),
+        )
+        .child(div().flex().justify_end().child(enregistrer));
+    // L'aperçu : un devis d'exemple avec l'habillage saisi.
+    let couleur_marque = marque
+        .as_deref()
+        .and_then(|id| app.base.marques.get(id))
+        .map(|m| m.couleur.clone())
+        .unwrap_or_default();
+    let doc = app.pour_document(&h, &couleur_marque, None);
+    let settings = app.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
+        reelin_socle::app::Phase::Main(s) => Some(reelin_socle::billing::settings(s)),
+        _ => None,
+    });
+    let apercu = settings.map(|st| exemple(&st, &doc, 430.));
+    div()
+        .flex()
+        .gap(px(24.))
+        .items_start()
+        .child(form)
+        .when_some(apercu, |d, a| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(kit::label(t, "Aperçu du devis"))
+                    .child(div().rounded(px(2.)).shadow_lg().child(a)),
+            )
+        })
+}
+
+/// « Choisir… » et « Retirer » d'un emplacement.
+fn boutons(e: Emplacement, a: bool, id: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    div()
+        .flex()
+        .gap(px(6.))
+        .child(
+            clic(
+                crate::app::bouton(
+                    &format!("hab-{id}-choisir"),
+                    t,
+                    BtnKind::Default,
+                    "Choisir…",
+                ),
+                cx,
+                move |this, _, cx| this.habillage_deposer(e, cx),
+            )
+            .tooltip(ui::tip(match e {
+                Emplacement::Logo => "PNG ou JPEG, 4 Mo au plus",
+                _ => "TrueType ou OpenType ; sa licence doit permettre de l'intégrer dans un PDF",
+            })),
+        )
+        .when(a, |d| {
+            d.child(clic(
+                crate::app::bouton(&format!("hab-{id}-retirer"), t, BtnKind::Ghost, "Retirer"),
+                cx,
+                move |this, _, cx| this.habillage_retirer(e, cx),
+            ))
+        })
+}
+
+/// Une police : son nom, ce que dit sa licence, et ses boutons.
+fn police(
+    app: &ReelinApp,
+    e: Emplacement,
+    nom: &'static str,
+    id: Option<&String>,
+    cle: &str,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let f = id.and_then(|i| app.base.fichiers.get(i));
+    let etat = match f.map(|f| f.integrable) {
+        None => None,
+        Some(Some(false)) => Some(("Licence : intégration interdite", t.danger_text)),
+        Some(_) => Some(("Intégrable", t.success_text)),
+    };
+    let nom_fichier = f.map(|f| f.nom.clone()).unwrap_or_else(|| "Geist".into());
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(div().w(px(60.)).text_color(t.text_muted).child(nom))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(nom_fichier),
+        )
+        .when_some(etat, |d, (txt, c)| {
+            d.child(div().text_size(TEXT_SM).text_color(c).child(txt))
+        })
+        .child(boutons(e, f.is_some(), cle, t, cx))
+}
+
+/// Un devis d'exemple, sa première page, avec l'habillage `h`.
+fn exemple(
+    st: &reelin_core::facturation::Settings,
+    h: &reelin_socle::screens::billing::Habillage,
+    largeur: f32,
+) -> Div {
+    let client = Party {
+        name: "Client Exemple SA".into(),
+        person: "Claire MORAND".into(),
+        address: "4 rue de l'Exemple\n75002 Paris".into(),
+        ..Default::default()
+    };
+    let ligne = |kind: LineKind, d: &str, q: i64, p: i64, u: Unit| Line {
+        kind,
+        description: d.into(),
+        qty: q,
+        price: p,
+        unit: u,
+        vat: st.vat_rate,
+        ..Default::default()
+    };
+    let lignes = vec![
+        ligne(LineKind::Section, "Tournage", 0, 0, Unit::Day),
+        ligne(LineKind::Text, "Réalisation", 2000, 95_000, Unit::Day),
+        ligne(LineKind::Text, "Chef opérateur", 2000, 75_000, Unit::Day),
+        ligne(LineKind::Section, "Post-production", 0, 0, Unit::Day),
+        ligne(LineKind::Text, "Montage", 4000, 60_000, Unit::Day),
+    ];
+    let money = |c: i64| reelin_socle::format::money_cents(c, &st.currency);
+    let qty = |q: i64| reelin_socle::billing::qty_text(q);
+    let unit = |u: Unit| {
+        match u {
+            Unit::Day => "jour",
+            Unit::Hour => "heure",
+            Unit::Flat => "forfait",
+        }
+        .to_owned()
+    };
+    let pct = |p: u32| reelin_socle::billing::pct_text(p);
+    let pied = [h.mention.as_str(), h.pied.as_str()]
+        .into_iter()
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let p = reelin_docs::facture::Printed {
+        title: "Devis".into(),
+        number: "D-2027-0001",
+        date: "2 janv. 2027".into(),
+        when: "Valable jusqu'au 1 févr. 2027".into(),
+        company: st,
+        client: &client,
+        lines: &lignes,
+        labels: reelin_docs::facture::Labels {
+            client: "Client".into(),
+            description: "Description".into(),
+            unit: "Unité".into(),
+            qty: "Qté".into(),
+            price: "Prix unitaire".into(),
+            discount: "Remise".into(),
+            total: "Total HT".into(),
+            excl: "Total HT".into(),
+            vat: "TVA".into(),
+            incl: "Total TTC".into(),
+            page: "Page".into(),
+            siren: "SIREN".into(),
+            vat_number: "Numéro de TVA".into(),
+            iban: "IBAN".into(),
+        },
+        notes: "",
+        mentions: vec![],
+        currency: &st.currency,
+        money: &money,
+        qty: &qty,
+        unit: &unit,
+        pct: &pct,
+        en_tete: Some(reelin_docs::facture::EnTete {
+            logo: h.logo.clone(),
+            mention: &h.mention,
+            couleur: h.couleur,
+            dossier: "Dossier 6010 · Responsable : Sam".into(),
+            pied,
+            legal: [
+                st.legal_name.clone(),
+                st.legal_form.clone(),
+                if st.siren.is_empty() {
+                    String::new()
+                } else {
+                    format!("SIREN {}", st.siren)
+                },
+            ]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
+            cgv: "",
+            emetteur: "Émetteur".into(),
+            cgv_titre: "Conditions générales de vente".into(),
+        }),
+    };
+    let (pages, images) = reelin_docs::facture::pages(&p);
+    reelin_socle::screens::bill_apercu::page(
+        pages.first().map(|v| v.as_slice()).unwrap_or(&[]),
+        &images,
+        largeur,
+    )
+}

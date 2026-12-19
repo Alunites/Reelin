@@ -20,6 +20,7 @@ pub fn page_pdf(title: &str, blocks: &[Block], label: &dyn Fn(&Block) -> Vec<Str
         fonts: [Font::new(REGULAR), Font::new(BOLD), Font::new(MONO)],
         pages: vec![],
         y: PAGE_H - MARGIN,
+        images: vec![],
     };
     let width = PAGE_W - 2. * MARGIN;
     l.para(Face::Bold, 24., 0., MARGIN, width, title);
@@ -79,6 +80,7 @@ fn blocks_into(
                     x: left + 18. - mw,
                     y: page_y,
                     text: mark,
+                    rgb: None,
                 });
             }
             BlockKind::Task => {
@@ -379,6 +381,7 @@ fn grid(l: &mut Layout, b: &Block, left: f32, width: f32) {
                     x: left + c as f32 * cw + 5.,
                     y,
                     text: line,
+                    rgb: None,
                 });
             }
         }
