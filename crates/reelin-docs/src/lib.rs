@@ -146,7 +146,7 @@ impl Picture {
             png::ColorType::Rgba => {
                 let mut rgb = Vec::with_capacity(buf.len() / 4 * 3);
                 let mut a = Vec::with_capacity(buf.len() / 4);
-                for p in buf.chunks_exact(4) {
+                for p in buf.as_chunks::<4>().0 {
                     rgb.extend_from_slice(&p[..3]);
                     a.push(p[3]);
                 }
@@ -155,7 +155,7 @@ impl Picture {
             png::ColorType::GrayscaleAlpha => {
                 let mut rgb = Vec::with_capacity(buf.len() / 2 * 3);
                 let mut a = Vec::with_capacity(buf.len() / 2);
-                for p in buf.chunks_exact(2) {
+                for p in buf.as_chunks::<2>().0 {
                     rgb.extend_from_slice(&[p[0], p[0], p[0]]);
                     a.push(p[1]);
                 }
