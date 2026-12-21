@@ -943,6 +943,16 @@ impl CleisApp {
         let Ok(key) = s.vault.blob_key(p.space.c()) else {
             return;
         };
+        // L-11 : organisation en mémoire, les octets du fichier sont restés sur le serveur ;
+        // lus maintenant, puis le fichier rouvert.
+        let absents = crate::org::morceaux_absents(s, file);
+        if !absents.is_empty() {
+            let space = p.space.c();
+            self.lire_morceaux(space, absents, cx, move |app, cx| {
+                app.bill_purchase_file(id, cx)
+            });
+            return;
+        }
         let mut out = vec![];
         let mut n = 0;
         while let Ok(Some((_, sealed))) = s.vault.sealed_blob(file, n) {

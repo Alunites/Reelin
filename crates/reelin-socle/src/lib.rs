@@ -15,6 +15,7 @@ pub mod contact_editor;
 pub mod couts;
 pub mod demo;
 pub mod editor;
+pub mod hors_disque;
 #[rustfmt::skip]
 mod emoji_words;
 pub mod folder_org;

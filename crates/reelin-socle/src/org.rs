@@ -405,6 +405,7 @@ impl Conn {
 }
 
 /// What a sync brought back.
+#[allow(clippy::large_enum_variant)]
 pub enum Outcome {
     /// D-181: the organization moved; its new place (`host:port`).
     Moved(String),
@@ -416,6 +417,8 @@ pub enum Outcome {
         state: Box<State>,
         /// Changes the server refused (`(kind, id)`): the server's version comes back.
         refused: Vec<(String, String)>,
+        /// Pourquoi (Seamline 0.5.8), dans le même ordre ; vide avec un serveur plus ancien.
+        refused_why: Vec<String>,
         /// Mockup 62: the server's addresses (`None`: it gave none), those that did not answer.
         addresses: Option<Vec<String>>,
         unreached: Vec<String>,
@@ -459,6 +462,7 @@ pub fn sync_job(
     push: Changes,
     since: u64,
     full: (Vec<SpaceId>, Option<(String, String)>),
+    lazy: bool,
 ) -> Outcome {
     let run = |conn: &mut Conn| -> Result<Outcome, NetError> {
         if conn.client.token.is_none() {
@@ -472,9 +476,11 @@ pub fn sync_job(
             });
         }
         let mut refused = vec![];
+        let mut refused_why = vec![];
         if !push.rows.is_empty() || !push.purged.is_empty() {
             let r: PushReply = conn.call("/v1/push", &push)?;
             refused = r.refused;
+            refused_why = r.refused_why;
         }
         let mut changes = Changes {
             seq: since,
@@ -492,9 +498,9 @@ pub fn sync_job(
                     since: changes.seq,
                     full: std::mem::take(&mut full),
                     full_after: full_after.take(),
-                    // Reelin garde l'organisation sur le poste (fichiers compris) : tout vient
-                    // avec les fiches, comme avant Seamline 0.5.4 (S-13).
-                    ..Default::default()
+                    // L-11 (S-13) : une organisation gardée en mémoire lit ses fichiers à leur
+                    // ouverture (`hors_disque`, `pieces_de`).
+                    lazy_blobs: lazy,
                 },
             )?;
             let done = ch.full_rest.is_empty()
@@ -529,6 +535,7 @@ pub fn sync_job(
             more,
             state: Box::new(state),
             refused,
+            refused_why,
             addresses,
             unreached: vec![],
         })
@@ -1029,7 +1036,12 @@ impl CleisApp {
                     .last_ok
                     .is_some_and(|t| cleis_core::now() - t > offline_days * 86_400);
             // D-79, D-98: given here too long ago (or never): asked before the spaces open.
+            // L-11 (comme Cleis 0.5.3) : une organisation sur son serveur ne garde rien ici ;
+            // c'est le serveur qui demande quand il le faut (`pin_required`), jamais le poste
+            // d'après ce qu'il savait.
+            let gardee_ici = m.in_folder() || s.vault.org_spaces_on_disk(&key).is_ok_and(|n| n > 0);
             let pin = (!demo
+                && gardee_ici
                 && local.pin_hours.is_some()
                 && local.pin_until.is_none_or(|t| cleis_core::now() >= t))
             .then(|| prompt_for(&local, m.in_folder()));
@@ -1538,6 +1550,60 @@ impl CleisApp {
             .unwrap_or_default()
     }
 
+    /// L-11 (S-13) : les morceaux d'un fichier de l'espace `space` lus sur le serveur de son
+    /// organisation, gardés en mémoire avec leur fiche, puis `puis` (rouvrir le fichier).
+    pub fn lire_morceaux(
+        &mut self,
+        space: SpaceId,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+        puis: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let Some(s) = self.session() else { return };
+        let Some(key) = s.org_of(space).map(|o| o.m.key()) else {
+            return;
+        };
+        let Some(conn) = self.in_org(&key, |app| app.org_conn()).flatten() else {
+            self.toast(tr("The file has not arrived yet"), cx);
+            return;
+        };
+        let task = cx.background_spawn(async move {
+            let mut conn = conn;
+            let mut lus: Vec<cleis_core::org::Row> = vec![];
+            let mut reste = ids;
+            while !reste.is_empty() {
+                let part: Vec<cleis_core::org::Row> = conn
+                    .call(
+                        "/v1/pieces",
+                        &cleis_core::org::Pieces { ids: reste.clone() },
+                    )
+                    .map_err(|e| e.to_string())?;
+                if part.is_empty() {
+                    return Err(tr("The file has not arrived yet").to_owned());
+                }
+                reste.retain(|id| !part.iter().any(|r| &r.id == id));
+                lus.extend(part);
+            }
+            Ok::<_, String>(lus)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |app, cx| match r {
+                Ok(lignes) => {
+                    if let Some(s) = app.session() {
+                        for l in &lignes {
+                            let _ = s.vault.fill_piece(&l.id, &l.sealed);
+                        }
+                    }
+                    puis(app, cx);
+                }
+                Err(e) => app.toast(e, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn org_conn(&self) -> Option<Conn> {
         let Phase::Main(s) = &self.phase else {
             return None;
@@ -1700,8 +1766,13 @@ impl CleisApp {
         self.shared_follow(cx);
         self.keep_renewed_sign_in();
         let Some(s) = self.session() else { return };
+        let Some(key) = s.org.as_ref().map(|o| o.m.key()) else {
+            return;
+        };
+        // L-11 : rien de l'organisation d'un serveur sur le poste.
+        crate::hors_disque::avant(s, &key);
+        let lazy = s.vault.is_volatile_org(&key);
         let Some(o) = s.org.as_mut() else { return };
-        let key = o.m.key();
         // A space just made, not yet on the server (its request still on its way): its records
         // wait for the next sync, instead of being refused and put back (lot 70, 10/12/2026).
         let known: Option<std::collections::BTreeSet<SpaceId>> = o
@@ -1727,7 +1798,7 @@ impl CleisApp {
         o.last_attempt = Some(cleis_core::now());
         cx.notify();
         let sent = push.clone();
-        let task = cx.background_spawn(async move { sync_job(conn, push, since, full) });
+        let task = cx.background_spawn(async move { sync_job(conn, push, since, full, lazy) });
         cx.spawn(async move |this, cx| {
             let out = task.await;
             this.update(cx, |app, cx| {
@@ -1758,6 +1829,7 @@ impl CleisApp {
                 more,
                 state,
                 refused,
+                refused_why,
                 addresses,
                 unreached,
             } => {
@@ -1855,21 +1927,39 @@ impl CleisApp {
                 if s.vault.org_has_dirty(&key).unwrap_or(false) {
                     o.again = true;
                 }
+                let refus = !refused.is_empty();
                 // Audit L-1: what the server refused is put back as the server has it.
                 if !refused.is_empty() {
                     let spaces = s.vault.org_refused(&refused).unwrap_or_default();
                     o.full.extend(spaces);
                     o.again = true;
+                    // Comme Cleis 0.5.7 : le serveur refuse pour un droit, mais aussi pour une
+                    // copie plus ancienne que la sienne ; dit sans accuser le rôle.
                     s.toast = Some(
                         if refused.len() == 1 {
-                            crate::i18n::tr_owned("1 change refused by your role: put back")
+                            crate::i18n::tr_owned(
+                                "1 change not taken by the server: its copy put back",
+                            )
                         } else {
-                            crate::trf!("{} changes refused by your role: put back", refused.len())
+                            crate::trf!(
+                                "{} changes not taken by the server: their copies put back",
+                                refused.len()
+                            )
                         }
                         .into(),
                     );
+                    // Pourquoi chaque fiche (Seamline 0.5.8), pour qui lance Reelin depuis un
+                    // terminal : Reelin n'a pas encore de journal du poste.
+                    for (i, (k, id)) in refused.iter().enumerate() {
+                        match refused_why.get(i) {
+                            Some(w) => eprintln!("Refusé par le serveur : {k}/{id} : {w}"),
+                            None => eprintln!("Refusé par le serveur : {k}/{id}"),
+                        }
+                    }
                 }
                 apply_state(s, *state, &changes);
+                // L-11 : le passage de cette organisation hors du fichier du poste.
+                crate::hors_disque::apres(s, &key, sent.rows.len(), refus);
                 // D-101: the profile set in Cleis, sent once to an organization showing another.
                 // 07/12/2026: also without an e-mail in the profile (optional since 27/11:
                 // the organization keeps its own), so a name or photo changed on another
@@ -2018,6 +2108,8 @@ impl CleisApp {
                 if let Some(c) = o.code.as_mut() {
                     c.busy = false;
                 }
+                let key = o.m.key();
+                crate::hors_disque::injoignable(s, &key);
             }
         }
         if keep_members && let Some(s) = self.session() {
@@ -4723,6 +4815,20 @@ pub fn apply_change(m: &mut MemberView, c: &MemberChange) {
     if let Some(n) = &c.name {
         m.name = n.clone();
     }
+}
+
+/// L-11 (S-13) : les morceaux du fichier `file` gardés en mémoire sans leurs octets (restés sur
+/// le serveur, à lui demander par `lire_morceaux`).
+pub fn morceaux_absents(s: &Session, file: cleis_core::PageId) -> Vec<String> {
+    let mut out = vec![];
+    let mut n = 0;
+    while let Ok(Some((_, octets))) = s.vault.sealed_blob(file, n) {
+        if octets.is_empty() {
+            out.push(format!("{file}.{n}"));
+        }
+        n += 1;
+    }
+    out
 }
 
 #[cfg(test)]

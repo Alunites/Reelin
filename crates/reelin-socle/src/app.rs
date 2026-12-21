@@ -312,6 +312,8 @@ pub struct Session {
     pub query: String,
     pub reveal: bool,
     pub toast: Option<SharedString>,
+    /// L-11 : l'organisation qui quitte le disque du poste (une fois, au premier tour).
+    pub hors_disque: Option<crate::hors_disque::HorsDisque>,
     /// Members of the old Admin role already asked to become Super Admin this session
     /// (`org::promote_old_admins`).
     pub promoted: std::collections::HashSet<cleis_core::MemberId>,
@@ -1972,6 +1974,7 @@ impl CleisApp {
             query: String::new(),
             reveal: false,
             toast: None,
+            hors_disque: None,
             promoted: Default::default(),
             given_everyone: Default::default(),
             visible: vec![],
