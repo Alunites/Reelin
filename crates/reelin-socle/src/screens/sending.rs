@@ -9,7 +9,6 @@ use crate::app::{CleisApp, Session};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
-use cleis_core::mailbox::MailCal;
 use cleis_core::org::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -60,8 +59,8 @@ pub struct SendingUi {
     pub m_id: Entity<InputState>,
     pub m_domains: Entity<InputState>,
     /// Mockup 73d: the work account, the sign-in under way, Advanced open, the shared mailbox
-    /// (its box, the value to put in at the next drawing, its calendars read), and the choices
-    /// Calendars → Team Planning and Contacts → Organization contacts (on, Read and write).
+    /// (its box, the value to put in at the next drawing), and the choice Contacts →
+    /// Organization contacts (on, Read and write). Its calendars are no longer read (15/12/2026).
     pub work: Option<WorkSignIn>,
     /// Google signed in through Cleis: its client's secret, sent with Save.
     pub dialog_secret: Option<String>,
@@ -69,10 +68,6 @@ pub struct SendingUi {
     pub advanced: bool,
     pub shared: Entity<InputState>,
     pub shared_fill: Option<String>,
-    pub cals: Option<Vec<MailCal>>,
-    pub cals_busy: bool,
-    pub cal_on: bool,
-    pub cal_write: bool,
     pub con_on: bool,
     pub con_write: bool,
     _shared_sub: Subscription,
@@ -89,12 +84,7 @@ impl SendingUi {
             cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(ph))
         };
         let shared = line("team@example-studio.com", window, cx);
-        // The mailbox's calendars read when its address is entered.
-        let shared_sub = cx.subscribe_in(&shared, window, |this, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.work_calendars(cx);
-            }
-        });
+        let shared_sub = cx.subscribe_in(&shared, window, |_, _, _: &InputEvent, _, _| {});
         Self {
             work: None,
             dialog_secret: None,
@@ -102,10 +92,6 @@ impl SendingUi {
             advanced: false,
             shared,
             shared_fill: None,
-            cals: None,
-            cals_busy: false,
-            cal_on: true,
-            cal_write: true,
             con_on: true,
             con_write: true,
             _shared_sub: shared_sub,
@@ -225,7 +211,6 @@ impl CleisApp {
         };
         ui.dialog = Some(which);
         ui.work = None;
-        ui.cals = None;
         ui.advanced = false;
         ui.error = None;
         if which == "microsoft"
@@ -238,9 +223,6 @@ impl CleisApp {
                 api: m.api.clone(),
             });
             ui.shared_fill = Some(m.shared.clone());
-            ui.cals = (!m.calendars.is_empty()).then(|| m.calendars.clone());
-            ui.cal_on = m.calendars_on || m.calendars.is_empty();
-            ui.cal_write = m.calendars_write || m.calendars.is_empty();
             ui.con_on = m.contacts_on;
             ui.con_write = m.write;
         }
@@ -369,84 +351,6 @@ impl CleisApp {
         cx.notify();
     }
 
-    /// The shared mailbox's calendars read (its address entered, mockup 73d).
-    pub fn work_calendars(&mut self, cx: &mut Context<Self>) {
-        let old = self.session().and_then(|s| crate::mailbox::of_shown(s));
-        let e = self.cloud_hosts.of(crate::cloud::Cloud::Microsoft).clone();
-        let Some(ui) = org_mut(self).and_then(|o| o.ui.sending.as_mut()) else {
-            return;
-        };
-        if ui.dialog != Some("microsoft") || ui.cals_busy {
-            return;
-        }
-        let Some(w) = ui.work.clone() else { return };
-        let shared = text(&ui.shared, cx);
-        let mut m = cleis_core::mailbox::Mailbox {
-            service: cleis_core::mailbox::Service::Outlook,
-            api: w.api.clone(),
-            tenant: w.tenant.clone(),
-            shared,
-            calendars: ui.cals.clone().unwrap_or_default(),
-            ..Default::default()
-        };
-        match (&w.grant, &old) {
-            (Some(g), _) => {
-                m.token = g.token.clone();
-                m.refresh = g.refresh.clone();
-                m.expires = g.expires;
-            }
-            (None, Some(o)) => {
-                m.token = o.token.clone();
-                m.refresh = o.refresh.clone();
-                m.expires = o.expires;
-            }
-            (None, None) => return,
-        }
-        // The same mailbox as before: its ticks kept.
-        if let Some(o) = &old
-            && o.shared.trim() == m.shared.trim()
-            && m.calendars.is_empty()
-        {
-            m.calendars = o.calendars.clone();
-        }
-        ui.cals_busy = true;
-        let Some(key) = self
-            .session()
-            .and_then(|s| s.org.as_ref())
-            .map(|o| o.m.key())
-        else {
-            return;
-        };
-        let task = cx.background_spawn(async move {
-            crate::mailbox::fresh_pub(&mut m, &e)?;
-            crate::mailbox::calendars(&m)
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| {
-                app.in_org(&key, |app| {
-                    if let Some(ui) = org_mut(app).and_then(|o| o.ui.sending.as_mut()) {
-                        ui.cals_busy = false;
-                        match r {
-                            Ok(c) => {
-                                ui.cals = Some(c);
-                                ui.error = None;
-                            }
-                            Err(e) => {
-                                ui.cals = None;
-                                ui.error = Some(e);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
     /// Save (mockup 73d): the provider set on the server; for Microsoft, the mailbox kept in
     /// the admins' space with its choices, then synced.
     pub fn save_signin(&mut self, which: &'static str, cx: &mut Context<Self>) {
@@ -456,13 +360,7 @@ impl CleisApp {
         };
         let work = ui.work.clone();
         let shared = text(&ui.shared, cx);
-        let (cals, cal_on, cal_write, con_on, con_write) = (
-            ui.cals.clone(),
-            ui.cal_on,
-            ui.cal_write,
-            ui.con_on,
-            ui.con_write,
-        );
+        let (con_on, con_write) = (ui.con_on, ui.con_write);
         // Google signed in through Cleis: its own client's secret goes with it.
         if which == "google"
             && work.is_some()
@@ -497,13 +395,12 @@ impl CleisApp {
             space,
             ..Default::default()
         });
-        // Another mailbox: the old one's contacts links and calendars start again.
+        // Another mailbox: the old one's contacts links start again.
         if old
             .as_ref()
             .is_some_and(|o| o.shared.trim() != shared.trim())
         {
             m.folders.iter_mut().for_each(|f| f.links.clear());
-            m.calendars.clear();
         }
         m.service = cleis_core::mailbox::Service::Outlook;
         m.account = w.account.clone();
@@ -519,11 +416,6 @@ impl CleisApp {
             m.expires = g.expires;
         }
         m.shared = shared;
-        if let Some(c) = cals {
-            m.calendars = c;
-        }
-        m.calendars_on = cal_on;
-        m.calendars_write = cal_write;
         m.contacts_on = con_on;
         m.write = con_write;
         m.last_at = 0;
@@ -559,29 +451,6 @@ impl CleisApp {
                         api: "https://graph.microsoft.com/v1.0".into(),
                     });
                     ui.shared_fill = Some("team@example-studio.com".into());
-                    ui.cals = Some(vec![
-                        MailCal {
-                            id: "cal".into(),
-                            name: "Calendar".into(),
-                            colour: "#5b8def".into(),
-                            on: true,
-                            count: 0,
-                        },
-                        MailCal {
-                            id: "shoots".into(),
-                            name: "Shoots".into(),
-                            colour: "#a77bf0".into(),
-                            on: true,
-                            count: 0,
-                        },
-                        MailCal {
-                            id: "holidays".into(),
-                            name: "Holidays".into(),
-                            colour: "#f3aa55".into(),
-                            on: false,
-                            count: 0,
-                        },
-                    ]);
                 }
                 // Mockup 60a: a server one version behind.
                 ui.server_version = Some("0.3.6".into());
@@ -1049,16 +918,8 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                     .child(hint(
                         "signin-mbox-info",
                         t,
-                        "A mailbox the team opens in Outlook (team@…): its calendars and contacts kept in step with the organization. Empty: the account's own. Its sign-in is sealed in the organization: any admin's Cleis syncs it.",
-                    ))
-                    .when(ui.cals_busy, |d| {
-                        d.child(
-                            div()
-                                .text_size(TEXT_XS)
-                                .text_color(t.text_faint)
-                                .child(tr("Reading…")),
-                        )
-                    }),
+                        "A mailbox the team opens in Outlook (team@…): its contacts kept in step with the organization. Empty: the account's own. Its sign-in is sealed in the organization: one admin's Cleis syncs it.",
+                    )),
             )
             .child(Input::new(&ui.shared).id("signin-shared"));
         let seg = |prefix: &'static str, write: bool, cx: &mut Context<CleisApp>| {
@@ -1067,11 +928,10 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                 let to = k == "rw";
                 sb = sb.opt(
                     super::agenda::seg_button(
-                        match (prefix, k) {
-                            ("signin-cal", "ro") => "signin-cal-ro",
-                            ("signin-cal", _) => "signin-cal-rw",
-                            (_, "ro") => "signin-con-ro",
-                            _ => "signin-con-rw",
+                        if k == "ro" {
+                            "signin-con-ro"
+                        } else {
+                            "signin-con-rw"
                         },
                         t,
                         label,
@@ -1079,11 +939,7 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(ui) = org_mut(this).and_then(|o| o.ui.sending.as_mut()) {
-                            if prefix == "signin-cal" {
-                                ui.cal_write = to;
-                            } else {
-                                ui.con_write = to;
-                            }
+                            ui.con_write = to;
                         }
                         cx.notify();
                     }))
@@ -1114,11 +970,7 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                         .child(div().whitespace_nowrap().child(tr(label)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(ui) = org_mut(this).and_then(|o| o.ui.sending.as_mut()) {
-                                if id == "signin-cal-on" {
-                                    ui.cal_on = !ui.cal_on;
-                                } else {
-                                    ui.con_on = !ui.con_on;
-                                }
+                                ui.con_on = !ui.con_on;
                             }
                             cx.notify();
                         }))
@@ -1126,55 +978,8 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                 )
                 .child(hint(&format!("{id}-info"), t, info))
                 .child(div().flex_1())
-                .child(seg(
-                    if id == "signin-cal-on" {
-                        "signin-cal"
-                    } else {
-                        "signin-con"
-                    },
-                    write,
-                    cx,
-                ))
+                .child(seg("signin-con", write, cx))
         };
-        body = body.child(choice(
-            "signin-cal-on",
-            ui.cal_on,
-            "Calendars → Team Planning",
-            "Private events show as Busy, hatched",
-            ui.cal_write,
-            cx,
-        ));
-        if ui.cal_on {
-            let mut list = div().flex().flex_col().gap(px(2.)).pl(px(26.));
-            for (i, c) in ui.cals.iter().flatten().enumerate() {
-                let colour = crate::theme::parse_hex(&c.colour)
-                    .map(Into::into)
-                    .unwrap_or(t.accent_text);
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("signin-cal-{i}")))
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .cursor_pointer()
-                        .child(tick_box_coloured(t, c.on, colour))
-                        .child(c.name.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(c) = org_mut(this)
-                                .and_then(|o| o.ui.sending.as_mut())
-                                .and_then(|ui| ui.cals.as_mut())
-                                .and_then(|l| l.get_mut(i))
-                            {
-                                c.on = !c.on;
-                            }
-                            cx.notify();
-                        }))
-                        .test_support(),
-                );
-            }
-            body = body.child(list);
-        }
         body = body.child(choice(
             "signin-con-on",
             ui.con_on,

@@ -56,6 +56,13 @@ pub fn take_calendars(s: &mut Session) {
 pub fn reload(s: &mut Session) {
     let v = &s.vault;
     s.agenda.events = v.events().unwrap_or_default();
+    // 15/12/2026: a mailbox's calendars are no longer read; what was read of them before is
+    // left out here (the admin's Cleis that syncs the mailbox erases it: `drop_mailbox_events`).
+    s.agenda.events.retain(|e| {
+        !e.outside
+            .as_ref()
+            .is_some_and(|r| cleis_core::mailbox::is_mailbox_calendar(&r.calendar))
+    });
     s.agenda.tasks = v.tasks().unwrap_or_default();
     s.agenda.trash_events = v.trashed_events().unwrap_or_default();
     s.agenda.trash_tasks = v.trashed_tasks().unwrap_or_default();
@@ -1084,10 +1091,6 @@ pub fn team_view(
     if TEAM_EVENTS {
         grid = grid.child(row);
     }
-    // Mockup 73f: the shared mailbox's calendars, a line each, above the people.
-    for l in mailbox_lanes(s, days, t, cx) {
-        grid = grid.child(l);
-    }
     // Me, then the people listed, but those unticked in People (08/12/2026).
     let mut people: Vec<MemberId> = s
         .org
@@ -1163,200 +1166,6 @@ pub fn team_view(
     }
     // The other groups of the organization, folded.
     s.agenda.team_flip.area(grid)
-}
-
-/// The Team view's lines of a shared mailbox (mockup 73f): one per calendar read, named
-/// `equipe@… · Calendar`, in its Outlook colour; a private event is a hatched "Busy" whose
-/// title was never read. Read and write: a click opens the event, sent back at the next sync.
-fn mailbox_lanes(
-    s: &Session,
-    days: &[i64],
-    t: &Tokens,
-    cx: &mut Context<CleisApp>,
-) -> Vec<gpui_kit::AnyElement> {
-    const NAME_W: f32 = 210.;
-    let mut lanes: std::collections::BTreeMap<String, (String, Option<String>)> =
-        Default::default();
-    for e in &s.agenda.events {
-        if let Some(r) = e.outside.as_ref()
-            && cleis_core::mailbox::is_mailbox_calendar(&r.calendar)
-            && !s.hides("calendar", e.space)
-        {
-            lanes
-                .entry(r.calendar.clone())
-                .or_insert_with(|| (r.lane.clone().unwrap_or_default(), r.lane_colour.clone()));
-        }
-    }
-    let mut order: Vec<_> = lanes.into_iter().collect();
-    order.sort_by(|a, b| a.1.0.cmp(&b.1.0));
-    let mut out = vec![];
-    for (n, (key, (name, colour))) in order.into_iter().enumerate() {
-        let bar: Option<gpui_kit::Hsla> = colour
-            .as_deref()
-            .and_then(crate::theme::parse_hex)
-            .map(Into::into);
-        // `team@example-studio.com · Calendar` shown `team@ · Calendar` (the whole in its tip).
-        let short = match name.split_once(" · ") {
-            Some((addr, cal)) => format!("{}@ · {cal}", addr.split('@').next().unwrap_or(addr)),
-            None => name.clone(),
-        };
-        let events: Vec<&Event> = s
-            .agenda
-            .events
-            .iter()
-            .filter(|e| e.outside.as_ref().is_some_and(|r| r.calendar == key))
-            .collect();
-        // Over several days: a block across them, each on the first free line (as people's
-        // tasks); the others in each day's cell.
-        let mut lines: Vec<Vec<(usize, usize)>> = vec![];
-        let mut blocks: Vec<(&Event, usize, usize, usize)> = vec![];
-        let mut multi: Vec<&&Event> = events
-            .iter()
-            .filter(|e| e.end_day > e.day && e.repeat == work::Repeat::Never)
-            .collect();
-        multi.sort_by_key(|e| (e.day, std::cmp::Reverse(e.end_day)));
-        for e in multi {
-            let at: Vec<usize> = days
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| **d >= e.day && **d <= e.end_day)
-                .map(|(i, _)| i)
-                .collect();
-            let (Some(&i0), Some(&i1)) = (at.first(), at.last()) else {
-                continue;
-            };
-            let ln = lines
-                .iter()
-                .position(|l| l.iter().all(|(x, y)| i1 < *x || i0 > *y))
-                .unwrap_or_else(|| {
-                    lines.push(vec![]);
-                    lines.len() - 1
-                });
-            lines[ln].push((i0, i1));
-            blocks.push((e, i0, i1, ln));
-        }
-        let spanned: BTreeSet<EventId> = blocks.iter().map(|(e, ..)| e.id).collect();
-        const LANE_H: f32 = 27.;
-        let top = lines.len() as f32 * LANE_H;
-        let mut cells = div().flex_1().min_w_0().flex().relative();
-        for (i, &day) in days.iter().enumerate() {
-            let mut cell = day_cell(t, i + 1 < days.len()).pt(px(4. + top));
-            for e in events
-                .iter()
-                .filter(|e| e.on(day) && !spanned.contains(&e.id))
-            {
-                cell = cell.child(mail_card(e, &name, bar, day, t, cx));
-            }
-            cells = cells.child(cell);
-        }
-        let count = days.len().max(1) as f32;
-        for (e, i0, i1, ln) in blocks {
-            cells = cells.child(
-                div()
-                    .absolute()
-                    .top(px(4. + ln as f32 * LANE_H))
-                    .left(gpui_kit::relative(i0 as f32 / count))
-                    .w(gpui_kit::relative((i1 - i0 + 1) as f32 / count))
-                    .px(px(4.))
-                    .child(mail_card(e, &name, bar, days[i0], t, cx)),
-            );
-        }
-        let row = div()
-            .id(SharedString::from(format!("team-mail-{n}")))
-            .flex()
-            .flex_none()
-            .min_h(px(42.))
-            .border_b_1()
-            .border_color(t.line)
-            .child(
-                div()
-                    .id(SharedString::from(format!("team-mail-name-{n}")))
-                    .w(px(NAME_W))
-                    .flex_none()
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .border_r_1()
-                    .border_color(t.line)
-                    .child(icon("mail", 13., bar.unwrap_or(t.text_muted)))
-                    .child(div().min_w_0().truncate().child(short))
-                    .tooltip(tip(name.clone())),
-            )
-            .child(cells);
-        out.push(row.test_support().into_any_element());
-    }
-    out
-}
-
-fn mail_card(
-    e: &Event,
-    lane: &str,
-    bar: Option<gpui_kit::Hsla>,
-    day: i64,
-    t: &Tokens,
-    cx: &mut Context<CleisApp>,
-) -> impl IntoElement {
-    let busy = e.private;
-    let write = !busy && e.outside.as_ref().is_some_and(|r| r.lane_write);
-    let id = e.id;
-    let meta = e.start.map(work::clock);
-    let mailbox = lane.split(" · ").next().unwrap_or(lane).to_owned();
-    let when = if e.end_day > e.day {
-        format!("{} – {}", short_date(e.day), short_date(e.end_day))
-    } else {
-        short_date(e.day)
-    };
-    div()
-        .id(SharedString::from(format!("tm-mail-{id}-{day}")))
-        .relative()
-        .h(px(24.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .pl(px(if bar.is_some() { 11. } else { 8. }))
-        .pr(px(6.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(t.line)
-        .bg(super::agenda::card_body(t, bar))
-        .text_size(TEXT_SM)
-        .overflow_hidden()
-        .when(busy, |d| {
-            d.child(crate::ui::hatch(bar.unwrap_or(t.line_strong).opacity(0.45)))
-                .tooltip(tip(crate::trf!("Private in {} · {}", mailbox, when)))
-        })
-        .when(write, |d| {
-            d.cursor_pointer().hover(|d| d.border_color(t.line_strong))
-        })
-        .when_some(bar, |d, c| d.child(crate::ui::left_bar(c, 5., 3.)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .font_weight(W_MEDIUM)
-                .child(if busy || e.title.is_empty() {
-                    tr("Busy").to_owned()
-                } else {
-                    e.title.clone()
-                }),
-        )
-        .when_some(meta.filter(|_| !busy), |d, m| {
-            d.child(
-                div()
-                    .flex_none()
-                    .text_size(TEXT_XS)
-                    .text_color(t.text_muted)
-                    .child(m),
-            )
-        })
-        .when(write, |d| {
-            d.on_click(cx.listener(move |this, _, window, cx| this.edit_event(id, window, cx)))
-        })
-        .test_support()
 }
 
 fn day_cell(t: &Tokens, border: bool) -> Div {

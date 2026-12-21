@@ -70,7 +70,7 @@ impl CleisApp {
             .and_then(|l| l.into_iter().find(|d| d.id == id));
         if known
             .as_ref()
-            .is_some_and(|d| !d.stale(&name, os, version, now))
+            .is_some_and(|d| d.forgotten || !d.stale(&name, os, version, now))
         {
             return;
         }
@@ -81,6 +81,7 @@ impl CleisApp {
             version: version.into(),
             first_seen: known.map_or(now, |d| d.first_seen),
             last_seen: now,
+            forgotten: false,
         };
         let _ = s.vault.put_device(&d);
     }

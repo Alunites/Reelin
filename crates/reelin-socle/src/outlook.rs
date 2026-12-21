@@ -363,7 +363,6 @@ fn event_of(s: &Session, cal: &OutsideCal, i: &Instance, old: Option<&Event>) ->
         teams: old
             .and_then(|o| o.outside.as_ref())
             .is_some_and(|r| r.teams),
-        ..Default::default()
     };
     r.seen = fingerprint(&e);
     e.outside = Some(r);

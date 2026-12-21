@@ -3,7 +3,7 @@
 # Les sortes `r.…` sont acceptées par le serveur Seamline et le coffre de Cleis depuis Cleis 0.4.6 :
 # plus de correctif. Rien ne change dans le dépôt de Cleis.
 set -e
-COMMIT=b73396a1c769d7d7d3eb9bc41ef34bf9295ac622
+COMMIT=580ad227f773f6060b600f2ccf4a69951653b2af
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="$root/vendor/cleis"
 if [ ! -d "$dir/.git" ]; then

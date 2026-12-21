@@ -899,12 +899,6 @@ pub(super) fn shown<'a>(s: &'a Session) -> Shown<'a> {
             })
             .filter(|e| shows_event(s, e, &people))
             .filter(|e| ui.solo.as_ref().is_none_or(|so| in_solo(s, e, so)))
-            // Mockup 73f: a shared mailbox's events are lines of the Team view only.
-            .filter(|e| {
-                !e.outside
-                    .as_ref()
-                    .is_some_and(|r| cleis_core::mailbox::is_mailbox_calendar(&r.calendar))
-            })
             .collect(),
         tasks: ui
             .tasks

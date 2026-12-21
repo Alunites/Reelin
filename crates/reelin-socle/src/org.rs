@@ -3314,6 +3314,7 @@ impl CleisApp {
             admin,
             billing,
             app: app.map(str::to_owned),
+            library: false,
         };
         // "Uncategorized" and the calendar are everyone's: the key wrapped for each member
         // right away.

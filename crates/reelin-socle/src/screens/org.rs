@@ -7204,6 +7204,7 @@ M.;Tom;Durand;Example Legal;Avocat;tom.d@example-legal.com;;+33 1 99 00 31 40;8 
                                     format!("Contacts › {}", f.name)
                                 },
                                 links: Default::default(),
+                                from: String::new(),
                             })
                             .collect(),
                         last_by: "Lea Martin's computer".into(),
@@ -7212,8 +7213,7 @@ M.;Tom;Durand;Example Legal;Avocat;tom.d@example-legal.com;;+33 1 99 00 31 40;8 
                         contacts_on: true,
                         ..Default::default()
                     };
-                    // Mockups 73e, 73f: a shared mailbox set with the work account, its
-                    // calendars in Team Planning.
+                    // Mockup 73e: a shared mailbox set with the work account.
                     let mb = if m == "mailbox-shared" {
                         demo_shared_mailbox(s, mb)
                     } else {
@@ -8868,90 +8868,13 @@ impl CleisApp {
     }
 }
 
-/// Mockups 73e, 73f (demo): the mailbox shared by the team, three calendars (two ticked), and
-/// a week of its events in the organization's calendar, one of them private.
+/// Mockup 73e (demo): the mailbox shared by the team, set with the work account.
 fn demo_shared_mailbox(
-    s: &mut Session,
+    _s: &mut Session,
     mut mb: cleis_core::mailbox::Mailbox,
 ) -> cleis_core::mailbox::Mailbox {
-    use cleis_core::mailbox::MailCal;
     mb.account = "lea.martin@example-studio.com".into();
     mb.shared = "team@example-studio.com".into();
     mb.tenant = "00000000-0000-0000-0000-000000000000".into();
-    mb.calendars_on = true;
-    mb.calendars_write = true;
-    mb.calendars = vec![
-        MailCal {
-            id: "cal".into(),
-            name: "Calendar".into(),
-            colour: "#5b8def".into(),
-            on: true,
-            count: 128,
-        },
-        MailCal {
-            id: "shoots".into(),
-            name: "Shoots".into(),
-            colour: "#a77bf0".into(),
-            on: true,
-            count: 41,
-        },
-        MailCal {
-            id: "holidays".into(),
-            name: "Holidays".into(),
-            colour: "#f3aa55".into(),
-            on: false,
-            count: 0,
-        },
-    ];
-    let key = s.org.as_ref().map(|o| o.m.key()).unwrap_or_default();
-    let Some(space) = super::agenda_org::calendar_of(s, &key) else {
-        return mb;
-    };
-    let today = super::agenda::today();
-    let monday = today - cleis_core::work::weekday(today) as i64;
-    type Item<'a> = (&'a str, i64, i64, Option<u16>, &'a str, bool);
-    let items: [Item; 5] = [
-        ("cal", 0, 0, Some(9 * 60 + 30), "Weekly meeting", false),
-        ("cal", 2, 3, None, "Client review — Example Print", false),
-        ("shoots", 1, 2, None, "", true),
-        ("shoots", 4, 4, Some(8 * 60), "Shoot — Example Hotel", false),
-        ("cal", 3, 3, Some(14 * 60), "Budget call", false),
-    ];
-    for (i, (cal, d0, d1, start, title, private)) in items.into_iter().enumerate() {
-        let c = mb
-            .calendars
-            .iter()
-            .find(|c| c.id == cal)
-            .cloned()
-            .unwrap_or_default();
-        let ckey = mb.calendar_key(cal);
-        let rid = format!("demo-{i}");
-        let mut e = cleis_core::work::Event {
-            id: crate::outlook::event_id(&ckey, &rid),
-            space,
-            title: title.into(),
-            day: monday + d0,
-            end_day: monday + d1,
-            start,
-            end: start.map(|m| m + 60),
-            private,
-            created: cleis_core::now(),
-            updated: cleis_core::now(),
-            ..Default::default()
-        };
-        let mut r = cleis_core::outside::OutsideRef {
-            calendar: ckey,
-            id: rid,
-            lane: Some(format!("{} · {}", mb.shared, c.name)),
-            lane_colour: Some(c.colour.clone()),
-            lane_write: true,
-            ..Default::default()
-        };
-        r.seen = crate::outlook::fingerprint(&e);
-        e.outside = Some(r);
-        let _ = s.vault.put_event(&e);
-        s.agenda.events.retain(|x| x.id != e.id);
-        s.agenda.events.push(e);
-    }
     mb
 }

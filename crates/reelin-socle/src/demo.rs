@@ -724,6 +724,7 @@ fn outside_calendars(
             version: version.into(),
             first_seen: now - 86_400 * 60,
             last_seen: now - ago,
+            forgotten: false,
         })?;
     }
     let mut prefs = v.preferences()?;
@@ -1466,6 +1467,8 @@ pub fn org(s: &mut crate::app::Session) {
         me,
         roles: Role::defaults(),
         policy,
+        here_since: None,
+        moved_in: None,
         members,
         invites: vec![InviteView {
             id: uuid::Uuid::from_u128(1),

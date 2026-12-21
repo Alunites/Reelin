@@ -5,14 +5,11 @@
 use crate::app::{CleisApp, Session};
 use crate::cloud::{self, Cloud, Endpoints};
 use crate::i18n::tr;
-use cleis_core::ics::Instance;
 use cleis_core::mailbox::{
-    FolderLink, GRAPH_SELECT, Linked, MAILBOX_ID, MY_CONTACTS, MailCal, Mailbox, PEOPLE_FIELDS,
+    FolderLink, GRAPH_SELECT, Linked, MAILBOX_ID, MY_CONTACTS, Mailbox, PEOPLE_FIELDS,
     PEOPLE_UPDATE, Remote, Service, Step, from_graph, from_people, plan, take_fields, to_graph,
     to_people,
 };
-use cleis_core::outside::OutsideRef;
-use cleis_core::work::Event;
 use cleis_core::{Contact, ContactId, EventId, SpaceId};
 use gpui_kit::Context;
 use gpui_kit::prelude::*;
@@ -334,122 +331,16 @@ struct LinkOut {
     kept: Vec<(ContactId, Contact)>,
 }
 
-/// The mailbox's calendars (mockup 73d): ticks kept from before, a new one ticked.
-pub fn calendars(m: &Mailbox) -> Result<Vec<MailCal>, String> {
-    let api = m.api.trim_end_matches('/');
-    let v = call(
-        m,
-        "GET",
-        &format!("{api}{}/calendars?$top=100", m.base()),
-        None,
-    )?;
-    let mut out = vec![];
-    for c in v["value"].as_array().into_iter().flatten() {
-        let id = c["id"].as_str().unwrap_or_default().to_owned();
-        let old = m.calendars.iter().find(|x| x.id == id);
-        out.push(MailCal {
-            name: c["name"].as_str().unwrap_or_default().to_owned(),
-            colour: c["hexColor"]
-                .as_str()
-                .filter(|h| h.starts_with('#') && h.len() == 7)
-                .unwrap_or_default()
-                .to_owned(),
-            on: old.is_none_or(|o| o.on),
-            count: old.map_or(0, |o| o.count),
-            id,
-        });
-    }
-    Ok(out)
-}
-
-/// The days a mailbox's calendars are read over: a week back, four months ahead.
-pub fn window() -> (i64, i64) {
-    let today = crate::screens::agenda::today();
-    (today - 7, today + 120)
-}
-
-/// A calendar of the mailbox read over the window.
-fn read_cal(m: &Mailbox, cal: &str, from: i64, to: i64) -> Result<Vec<Instance>, String> {
-    let api = m.api.trim_end_matches('/');
-    let iso = |d: i64| format!("{}T00:00:00", cleis_core::work::iso(d));
-    let mut url = format!(
-        "{api}{}/calendars/{cal}/calendarView?startDateTime={}&endDateTime={}&$top=200",
-        m.base(),
-        iso(from),
-        iso(to + 1)
-    );
-    let mut got = vec![];
-    for _ in 0..50 {
-        let v = call(m, "GET", &url, None)?;
-        got.extend(
-            v["value"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|ev| cleis_core::ics::from_graph(ev, &crate::outlook::to_local)),
-        );
-        match v["@odata.nextLink"].as_str() {
-            Some(n) => url = n.to_owned(),
-            None => break,
-        }
-    }
-    Ok(got)
-}
-
-/// What a sync brings back of the calendars: the list, each ticked one read, the changes sent
-/// (the event and its new change key).
-#[derive(Default)]
-struct CalsOut {
-    list: Vec<MailCal>,
-    read: Vec<(String, Vec<Instance>)>,
-    sent: Vec<(EventId, String)>,
-}
-
-fn run_calendars(m: &Mailbox, sends: &[(String, Event)]) -> Result<CalsOut, String> {
-    let mut out = CalsOut {
-        list: calendars(m)?,
-        ..Default::default()
-    };
-    let api = m.api.trim_end_matches('/');
-    if m.calendars_write {
-        for (remote, e) in sends {
-            let (_, v) = cloud::graph(
-                "PATCH",
-                &format!("{api}{}/events/{remote}", m.base()),
-                &m.token,
-                Some(&cleis_core::ics::to_graph(
-                    e,
-                    &crate::outlook::to_utc,
-                    false,
-                )),
-            )?;
-            out.sent
-                .push((e.id, v["changeKey"].as_str().unwrap_or_default().to_owned()));
-        }
-    }
-    let (from, to) = window();
-    for c in out.list.iter().filter(|c| c.on) {
-        out.read.push((c.id.clone(), read_cal(m, &c.id, from, to)?));
-    }
-    Ok(out)
-}
-
 /// The sync's network part (off the interface thread).
 fn run(
     mut m: Mailbox,
     locals: Vec<Vec<Contact>>,
-    sends: Vec<(String, Event)>,
     e: Endpoints,
-) -> Result<(Mailbox, Vec<LinkOut>, Option<CalsOut>), String> {
+) -> Result<(Mailbox, Vec<LinkOut>), String> {
     fresh(&mut m, &e)?;
-    let cals = if m.calendars_on && m.service == Service::Outlook {
-        Some(run_calendars(&m, &sends)?)
-    } else {
-        None
-    };
     let mut outs = vec![];
     if !m.contacts_on {
-        return Ok((m, outs, cals));
+        return Ok((m, outs));
     }
     for (link, mine) in m.folders.iter().zip(&locals) {
         let theirs = remotes(&m, &link.remote)?;
@@ -531,188 +422,44 @@ fn run(
         }
         outs.push(out);
     }
-    Ok((m, outs, cals))
+    Ok((m, outs))
 }
 
-/// A mailbox's event as an event of the organization's calendar (mockup 73f): a private one
-/// is "Busy", its title and notes never kept.
-fn mail_event(
-    m: &Mailbox,
-    cal: &MailCal,
-    space: SpaceId,
-    i: &Instance,
-    old: Option<&Event>,
-) -> Event {
-    let key = m.calendar_key(&cal.id);
-    let mut e = old.cloned().unwrap_or_else(|| Event {
-        id: crate::outlook::event_id(&key, &i.id),
-        space,
-        created: cleis_core::now(),
-        ..Default::default()
-    });
-    e.space = space;
-    e.title = if i.private {
-        String::new()
-    } else {
-        i.title.clone()
-    };
-    e.notes = if i.private {
-        String::new()
-    } else {
-        i.notes.clone()
-    };
-    e.day = i.day;
-    e.end_day = i.end_day;
-    e.start = i.start;
-    e.end = i.end;
-    e.private = i.private;
-    e.updated = cleis_core::now();
-    let mut r = OutsideRef {
-        calendar: key,
-        id: i.id.clone(),
-        change: i.change.clone(),
-        web: i.web.clone(),
-        organizer: i.organizer.clone(),
-        place: i.place.clone(),
-        lane: Some(format!("{} · {}", m.shared_or_account(), cal.name)),
-        lane_colour: (!cal.colour.is_empty()).then(|| cal.colour.clone()),
-        lane_write: m.calendars_write,
-        ..Default::default()
-    };
-    r.seen = crate::outlook::fingerprint(&e);
-    e.outside = Some(r);
-    e
-}
-
-/// The mailbox's events changed in Cleis since read (Read and write): (their id there, event).
-fn mail_sends(s: &Session, m: &Mailbox) -> Vec<(String, Event)> {
-    if !m.calendars_write {
-        return vec![];
-    }
-    let prefix = format!("mbox:{}:", m.shared_or_account());
-    s.agenda
-        .events
-        .iter()
-        .filter_map(|e| {
-            let r = e.outside.as_ref()?;
-            (r.calendar.starts_with(&prefix)
-                && !r.id.is_empty()
-                && r.seen != crate::outlook::fingerprint(e))
-            .then(|| (r.id.clone(), e.clone()))
-        })
-        .collect()
-}
-
-/// The calendars read put in the organization's calendar: added, changed, gone; a calendar
-/// unticked (or the switch off) takes its events away. Gives whether anything changed.
-fn apply_calendars(s: &mut Session, m: &mut Mailbox, out: Option<CalsOut>) -> bool {
-    let prefix = format!("mbox:{}:", m.shared_or_account());
-    let Some(space) = s
-        .org
-        .as_ref()
-        .map(|o| o.m.key())
-        .and_then(|k| crate::screens::agenda_org::calendar_of(s, &k))
-    else {
-        return false;
-    };
-    let mut changed = false;
-    let mut keep = std::collections::BTreeSet::new();
-    if let Some(out) = out {
-        // Sent: what Outlook now holds.
-        for (id, change) in out.sent {
-            if let Some(e) = s.agenda.events.iter_mut().find(|e| e.id == id) {
-                if let Some(r) = e.outside.as_mut() {
-                    r.change = change;
-                }
-                let seen = crate::outlook::fingerprint(e);
-                if let Some(r) = e.outside.as_mut() {
-                    r.seen = seen;
-                }
-                let _ = s.vault.put_event(e);
-                changed = true;
-            }
+/// Who syncs, as shown under the mailbox ("Lea Martin's computer").
+fn syncer(s: &Session) -> String {
+    let me = crate::screens::profile::effective(s).name;
+    crate::trf!(
+        "{}'s computer",
+        if me.is_empty() {
+            crate::org::device_name()
+        } else {
+            me
         }
-        m.calendars = out.list;
-        let (from, to) = window();
-        for (cal_id, read) in out.read {
-            let Some(cal) = m.calendars.iter().find(|c| c.id == cal_id).cloned() else {
-                continue;
-            };
-            let key = m.calendar_key(&cal.id);
-            keep.insert(key.clone());
-            let mut seen = std::collections::BTreeSet::new();
-            for i in &read {
-                let id = crate::outlook::event_id(&key, &i.id);
-                seen.insert(id);
-                let old = s.agenda.events.iter().find(|e| e.id == id);
-                // Changed in Cleis, not yet sent: left alone.
-                if m.calendars_write
-                    && old.is_some_and(|o| {
-                        o.outside
-                            .as_ref()
-                            .is_some_and(|r| r.seen != crate::outlook::fingerprint(o))
-                    })
-                {
-                    continue;
-                }
-                let e = mail_event(m, &cal, space, i, old);
-                if old.is_some_and(|o| {
-                    o.outside == e.outside
-                        && o.title == e.title
-                        && o.notes == e.notes
-                        && o.private == e.private
-                        && o.space == e.space
-                }) {
-                    continue;
-                }
-                if s.vault.put_event(&e).is_ok() {
-                    changed = true;
-                    match s.agenda.events.iter_mut().find(|x| x.id == e.id) {
-                        Some(x) => *x = e,
-                        None => s.agenda.events.push(e),
-                    }
-                }
-            }
-            if let Some(c) = m.calendars.iter_mut().find(|c| c.id == cal_id) {
-                c.count = read.len();
-            }
-            let gone: Vec<EventId> = s
-                .agenda
-                .events
-                .iter()
-                .filter(|e| {
-                    e.outside.as_ref().is_some_and(|r| r.calendar == key)
-                        && !seen.contains(&e.id)
-                        && e.end_day >= from
-                        && e.day <= to
-                })
-                .map(|e| e.id)
-                .collect();
-            for id in &gone {
-                let _ = s.vault.purge_event(*id);
-                changed = true;
-            }
-            s.agenda.events.retain(|e| !gone.contains(&e.id));
-        }
-    }
-    // Calendars unticked, or the switch off: their events taken away (the mailbox untouched).
-    let off: Vec<EventId> = s
-        .agenda
-        .events
+    )
+}
+
+/// 15/12/2026 (request of 17:01): a mailbox's calendars are no longer read (Graph does not
+/// serve a shared mailbox's calendars to Cleis); the events read before (`mbox:…`) are taken
+/// out of the organization's calendar. Gives whether anything went.
+pub fn drop_mailbox_events(s: &mut Session) -> bool {
+    // From the vault: the list shown has left them out already (`agenda_org::reload`).
+    let gone: Vec<EventId> = s
+        .vault
+        .events()
+        .unwrap_or_default()
         .iter()
         .filter(|e| {
-            e.outside.as_ref().is_some_and(|r| {
-                r.calendar.starts_with(&prefix) && !(m.calendars_on && keep.contains(&r.calendar))
-            })
+            e.outside
+                .as_ref()
+                .is_some_and(|r| cleis_core::mailbox::is_mailbox_calendar(&r.calendar))
         })
         .map(|e| e.id)
         .collect();
-    for id in &off {
+    for id in &gone {
         let _ = s.vault.purge_event(*id);
-        changed = true;
     }
-    s.agenda.events.retain(|e| !off.contains(&e.id));
-    changed
+    s.agenda.events.retain(|e| !gone.contains(&e.id));
+    !gone.is_empty()
 }
 
 impl CleisApp {
@@ -903,6 +650,7 @@ impl CleisApp {
                                             remote,
                                             remote_name: name,
                                             links: BTreeMap::new(),
+                                            from: String::new(),
                                         });
                                     }
                                 },
@@ -941,10 +689,18 @@ impl CleisApp {
         if o.hidden.is_empty() || o.pin.is_some() {
             return false;
         }
+        // 15/12/2026: one admin's computer syncs, the one that did last; another takes over
+        // when it has been silent three rounds. (Every admin's Cleis wrote the mailbox's record
+        // at once: the server kept one and refused the others, "refused by your role".)
+        let me = syncer(s);
         of_shown(s).is_some_and(|m| {
-            ((m.contacts_on && !m.folders.is_empty())
-                || (m.calendars_on && m.calendars.iter().any(|c| c.on)))
-                && cleis_core::now() - m.last_at >= cleis_core::mailbox::EVERY_SECS
+            let since = cleis_core::now() - m.last_at;
+            m.contacts_on
+                && !m.folders.is_empty()
+                && since >= cleis_core::mailbox::EVERY_SECS
+                && (m.last_by.is_empty()
+                    || m.last_by == me
+                    || since >= 3 * cleis_core::mailbox::EVERY_SECS)
         })
     }
 
@@ -966,14 +722,10 @@ impl CleisApp {
                     .collect()
             })
             .collect();
-        let sends = mail_sends(s, &m);
         s.mailbox.busy = true;
         s.mailbox.error = None;
         let e = self.cloud_hosts.of(cloud_of(m.service)).clone();
-        if m.calendars_on {
-            self.ensure_calendar(&key, cx);
-        }
-        let task = cx.background_spawn(async move { run(m, locals, sends, e) });
+        let task = cx.background_spawn(async move { run(m, locals, e) });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |app, cx| {
@@ -988,27 +740,14 @@ impl CleisApp {
     #[allow(clippy::type_complexity)]
     fn mailbox_synced(
         &mut self,
-        r: Result<(Mailbox, Vec<LinkOut>, Option<CalsOut>), String>,
+        r: Result<(Mailbox, Vec<LinkOut>), String>,
         cx: &mut Context<Self>,
     ) {
-        let by = self
-            .session()
-            .map(|s| {
-                let me = crate::screens::profile::effective(s).name;
-                crate::trf!(
-                    "{}'s computer",
-                    if me.is_empty() {
-                        crate::org::device_name()
-                    } else {
-                        me
-                    }
-                )
-            })
-            .unwrap_or_default();
+        let by = self.session().map(|s| syncer(s)).unwrap_or_default();
         let Some(s) = self.session() else { return };
         s.mailbox.busy = false;
         let Some(mut now) = of_shown(s) else { return };
-        let (m, outs, cals) = match r {
+        let (m, outs) = match r {
             Ok(x) => x,
             Err(e) => {
                 now.last_error = Some(e.clone());
@@ -1022,8 +761,7 @@ impl CleisApp {
         };
         let at = cleis_core::now();
         let mut changed = false;
-        // Mockup 73f: the calendars first (their list and counts kept in `now`).
-        let cals_changed = apply_calendars(s, &mut now, cals);
+        let cals_changed = drop_mailbox_events(s);
         let mut folders = m.folders.clone();
         for (link, out) in folders.iter_mut().zip(outs) {
             let mut links = out.links;
