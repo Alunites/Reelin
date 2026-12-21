@@ -278,6 +278,8 @@ pub struct Habillage {
     /// « 6010 », et le responsable du dossier.
     pub dossier: String,
     pub responsable: String,
+    /// Le nom de la marque (vide : documents sans marque), pour « … est une marque de … ».
+    pub marque: String,
 }
 
 #[derive(Default)]
@@ -701,6 +703,7 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
         "legal_name" => st.legal_name = v,
         "legal_form" => st.legal_form = v,
         "capital" => st.capital = v,
+        "rcs" => st.rcs = v,
         "ids" => {
             // "SIREN · SIRET" in one box (70h).
             let mut it = v.split(['·', '/', '|']).map(str::trim);
@@ -2453,15 +2456,120 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
                 folded("bill-dossiers"),
                 doss,
             ));
+        // Maquette « ColonneDossiers » : repliée, une famille montre ce qui attend (pastille),
+        // et le détail au survol.
+        let attente = |enfant: AnyElement,
+                       id: &'static str,
+                       ferme: bool,
+                       pastille: Option<(String, bool)>,
+                       detail: String| {
+            div()
+                .id(id)
+                .relative()
+                .child(enfant)
+                .when_some(pastille.filter(|_| ferme), |d, (txt, alerte)| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.))
+                            .top(px(8.))
+                            .px(px(6.))
+                            .rounded(RADIUS_SM)
+                            .text_size(TEXT_XS)
+                            .bg(if alerte { t.danger_bg } else { t.warning_bg })
+                            .text_color(if alerte {
+                                t.danger_text
+                            } else {
+                                t.warning_text
+                            })
+                            .child(txt),
+                    )
+                })
+                .when(ferme && !detail.is_empty(), |d| d.tooltip(tip(detail)))
+        };
+        let pluriel = |n: usize, un: &str, plusieurs: &str| {
+            format!("{n} {}", if n > 1 { plusieurs } else { un })
+        };
+        let (retard, relancer, emettre) = (
+            ni(Liste::EnRetard),
+            nq(Liste::ARelancer),
+            ni(Liste::AEmettre),
+        );
+        let detail_client = [
+            (
+                retard,
+                pluriel(retard, "facture en retard", "factures en retard"),
+            ),
+            (
+                relancer,
+                pluriel(relancer, "devis à relancer", "devis à relancer"),
+            ),
+            (
+                emettre,
+                pluriel(emettre, "facture à émettre", "factures à émettre"),
+            ),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let pastille_client = if retard > 0 {
+            Some((format!("{retard} en retard"), true))
+        } else if relancer > 0 {
+            Some((format!("{relancer} à relancer"), false))
+        } else if emettre > 0 {
+            Some((format!("{emettre} à émettre"), false))
+        } else {
+            None
+        };
+        let (a_payer, a_valider) = (
+            np(&|p| p.status == PurchaseStatus::Approved),
+            np(&|p| {
+                matches!(
+                    p.status,
+                    PurchaseStatus::Received | PurchaseStatus::Disputed
+                )
+            }),
+        );
+        let detail_fourn = [
+            (
+                a_payer,
+                pluriel(a_payer, "facture à payer", "factures à payer"),
+            ),
+            (
+                a_valider,
+                pluriel(a_valider, "achat à valider", "achats à valider"),
+            ),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let pastille_fourn = if a_payer > 0 {
+            Some((format!("{a_payer} à payer"), false))
+        } else if a_valider > 0 {
+            Some((format!("{a_valider} à valider"), false))
+        } else {
+            None
+        };
         if droit {
             liste = liste
-                .child(fold_head(
-                    "bill-g-client",
-                    "bill-client",
-                    "Côté client",
+                .child(attente(
+                    fold_head(
+                        "bill-g-client",
+                        "bill-client",
+                        "Côté client",
+                        ferme("bill-client+"),
+                        t,
+                        cx,
+                    )
+                    .into_any_element(),
+                    "bill-g-client-z",
                     ferme("bill-client+"),
-                    t,
-                    cx,
+                    pastille_client,
+                    detail_client,
                 ))
                 .children(fold_section(
                     s,
@@ -2469,13 +2577,20 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
                     ferme("bill-client+"),
                     client,
                 ))
-                .child(fold_head(
-                    "bill-g-fourn",
-                    "bill-fourn",
-                    "Côté fournisseurs",
+                .child(attente(
+                    fold_head(
+                        "bill-g-fourn",
+                        "bill-fourn",
+                        "Côté fournisseurs",
+                        ferme("bill-fourn+"),
+                        t,
+                        cx,
+                    )
+                    .into_any_element(),
+                    "bill-g-fourn-z",
                     ferme("bill-fourn+"),
-                    t,
-                    cx,
+                    pastille_fourn,
+                    detail_fourn,
                 ))
                 .children(fold_section(s, "bill-fourn+", ferme("bill-fourn+"), fourn));
         }

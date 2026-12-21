@@ -240,6 +240,10 @@ pub struct Settings {
     pub legal_form: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub capital: String,
+    /// Reelin (maquette « PdfMentions », 19/12/2026) : la ville du greffe (« RCS Lyon 900 990
+    /// 042 »), mention obligatoire d'une facture.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rcs: String,
     pub siren: String,
     pub siret: String,
     pub vat_number: String,
@@ -276,6 +280,7 @@ impl Default for Settings {
             legal_name: String::new(),
             legal_form: String::new(),
             capital: String::new(),
+            rcs: String::new(),
             siren: String::new(),
             siret: String::new(),
             vat_number: String::new(),

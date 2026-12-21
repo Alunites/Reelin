@@ -40,6 +40,7 @@ for theme in ${THEMES:-dark}; do
   shot "commandes-$theme" --tab dossiers --menu commandes --theme $theme
   shot "catalogue-$theme" --tab dossiers --menu catalogue --theme $theme
   shot "catalogue-fiche-$theme" --tab dossiers --menu catalogue-fiche --theme $theme
+  shot "catalogue-garde-fous-$theme" --tab dossiers --menu catalogue-garde-fous --theme $theme
   shot "couts-$theme" --tab dossiers --menu couts --theme $theme
   shot "entreprises-$theme" --menu entreprises --theme $theme
   shot "exercice-$theme" --menu exercice --theme $theme

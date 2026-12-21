@@ -444,6 +444,7 @@ impl ReelinApp {
                 .map(|d| d.numero.to_string())
                 .unwrap_or_default(),
             responsable: dossier.map(|d| d.responsable.clone()).unwrap_or_default(),
+            marque: String::new(),
         }
     }
 
@@ -473,11 +474,14 @@ impl ReelinApp {
         let dossiers: Vec<reelin_core::Dossier> = self.base.dossiers.values().cloned().collect();
         let mut carte = HashMap::new();
         for d in &dossiers {
-            let (h, couleur) = match d.marque.as_deref().and_then(|m| self.base.marques.get(m)) {
-                Some(m) => (m.habillage.clone(), m.couleur.clone()),
-                None => (alunites.clone(), String::new()),
+            let (h, couleur, nom) = match d.marque.as_deref().and_then(|m| self.base.marques.get(m))
+            {
+                Some(m) => (m.habillage.clone(), m.couleur.clone(), m.nom.clone()),
+                None => (alunites.clone(), String::new(), String::new()),
             };
-            carte.insert(d.id.clone(), self.pour_document(&h, &couleur, Some(d)));
+            let mut doc = self.pour_document(&h, &couleur, Some(d));
+            doc.marque = nom;
+            carte.insert(d.id.clone(), doc);
         }
         c.update(cx, |a, _| {
             if let Some(s) = a.session() {

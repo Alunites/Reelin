@@ -500,6 +500,34 @@ impl ReelinApp {
                     });
                 }
             }
+            // Capture (maquette « CatalogueGardeFous ») : une activité nouvelle, code donné,
+            // nom proche d'une autre, vendue sous son coût.
+            Some("catalogue-garde-fous") => {
+                use reelin_socle::screens::billing::View;
+                app.voir_liste(View::Rates, cx);
+                if let Some(c) = app.cleis.clone() {
+                    c.update(cx, |a, cx| {
+                        if let Some(s) = a.session() {
+                            s.billing.ui.cat_choix = Some("trn".into());
+                        }
+                        a.cat_nouvelle_activite(cx);
+                        let id = a.session().and_then(|s| s.billing.ui.cat_fiche.clone());
+                        if let Some(id) = id {
+                            a.billing_do(cx, move |s| {
+                                let mut r = reelin_socle::billing::rates(s);
+                                if let Some(x) = r.activities.iter_mut().find(|x| x.id == id) {
+                                    x.name = "Cadreur drone".into();
+                                    x.day = Some(40_000);
+                                }
+                                let mut k = reelin_socle::catalogue::catalogue(s);
+                                k.fiche_mut(&id).cout = Some(45_000);
+                                reelin_socle::billing::write(s, r)?;
+                                reelin_socle::billing::write(s, k)
+                            });
+                        }
+                    });
+                }
+            }
             Some("reglages-general") => app.a_propos(window, cx),
             // Capture : Réglages › Facturation de l'organisation (carte Envoi, Documents).
             Some("reglages-facturation") => {

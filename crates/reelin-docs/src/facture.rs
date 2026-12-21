@@ -53,6 +53,12 @@ pub struct EnTete<'a> {
     /// « Émetteur », « Conditions générales de vente ».
     pub emetteur: String,
     pub cgv_titre: String,
+    /// Maquette « PdfMentions » : « Superficiel est une marque d'Alunites SAS », sous le logo
+    /// (vide : documents sans marque) ; dans le bloc Émetteur, la forme et le capital
+    /// (« SAS au capital de 10 000 € ») et le RCS (« RCS Lyon »).
+    pub marque_de: String,
+    pub capital: String,
+    pub rcs: String,
 }
 
 /// The words of the document, in the user's language.
@@ -141,6 +147,10 @@ fn feuille(p: &Printed) -> Sheet {
                 ly += 16.;
             }
         }
+        if !e.marque_de.is_empty() {
+            d.text(false, 8.5, muted, LEFT, ly, &e.marque_de);
+            ly += 12.;
+        }
         if !e.mention.is_empty() {
             d.text(false, 9., muted, LEFT, ly, e.mention);
             ly += 6.;
@@ -159,6 +169,10 @@ fn feuille(p: &Printed) -> Sheet {
         d.text(false, 8.5, muted, LEFT, top, &e.emetteur.to_uppercase());
         top += 15.;
         d.text(true, 11., ink, LEFT, top, &c.legal_name);
+        if !e.capital.is_empty() {
+            top += 13.;
+            d.text(false, 9., muted, LEFT, top, &e.capital);
+        }
     } else {
         // The company, at the left.
         d.text(true, 13., ink, LEFT, top, &c.legal_name);
@@ -174,11 +188,14 @@ fn feuille(p: &Printed) -> Sheet {
     }
     if !c.siren.is_empty() {
         top += 13.;
-        let ids = if c.siret.is_empty() {
+        let mut ids = if c.siret.is_empty() {
             format!("{} {}", p.labels.siren, c.siren)
         } else {
             format!("{} {} · SIRET {}", p.labels.siren, c.siren, c.siret)
         };
+        if let Some(e) = p.en_tete.as_ref().filter(|e| !e.rcs.is_empty()) {
+            ids.push_str(&format!(" · {}", e.rcs));
+        }
         d.text(false, 9., muted, LEFT, top, &ids);
     }
     if !c.vat_number.is_empty() {
@@ -858,6 +875,9 @@ mod tests {
                 cgv,
                 emetteur: "Émetteur".into(),
                 cgv_titre: "Conditions générales de vente".into(),
+                marque_de: "Exemple Films est une marque d'Example Studio SAS".into(),
+                capital: "SAS au capital de 10 000 €".into(),
+                rcs: "RCS Lyon".into(),
             }),
             remise: 0,
             objet: "",

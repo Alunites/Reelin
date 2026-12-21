@@ -4189,6 +4189,9 @@ pub fn billing(s: &mut crate::app::Session) {
     let settings = Settings {
         space: bill.r(),
         legal_name: "Example Studio SAS".into(),
+        legal_form: "SAS".into(),
+        capital: "10 000 €".into(),
+        rcs: "Lyon".into(),
         siren: "900 990 042".into(),
         siret: "900 990 042 00021".into(),
         vat_number: "FR 34 900990042".into(),

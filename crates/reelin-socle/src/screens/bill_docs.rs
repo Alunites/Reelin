@@ -1372,10 +1372,10 @@ fn en_tete<'a>(
     let legal = [
         st.legal_name.clone(),
         forme,
-        if st.siren.is_empty() {
-            String::new()
-        } else {
-            format!("SIREN {}", st.siren)
+        match (st.siren.is_empty(), st.rcs.is_empty()) {
+            (true, _) => String::new(),
+            (false, true) => format!("SIREN {}", st.siren),
+            (false, false) => format!("SIREN {} · RCS {}", st.siren, st.rcs),
         },
         if st.vat_number.is_empty() {
             String::new()
@@ -1408,7 +1408,51 @@ fn en_tete<'a>(
             "Terms and conditions"
         }
         .into(),
+        marque_de: marque_de(st, &h.marque, fr),
+        capital: match (st.legal_form.is_empty(), st.capital.is_empty(), fr) {
+            (_, true, _) => String::new(),
+            (true, false, true) => format!("Capital de {}", st.capital),
+            (true, false, false) => format!("Capital {}", st.capital),
+            (false, false, true) => format!("{} au capital de {}", st.legal_form, st.capital),
+            (false, false, false) => {
+                format!("{} with a capital of {}", st.legal_form, st.capital)
+            }
+        },
+        rcs: if st.rcs.is_empty() {
+            String::new()
+        } else {
+            format!("RCS {}", st.rcs)
+        },
     })
+}
+
+/// Maquette « PdfMentions » : « Superficiel est une marque d'Alunites SAS » (la marque n'est
+/// pas une personne morale : c'est la société qui facture). Vide sans marque.
+pub fn marque_de(st: &Settings, marque: &str, fr: bool) -> String {
+    let marque = marque.trim();
+    if marque.is_empty() || st.legal_name.trim().is_empty() {
+        return String::new();
+    }
+    let nom = st.legal_name.trim();
+    let societe = if st.legal_form.is_empty() || nom.ends_with(st.legal_form.trim()) {
+        nom.to_owned()
+    } else {
+        format!("{nom} {}", st.legal_form.trim())
+    };
+    if fr {
+        let de = if societe
+            .chars()
+            .next()
+            .is_some_and(|c| "AEIOUYÉÈÊÀÂaeiouyéèêàâ".contains(c))
+        {
+            "d'"
+        } else {
+            "de "
+        };
+        format!("{marque} est une marque {de}{societe}")
+    } else {
+        format!("{marque} is a brand of {societe}")
+    }
 }
 
 fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {

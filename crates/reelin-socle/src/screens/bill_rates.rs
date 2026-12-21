@@ -668,6 +668,8 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div
             bx("legal_form", &st.legal_form, "SAS"),
         ))
         .child(row("Capital", bx("capital", &st.capital, "10 000 €")))
+        // Maquette « PdfMentions » : la ville du greffe, imprimée « RCS Lyon ».
+        .child(row("RCS", bx("rcs", &st.rcs, "Lyon")))
         .child(row(
             "SIREN · SIRET",
             bx(

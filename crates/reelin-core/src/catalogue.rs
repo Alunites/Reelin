@@ -10,6 +10,7 @@ use crate::facturation::{
 };
 use crate::ids::SpaceId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 type Timestamp = i64;
 
@@ -75,6 +76,55 @@ impl Catalogue {
         let d = self.dossiers.iter().find(|d| d.id == id)?;
         Some((d.id.clone(), d.nom.clone()))
     }
+    /// D-66 (maquette « CatalogueGardeFous ») : le code d'une activité nouvelle, trois lettres
+    /// du dossier de premier niveau (« Tournage » : TOU ; sans dossier : ACT) et le numéro qui
+    /// suit le plus haut de ce préfixe. Donné une fois, il ne change plus.
+    pub fn code_suivant(&self, dossier: Option<&str>) -> String {
+        let haut = dossier.and_then(|d| {
+            let x = self.dossier(d)?;
+            match &x.parent {
+                Some(p) => self.dossier(p),
+                None => Some(x),
+            }
+        });
+        let lettres: String = haut
+            .map(|d| crate::texte::fold(&d.nom))
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphabetic())
+            .take(3)
+            .collect::<String>()
+            .to_uppercase();
+        // Le préfixe déjà employé dans ce dossier (« TRN » pour Tournage) passe avant les trois
+        // lettres de son nom.
+        let arbre = haut.map(|d| self.sous_arbre(&d.id)).unwrap_or_default();
+        let mut employes: BTreeMap<String, usize> = BTreeMap::new();
+        for f in &self.fiches {
+            let Some((p, n)) = f.code.split_once('-') else {
+                continue;
+            };
+            if f.dossier.as_ref().is_some_and(|d| arbre.contains(d))
+                && p.len() == 3
+                && p.chars().all(|c| c.is_ascii_uppercase())
+                && n.parse::<u32>().is_ok()
+            {
+                *employes.entry(p.to_owned()).or_default() += 1;
+            }
+        }
+        let prefixe = match employes.into_iter().max_by_key(|(_, n)| *n) {
+            Some((p, _)) => p,
+            None if lettres.len() == 3 => lettres,
+            None => "ACT".to_owned(),
+        };
+        let n = self
+            .fiches
+            .iter()
+            .filter_map(|f| f.code.strip_prefix(&format!("{prefixe}-")))
+            .filter_map(|n| n.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0);
+        format!("{prefixe}-{:03}", n + 1)
+    }
     /// La fiche d'une activité, créée vide au besoin.
     pub fn fiche_mut(&mut self, id: &str) -> &mut Fiche {
         if let Some(i) = self.fiches.iter().position(|f| f.id == id) {
@@ -128,6 +178,40 @@ impl Catalogue {
     pub fn archivee(&self, id: &str) -> bool {
         self.fiche(id).is_some_and(|f| f.archivee)
     }
+}
+
+/// Les activités au nom proche d'un autre (mêmes mots de plus de trois lettres, ou un nom
+/// dans l'autre), non archivées : « elle existe peut-être déjà » (maquette
+/// « CatalogueGardeFous »).
+pub fn ressemblantes<'a>(r: &'a Rates, c: &Catalogue, id: &str, nom: &str) -> Vec<&'a Activity> {
+    let mots = |x: &str| -> Vec<String> {
+        crate::texte::fold(x)
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|m| m.chars().count() > 3)
+            .map(str::to_owned)
+            .collect()
+    };
+    let debut = |x: &str| -> String { x.chars().take(5).collect() };
+    let nom_f = crate::texte::fold(nom.trim());
+    let les_miens = mots(nom);
+    if nom_f.chars().count() < 4 {
+        return vec![];
+    }
+    r.activities
+        .iter()
+        .filter(|a| a.id != id && !c.archivee(&a.id))
+        .filter(|a| {
+            let f = crate::texte::fold(a.name.trim());
+            f.contains(&nom_f)
+                || (f.chars().count() > 3 && nom_f.contains(&f))
+                || mots(&a.name).iter().any(|m| {
+                    les_miens
+                        .iter()
+                        .any(|x| x == m || debut(x) == debut(m) && debut(x).chars().count() == 5)
+                })
+        })
+        .take(4)
+        .collect()
 }
 
 /// Le prix de l'unité vendue (ce que montre la liste).
@@ -761,5 +845,30 @@ mod tests {
         assert_eq!(ids(montrees(&r, &c, None, "trn")), ["a"]);
         assert_eq!(compte(&r, &c, "t"), 2);
         assert_eq!(marge(Some(95000), Some(52000)), Some(45));
+    }
+}
+
+#[cfg(test)]
+mod tests_garde_fous {
+    use super::*;
+
+    #[test]
+    fn code_automatique_et_ressemblances() {
+        let (r, mut c) = demo(Rates::default(), 0);
+        let tournage = c
+            .dossiers
+            .iter()
+            .find(|d| d.parent.is_none() && crate::texte::fold(&d.nom).starts_with("tour"))
+            .map(|d| d.id.clone());
+        let code = c.code_suivant(tournage.as_deref());
+        // Le préfixe déjà employé dans le dossier Tournage du jeu d'essai.
+        assert!(code.starts_with("TRN-") && code != "TRN-001", "{code}");
+        assert_eq!(c.code_suivant(None), "ACT-001");
+        c.fiche_mut("x").code = "ACT-007".into();
+        assert_eq!(c.code_suivant(None), "ACT-008");
+        let un = r.activities.first().expect("une activité");
+        let proches = ressemblantes(&r, &c, "nouvelle", &un.name);
+        assert!(proches.iter().any(|a| a.id == un.id));
+        assert!(ressemblantes(&r, &c, "nouvelle", "Zz").is_empty());
     }
 }

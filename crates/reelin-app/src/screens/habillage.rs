@@ -376,7 +376,12 @@ pub fn render(
         .and_then(|id| app.base.marques.get(id))
         .map(|m| m.couleur.clone())
         .unwrap_or_default();
-    let doc = app.pour_document(&h, &couleur_marque, None);
+    let mut doc = app.pour_document(&h, &couleur_marque, None);
+    doc.marque = marque
+        .as_deref()
+        .and_then(|id| app.base.marques.get(id))
+        .map(|m| m.nom.clone())
+        .unwrap_or_default();
     let settings = app.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
         reelin_socle::app::Phase::Main(s) => Some(reelin_socle::billing::settings(s)),
         _ => None,
@@ -581,6 +586,13 @@ fn exemple(
             cgv: "",
             emetteur: "Émetteur".into(),
             cgv_titre: "Conditions générales de vente".into(),
+            marque_de: reelin_socle::screens::bill_docs::marque_de(st, &h.marque, true),
+            capital: String::new(),
+            rcs: if st.rcs.is_empty() {
+                String::new()
+            } else {
+                format!("RCS {}", st.rcs)
+            },
         }),
         remise: 0,
         objet: "",

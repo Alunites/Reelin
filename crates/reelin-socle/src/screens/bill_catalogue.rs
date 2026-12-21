@@ -1686,6 +1686,79 @@ fn panneau(
     );
     let prix = k::prix(a);
     let mg = k::marge(prix, f.cout);
+    // Maquette « CatalogueGardeFous » : une activité jamais employée dont le nom ressemble à
+    // une autre ; ouvrir l'autre plutôt que créer un doublon.
+    let r = b::rates(s);
+    let deja_la = (admin && !crate::catalogue::utilisee(s, &a.id))
+        .then(|| k::ressemblantes(&r, c, &a.id, &a.name))
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let mut bloc = div()
+                .p(px(10.))
+                .rounded(RADIUS_MD)
+                .bg(t.warning_bg)
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(TEXT_SM)
+                        .font_weight(W_MEDIUM)
+                        .text_color(t.warning_text)
+                        .child("Elle existe peut-être déjà"),
+                );
+            for x in v {
+                let code = c.fiche(&x.id).map(|f| f.code.clone()).unwrap_or_default();
+                let autre = x.id.clone();
+                bloc = bloc.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(TEXT_SM)
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_none()
+                                .text_color(t.text_faint)
+                                .child(code),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(format!(
+                            "{} · {}",
+                            x.name,
+                            money(k::prix(x))
+                        )))
+                        .child(
+                            button(
+                                SharedString::from(format!("cat-deja-{}", x.id)),
+                                t,
+                                BtnKind::Ghost,
+                                true,
+                            )
+                            .child("Ouvrir")
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(s) = this.session() {
+                                        s.billing.ui.cat_fiche = Some(autre.clone());
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                );
+            }
+            bloc
+        });
+    let sous_le_cout = mg.filter(|m| *m < 0 && admin).map(|m| {
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(RADIUS_MD)
+            .bg(t.danger_bg)
+            .text_size(TEXT_SM)
+            .text_color(t.danger_text)
+            .child(format!("Sous le coût : marge − {} %", -m))
+    });
     let mut marques = div().flex().flex_wrap().gap(px(6.));
     for (n, coul) in &s.billing.ui.marques {
         let on = f.marques.contains(n);
@@ -1813,6 +1886,7 @@ fn panneau(
                 .child(div().flex_1().min_w_0().child(ch_nom))
                 .child(div().w(px(110.)).flex_none().child(ch_code)),
         )
+        .children(deja_la)
         .child(
             div()
                 .flex()
@@ -1895,6 +1969,7 @@ fn panneau(
                     ),
             )
         })
+        .children(sous_le_cout)
         .children(simulation)
         .child(ch_texte)
         .child(
@@ -1997,7 +2072,11 @@ impl CleisApp {
                 ..Default::default()
             });
             let mut c = k::catalogue(s);
-            c.fiche_mut(&id).dossier = dossier;
+            // D-66 : le code est donné à la création, et ne change plus.
+            let code = c.code_suivant(dossier.as_deref());
+            let f = c.fiche_mut(&id);
+            f.dossier = dossier;
+            f.code = code;
             b::save_all(
                 s,
                 |s, ws| {
