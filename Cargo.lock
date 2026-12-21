@@ -9204,7 +9204,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-app"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "anyhow",
  "calamine",
@@ -9233,7 +9233,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-core"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "data-encoding",
  "serde",
@@ -9245,7 +9245,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-docs"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "flate2",
  "png 0.17.16",
@@ -9256,7 +9256,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-pipette"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -9267,7 +9267,7 @@ dependencies = [
 
 [[package]]
 name = "reelin-socle"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "anyhow",
  "async-channel",
