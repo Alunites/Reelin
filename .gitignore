@@ -1,2 +1,5 @@
 /target
 /vendor
+# Mémoire privée posée sur un poste de développement (jamais dans le dépôt public).
+/CLAUDE.local.md
+/memoire/

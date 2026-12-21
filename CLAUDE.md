@@ -20,6 +20,8 @@ Reelin est l'app commerciale d'Alunites et de ses marques : prospection (pistes,
 4. Rattacher les dépôts utiles : `Alunites/Reelin` en écriture ; `matv-studio/Cleis` en lecture seule.
 5. `outils/preparer-cleis.sh`, puis reprendre à « Prochaine étape ».
 
+Session locale sur le Mac de développement (Claude Code, demande du 21/12) : la mémoire privée n'y est pas lisible par l'outil Projects ; une copie est posée à la main dans `memoire/` (ignoré par git), annoncée par `CLAUDE.local.md` (ignoré aussi). On construit et on essaie sur le Mac (`cargo run -p reelin-app`), sans version Windows tant qu'il n'y a pas de V1 ; on pousse sur `main` pour garder une sauvegarde et la CI. Toute décision prise en local est recopiée dans la mémoire privée du projet claude.ai à la session suivante qui y a accès.
+
 ## Pile
 
 - **App** : Rust, interface GPUI comme Cleis, pour Windows et macOS. Pas de version téléphone pour l'instant.
