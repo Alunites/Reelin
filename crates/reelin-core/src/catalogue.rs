@@ -125,6 +125,75 @@ impl Catalogue {
             .unwrap_or(0);
         format!("{prefixe}-{:03}", n + 1)
     }
+    /// D-74 et L-02 (21/12/2026) : donne un code aux activités qui n'en ont pas, ou dont le code
+    /// ne suit pas la règle (saisi à la main, « -2 » d'une ancienne copie) ou est pris deux fois
+    /// (la première garde le sien). Dans l'ordre du catalogue, dossier par dossier ; rend le
+    /// nombre de codes donnés.
+    pub fn donner_codes(&mut self, r: &Rates) -> usize {
+        let mut vus = std::collections::BTreeSet::new();
+        let mut a_donner = vec![];
+        for a in &r.activities {
+            match self.fiche(&a.id).map(|f| f.code.clone()) {
+                Some(c) if code_valide(&c) && vus.insert(c.clone()) => {}
+                _ => a_donner.push(a.id.clone()),
+            }
+        }
+        // Les codes à remplacer ne comptent plus pour les numéros qui suivent.
+        for id in &a_donner {
+            if let Some(f) = self.fiches.iter_mut().find(|f| &f.id == id) {
+                f.code.clear();
+            }
+        }
+        let ordre: Vec<Option<String>> = self
+            .arbre()
+            .iter()
+            .map(|(d, _)| Some(d.id.clone()))
+            .chain([None])
+            .collect();
+        let mut n = 0;
+        for dossier in ordre {
+            for id in &a_donner {
+                let f = self.fiche(id);
+                if f.and_then(|f| f.dossier.clone()) != dossier {
+                    continue;
+                }
+                let code = self.code_suivant(dossier.as_deref());
+                self.fiche_mut(id).code = code;
+                n += 1;
+            }
+        }
+        // Une fiche qui pointe un dossier disparu.
+        for id in &a_donner {
+            if self.fiche(id).is_some_and(|f| f.code.is_empty()) {
+                let code = self.code_suivant(None);
+                self.fiche_mut(id).code = code;
+                n += 1;
+            }
+        }
+        n
+    }
+    /// Les activités sans code valable (voir `donner_codes`).
+    pub fn sans_code(&self, r: &Rates) -> usize {
+        let mut vus = std::collections::BTreeSet::new();
+        r.activities
+            .iter()
+            .filter(|a| {
+                !matches!(self.fiche(&a.id).map(|f| f.code.clone()),
+                    Some(c) if code_valide(&c) && vus.insert(c.clone()))
+            })
+            .count()
+    }
+    /// L'activité qui porte ce code.
+    pub fn par_code(&self, code: &str) -> Option<&Fiche> {
+        self.fiches.iter().find(|f| f.code == code)
+    }
+    /// Le dossier d'un chemin « Tournage › Équipe » (accents et casse ignorés).
+    pub fn dossier_du_chemin(&self, chemin: &str) -> Option<&DossierCat> {
+        let cible = crate::texte::fold(&normaliser_chemin(chemin));
+        self.dossiers
+            .iter()
+            .find(|d| crate::texte::fold(&self.chemin(Some(&d.id))) == cible)
+    }
     /// La fiche d'une activité, créée vide au besoin.
     pub fn fiche_mut(&mut self, id: &str) -> &mut Fiche {
         if let Some(i) = self.fiches.iter().position(|f| f.id == id) {
@@ -178,6 +247,27 @@ impl Catalogue {
     pub fn archivee(&self, id: &str) -> bool {
         self.fiche(id).is_some_and(|f| f.archivee)
     }
+}
+
+/// Un code donné par Reelin : trois lettres majuscules, un tiret, au moins trois chiffres
+/// (« TOU-001 »).
+pub fn code_valide(c: &str) -> bool {
+    let Some((p, n)) = c.split_once('-') else {
+        return false;
+    };
+    p.len() == 3
+        && p.chars().all(|c| c.is_ascii_uppercase())
+        && n.len() >= 3
+        && n.chars().all(|c| c.is_ascii_digit())
+}
+
+/// « Tournage>Équipe », « Tournage / Équipe » : « Tournage › Équipe ».
+pub fn normaliser_chemin(s: &str) -> String {
+    s.split(['›', '>', '/'])
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(" › ")
 }
 
 /// Les activités au nom proche d'un autre (mêmes mots de plus de trois lettres, ou un nom

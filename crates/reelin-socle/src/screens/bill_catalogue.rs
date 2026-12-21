@@ -52,20 +52,43 @@ pub fn a_valider_case(
                 .when(attente, |d| d.border_1().border_color(t.focus))
                 .child(el),
         )
+        // Retour du 21/12/2026 : ✓ et ✕ flottent à droite de la case, par-dessus la colonne
+        // suivante, au lieu de prendre sa largeur (dans une colonne étroite, le texte tapé ne se
+        // voyait plus).
+        .relative()
         .when(attente, |d| {
+            let boutons = div()
+                .flex()
+                .gap(px(4.))
+                .p(px(2.))
+                .rounded(RADIUS_SM)
+                .bg(t.surface)
+                .child(
+                    bouton_validation(format!("ok-{key}"), "check", t.primary, t.primary_ink, t)
+                        .tooltip(tip("Valider (Entrée)"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.bill_valider(&k2, window, cx)
+                        })),
+                )
+                .child(
+                    bouton_validation(format!("no-{key}"), "x", t.surface_raised, t.text_muted, t)
+                        .tooltip(tip("Annuler (Échap)"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.bill_annuler(&k3, window, cx)
+                        })),
+                );
             d.child(
-                bouton_validation(format!("ok-{key}"), "check", t.primary, t.primary_ink, t)
-                    .tooltip(tip("Valider (Entrée)"))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.bill_valider(&k2, window, cx)),
-                    ),
-            )
-            .child(
-                bouton_validation(format!("no-{key}"), "x", t.surface_raised, t.text_muted, t)
-                    .tooltip(tip("Annuler (Échap)"))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.bill_annuler(&k3, window, cx)),
-                    ),
+                div().absolute().top_0().right_0().w(px(0.)).h_full().child(
+                    gpui_kit::deferred(
+                        gpui_kit::anchored()
+                            .position_mode(gpui_kit::AnchoredPositionMode::Local)
+                            .anchor(gpui_kit::Anchor::TopLeft)
+                            .offset(gpui_kit::point(px(2.), px(-1.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(boutons),
+                    )
+                    .with_priority(2),
+                ),
             )
         })
 }
@@ -705,6 +728,27 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
         .test_support(),
     );
     if admin {
+        // D-75 (maquettes « CatalogueImport » et « CatalogueExport »).
+        liste = liste.child(
+            side_item(
+                "cat-echange",
+                t,
+                Some("upload"),
+                "Importer, exporter",
+                None,
+                v == View::CatEchange,
+            )
+            .tooltip(tip(
+                "Passer le catalogue d'une entreprise à l'autre, ou retoucher les prix dans Excel",
+            ))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.bill_focus(window, cx);
+                this.bill_go(View::CatEchange, cx)
+            }))
+            .test_support(),
+        );
+    }
+    if admin {
         liste = liste
             .child(div().h(px(6.)))
             .child(
@@ -879,6 +923,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .and_then(|d| c.dossier(d))
         .cloned();
     let sel = ui.cat_sel.clone();
+    let sans_code = c.sans_code(&r);
     let tous_coches = !acts.is_empty() && acts.iter().all(|a| sel.contains(&a.id));
 
     // En-tête : nom du dossier (modifiable), nombre, actions sur le dossier.
@@ -954,7 +999,23 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                     .test_support(),
             )
         })
-        .child(search(s, "cat", "Nom, code, texte du devis", t, cx));
+        .child(search(s, "cat", "Nom, code, texte du devis", t, cx))
+        .child(div().flex_1())
+        .when(admin && sans_code > 0, |d| {
+            // D-74 : les activités d'avant les codes, ou au code saisi à la main.
+            d.child(
+                button("cat-codes", t, BtnKind::Ghost, true)
+                    .child(icon("tag", 14., t.text_muted))
+                    .child(format!(
+                        "{sans_code} sans code · Donner les codes"
+                    ))
+                    .tooltip(tip(
+                        "Codes donnés par Reelin, à la suite dans chaque dossier ; annulable par Ctrl+Z",
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.cat_donner_codes(cx)))
+                    .test_support(),
+            )
+        });
 
     // Barre de sélection : actions en lot.
     let barre = (!sel.is_empty() && admin).then(|| {
@@ -1080,7 +1141,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                 .when(on, |d| d.text_color(t.text))
                 .when(!aide.is_empty(), |d| d.tooltip(tip(aide)))
                 // Aligné sur le texte des cases modifiables.
-                .when(admin && matches!(cle_col, "code" | "nom" | "cout"), |d| {
+                .when(admin && matches!(cle_col, "nom" | "cout"), |d| {
                     d.pl(px(10.))
                 })
                 .child(format!("{nom}{fleche}"))
@@ -1174,26 +1235,11 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             ))
             .child(cell(
                 COLS[1].1,
-                div().w_full().text_color(t.text_muted).child(if admin {
-                    a_valider_case(
-                        s,
-                        format!("cat.{}.code", a.id),
-                        bare_box(
-                            s,
-                            format!("cat.{}.code", a.id),
-                            f.map(|f| f.code.as_str()).unwrap_or(""),
-                            "—",
-                            t,
-                        ),
-                        t,
-                        cx,
-                    )
-                    .into_any_element()
-                } else {
-                    div()
-                        .child(f.map(|f| f.code.clone()).unwrap_or_default())
-                        .into_any_element()
-                }),
+                // D-74 : le code est donné par Reelin, jamais saisi.
+                div()
+                    .w_full()
+                    .text_color(t.text_muted)
+                    .child(f.map(|f| f.code.clone()).unwrap_or_default()),
             ))
             .child(cell(
                 COLS[2].1,
@@ -1269,25 +1315,20 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                         div()
                             .flex()
                             .justify_end()
-                            .child(
-                                div()
-                                    .when(!attente, |d| d.w(px(90.)))
-                                    .when(attente, |d| d.w(px(172.)))
-                                    .child(a_valider_case(
-                                        s,
-                                        key.clone(),
-                                        field_box(
-                                            s,
-                                            key.clone(),
-                                            &p.map(|v| b::exact(v, &cur)).unwrap_or_default(),
-                                            "—",
-                                            t,
-                                            true,
-                                        ),
-                                        t,
-                                        cx,
-                                    )),
-                            )
+                            .child(div().w(px(90.)).child(a_valider_case(
+                                s,
+                                key.clone(),
+                                field_box(
+                                    s,
+                                    key.clone(),
+                                    &p.map(|v| b::exact(v, &cur)).unwrap_or_default(),
+                                    "—",
+                                    t,
+                                    true,
+                                ),
+                                t,
+                                cx,
+                            )))
                             .relative()
                             .when(attente, |d| {
                                 d.child(popup_below_left(
@@ -1303,19 +1344,24 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                     })),
             ));
         if admin {
+            let key = format!("cat.{}.cout", a.id);
+
             l = l.child(cell(
                 COLS[5].1,
                 div()
                     .w_full()
+                    .flex()
+                    .justify_end()
                     .text_color(t.text_muted)
                     // Retour du 18/12/2026 : le coût se lit et se modifie comme le prix (case
-                    // bordée), au lieu d'un texte sans cadre.
-                    .child(a_valider_case(
+                    // bordée), au lieu d'un texte sans cadre. Retour du 21/12 : ✓ et ✕ flottent à
+                    // droite (`a_valider_case`), la case garde sa largeur.
+                    .child(div().flex_none().w(px(84.)).child(a_valider_case(
                         s,
-                        format!("cat.{}.cout", a.id),
+                        key.clone(),
                         field_box(
                             s,
-                            format!("cat.{}.cout", a.id),
+                            key,
                             &cout.map(|v| b::exact(v, &cur)).unwrap_or_default(),
                             "—",
                             t,
@@ -1323,7 +1369,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                         ),
                         t,
                         cx,
-                    )),
+                    ))),
             ));
         }
         let mg = k::marge(p, cout);
@@ -1603,7 +1649,27 @@ fn panneau(
     } else {
         champ("Nom", "nom", a.name.clone(), "Activité", false, cx)
     };
-    let ch_code = champ("Code", "code", f.code.clone(), "—", false, cx);
+    // D-74 : en lecture seule, donné par Reelin.
+    let ch_code = div()
+        .id("cat-fiche-code")
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(label("Code"))
+        .child(
+            div()
+                .h(CONTROL_SM)
+                .flex()
+                .items_center()
+                .text_color(t.text_muted)
+                .child(if f.code.is_empty() {
+                    "—".to_owned()
+                } else {
+                    f.code.clone()
+                }),
+        )
+        .tooltip(tip("Donné par Reelin, ne se modifie pas"));
     let ch_day = champ("Prix jour HT", "day", money(a.day), "—", true, cx);
     let ch_hour = champ("Prix heure HT", "hour", money(a.hour), "—", true, cx);
     let ch_flat = champ("Forfait HT", "flat", money(a.flat), "—", true, cx);
@@ -2244,6 +2310,26 @@ impl CleisApp {
         });
     }
 
+    /// D-74 : codes donnés aux activités qui n'en ont pas.
+    pub fn cat_donner_codes(&mut self, cx: &mut Context<Self>) {
+        let mut n = 0;
+        self.billing_do(cx, |s| {
+            n = k::donner_codes(s)?;
+            Ok(())
+        });
+        if n > 0 {
+            self.toast(
+                format!(
+                    "{n} code{} donné{}",
+                    if n > 1 { "s" } else { "" },
+                    if n > 1 { "s" } else { "" }
+                ),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     pub fn cat_dupliquer(&mut self, id: String, cx: &mut Context<Self>) {
         let neuf = uid();
         let neuf2 = neuf.clone();
@@ -2262,9 +2348,8 @@ impl CleisApp {
             f.id = neuf.clone();
             f.historique.clear();
             f.archivee = false;
-            if !f.code.is_empty() {
-                f.code.push_str("-2");
-            }
+            // D-74 : une copie reçoit un nouveau code.
+            f.code = c.code_suivant(f.dossier.as_deref());
             c.fiches.push(f);
             b::save_all(
                 s,

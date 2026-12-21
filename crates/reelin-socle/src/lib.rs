@@ -8,6 +8,7 @@ pub mod autofill;
 pub mod bill_pdf;
 pub mod billing;
 pub mod catalogue;
+pub mod catalogue_fichiers;
 pub mod cloud;
 pub mod commandes;
 pub mod contact_editor;

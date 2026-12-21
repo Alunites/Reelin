@@ -2108,6 +2108,9 @@ fn lines_table(
                         div().child(v).into_any_element()
                     }
                 };
+                // D-72 et L-01 (21/12/2026) : une ligne d'activité garde le nom et le prix du
+                // catalogue ; on change d'activité, de quantité ou de remise.
+                let activite = matches!(l.kind, LineKind::Activity(_));
                 // D-66 : le code de l'activité, à côté de son nom.
                 let code = match &l.kind {
                     LineKind::Activity(a) => cat
@@ -2141,7 +2144,7 @@ fn lines_table(
                                     .items_center()
                                     .gap(px(6.))
                                     .whitespace_normal()
-                                    .child(div().flex_1().min_w_0().child(if edit {
+                                    .child(div().flex_1().min_w_0().child(if edit && !activite {
                                         bare_box(s, k("desc"), &l.description, "Description", t)
                                     } else {
                                         l.description.clone().into_any_element()
@@ -2162,7 +2165,19 @@ fn lines_table(
                         .child(cell(cols[2], val("qty", b::qty_text(l.qty), "1")))
                         .child(cell(
                             cols[3],
-                            val("price", crate::format::money_cents(l.price, &cur), "0"),
+                            if activite {
+                                // L-01 : le prix d'une activité est celui du catalogue.
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .justify_end()
+                                    .child(crate::format::money_cents(l.price, &cur))
+                                    .id(SharedString::from(format!("prix-fige-{}", l.id)))
+                                    .tooltip(tip(tr("Catalogue price: change the quantity, a discount or the activity")))
+                                    .into_any_element()
+                            } else {
+                                val("price", crate::format::money_cents(l.price, &cur), "0")
+                            },
                         ))
                         .child(cell(
                             cols[4],

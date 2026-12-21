@@ -35,7 +35,15 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 - Fichier écrit (`reelin_app::archive`) : en-tête `REELIN-ARCHIVE-1\n`, sel (16 octets), réglages Argon2id (mémoire, passes, voies : trois entiers de 32 bits), puis le JSON scellé en AES-256-GCM avec la clé tirée du mot de passe (12 caractères au moins, choisi à l'export). Jamais écrit en clair ; un mauvais mot de passe ou un octet modifié est refusé.
 - Avant tout import : `verifier` (liens entre fiches, fichiers présents et intacts, doublons) ; après un aller et retour : `ecarts` doit être vide.
 
+## Fichier du catalogue (export et import, D-75)
+
+- JSON (`reelin_core::catalogue_echange::Echange`) : `format` (« reelin-catalogue »), `version` (1), `origine` (nom de l'entreprise), `quand`, `dossiers` (chemins « Tournage › Équipe », dans l'ordre), `activites` (code, chemin du dossier, nom, unité, prix jour, heure et forfait, coût objectif, textes FR et EN, marques, icône, archivée, historique des prix si demandé). Jamais d'identifiant : une activité se retrouve par son code.
+- Excel ou CSV (`;`, UTF-8 avec BOM) : colonnes Code, Dossier, Nom, Unité, Prix HT, Coût objectif, Nom EN, Texte du devis ; une ligne par activité. Relu dans n'importe quel ordre de colonnes (Code et Nom obligatoires).
+- Import : un code inconnu d'un tableau est refusé (case vide : nouvelle activité, code donné par Reelin) ; un code inconnu et valable d'un JSON est gardé.
+
 ## Journal
+
+- **21/12/2026** : fichier du catalogue (JSON format 1, Excel, CSV). Aucune sorte ne change.
 
 - **19/12/2026** : habillage des documents. Nouvelle sorte `r.asset` ; champ `habillage` sur `r.brand` et `r.settings`, absent tant qu'il est vide (les fiches d'avant gardent leur format) ; `legal_form` et `capital` sur la fiche `bset` de la facturation (format partagé avec Cleis), absents tant qu'ils sont vides.
 - **15/12/2026** : formats figés par les essais (D-57). Nouvelle sorte `r.emission` (numérotation des factures par le compteur du serveur, émission en deux temps).

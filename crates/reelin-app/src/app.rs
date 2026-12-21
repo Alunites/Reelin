@@ -500,6 +500,57 @@ impl ReelinApp {
                     });
                 }
             }
+            // Captures (maquettes « CatalogueExport » et « CatalogueImport », D-75) : l'export,
+            // puis l'import d'un tableau retouché (un prix changé, un ajout dans un dossier
+            // nouveau, un code inconnu refusé, un ajout sous son coût).
+            Some(m @ ("catalogue-export" | "catalogue-import")) => {
+                use reelin_socle::screens::billing::View;
+                app.voir_liste(View::CatEchange, cx);
+                if let Some(c) = app.cleis.clone() {
+                    c.update(cx, |a, cx| {
+                        let Some(s) = a.session() else {
+                            return;
+                        };
+                        s.billing.ui.cat_echange.exporter = m == "catalogue-export";
+                        if m == "catalogue-import" {
+                            use reelin_core::catalogue_echange as ech;
+                            let e = ech::exporter(
+                                &reelin_socle::billing::rates(s),
+                                &reelin_socle::catalogue::catalogue(s),
+                                &ech::Choix::default(),
+                                "Bac à sable",
+                                0,
+                            );
+                            let mut v: Vec<Vec<String>> =
+                                vec![ech::COLONNES.iter().map(|x| x.to_string()).collect()];
+                            v.extend(ech::tableau(&e).into_iter().map(|l| l.to_vec()));
+                            if let Some(l) = v.get_mut(1) {
+                                let p = ech::centimes(&l[4]).unwrap_or(0) + 5_000;
+                                l[4] = ech::euros(p);
+                            }
+                            let l = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();
+                            v.push(l(&[
+                                "",
+                                "Tournage › Lumière",
+                                "Kit lumière LED",
+                                "Jour",
+                                "280",
+                                "120",
+                            ]));
+                            v.push(l(&["TOU-099", "Tournage", "Steadicam", "Jour", "900", ""]));
+                            v.push(l(&["", "Frais refacturés", "Repas", "Forfait", "25", "30"]));
+                            let csv: String = v
+                                .iter()
+                                .map(|l: &Vec<String>| l.join(";") + "\r\n")
+                                .collect();
+                            let chemin = std::env::temp_dir().join("catalogue-retouche.csv");
+                            if std::fs::write(&chemin, csv).is_ok() {
+                                a.cat_lire_import(&chemin, cx);
+                            }
+                        }
+                    });
+                }
+            }
             // Capture (maquette « CatalogueGardeFous ») : une activité nouvelle, code donné,
             // nom proche d'une autre, vendue sous son coût.
             Some("catalogue-garde-fous") => {

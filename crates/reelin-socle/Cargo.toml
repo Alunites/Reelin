@@ -63,6 +63,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # MIT); PDF pages drawn on the processor (hayro, MIT / Apache-2.0, pure Rust: no Pdfium to ship).
 sha2.workspace = true
 calamine = "0.39"
+# Reelin (D-75, 21/12/2026) : export du catalogue en Excel (déjà dans l'arbre, par reelin-app).
+rust_xlsxwriter = { version = "0.105.0", default-features = false }
 hayro = "0.9"
 # Previews of SVG files drawn small, away from the interface (02/12/2026): GPUI's own resvg,
 # with its features (nothing more is built).

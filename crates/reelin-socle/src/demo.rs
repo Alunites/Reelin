@@ -4648,8 +4648,10 @@ pub fn billing(s: &mut crate::app::Session) {
     if let Some(q) = quotes.last_mut() {
         q.title = "Film de marque, version longue".into();
         q.objet = "Film de marque de 90 secondes et ses déclinaisons".into();
-        q.introduction = "Suite à notre rendez-vous, voici notre proposition pour le tournage \
-                          et la post-production du film."
+        // Retour du 21/12/2026 : un descriptif de prestation, pas un courrier.
+        q.introduction = "Réalisation d’un film de marque de 90 secondes et de ses déclinaisons \
+                          pour les réseaux sociaux. Tournage de deux jours, post-production au \
+                          forfait."
             .into();
         q.remise = 500;
     }

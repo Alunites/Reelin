@@ -39,6 +39,8 @@ pub enum View {
     Costs,
     /// Reelin : les commandes fournisseurs passées, pas encore facturées, tous dossiers.
     Orders,
+    /// Reelin (D-75) : importer et exporter le catalogue, sous-page du catalogue.
+    CatEchange,
 }
 
 /// The views of the projects (70a's sidebar).
@@ -295,6 +297,8 @@ pub struct BillingUi {
     /// Reelin, catalogue (D-43) : dossier choisi (aucun : toutes ; `catalogue::ARCHIVES`),
     /// activités cochées, activité ouverte, tri.
     pub cat_choix: Option<String>,
+    /// Reelin (D-75) : l'écran « Importer, exporter » du catalogue.
+    pub cat_echange: crate::catalogue_fichiers::EchangeUi,
     pub cat_sel: Vec<String>,
     pub cat_fiche: Option<String>,
     pub cat_tri: Option<(&'static str, bool)>,
@@ -1964,6 +1968,7 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
             View::Freelancers => people(s, false, t, cx).into_any_element(),
             View::Rates => super::bill_catalogue::page(s, t, cx).into_any_element(),
             View::Costs => super::bill_couts::page(s, t, cx).into_any_element(),
+            View::CatEchange => super::bill_cat_echange::page(s, t, cx).into_any_element(),
             View::Orders => super::bill_projects::commandes_en_cours(s, t, cx).into_any_element(),
         }
     };
@@ -2069,6 +2074,7 @@ fn view_icon(v: View) -> &'static str {
         View::Rates => "tag",
         View::Costs => "users",
         View::Orders => "cart",
+        View::CatEchange => "upload",
     }
 }
 
@@ -2111,6 +2117,7 @@ fn crumb(s: &Session) -> String {
         View::Freelancers => format!("{} › {}", tr("Billing"), tr("Freelancers")),
         View::Rates => format!("{} › {}", tr("Billing"), tr("Rates & costs")),
         View::Costs => format!("{} › Coût des personnes", tr("Billing")),
+        View::CatEchange => format!("{} › Importer, exporter", tr("Billing")),
     }
 }
 
@@ -2120,7 +2127,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
     use super::contacts::side_item;
     let v = s.billing.ui.view;
     // Navigation B (D-44) : le catalogue et ses réglages ont leur propre colonne.
-    if matches!(v, View::Rates | View::Costs) {
+    if matches!(v, View::Rates | View::Costs | View::CatEchange) {
         return super::bill_catalogue::sidebar(s, t, cx);
     }
     let liste = s.billing.ui.liste;

@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod base;
 pub mod catalogue;
+pub mod catalogue_echange;
 pub mod commandes;
 pub mod couts;
 pub mod demo;

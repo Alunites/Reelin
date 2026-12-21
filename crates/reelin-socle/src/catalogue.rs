@@ -140,7 +140,8 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
             let mut c = catalogue(s);
             let f = c.fiche_mut(id);
             match champ {
-                "code" => f.code = v.to_owned(),
+                // D-74 : le code ne se saisit pas.
+                "code" => {}
                 "texte" => f.texte = v.to_owned(),
                 "nom_en" => f.nom_en = v.to_owned(),
                 "texte_en" => f.texte_en = v.to_owned(),
@@ -156,6 +157,17 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
         }
         _ => Ok(()),
     }
+}
+
+/// D-74 : donne un code aux activités qui n'en ont pas (un pas de Ctrl+Z).
+pub fn donner_codes(s: &mut Session) -> Result<usize, String> {
+    let r = b::rates(s);
+    let mut c = catalogue(s);
+    let n = c.donner_codes(&r);
+    if n > 0 {
+        enregistrer(s, c, "Codes des activités")?;
+    }
+    Ok(n)
 }
 
 /// Le nom d'un dossier changé dans sa case.
