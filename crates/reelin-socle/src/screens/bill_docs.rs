@@ -13,6 +13,7 @@ use cleis_core::PageId;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ExternalPaths, SharedString, Window, div, px};
+use reelin_core::facturation as rf;
 use reelin_core::facturation::*;
 
 // ------------------------------------------------------------------ changes
@@ -1000,20 +1001,27 @@ impl CleisApp {
         });
     }
     /// La ligne `from` posée à la place `to` (glisser-déposer, Alt+↑ et Alt+↓ ; 19/12/2026).
-    pub fn bill_line_move_to(&mut self, id: DocId, from: usize, to: usize, cx: &mut Context<Self>) {
+    /// Rend la nouvelle place de la ligne (une section emmène ses lignes : `deplacer`).
+    pub fn bill_line_move_to(
+        &mut self,
+        id: DocId,
+        from: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) -> usize {
         if from == to {
-            return;
+            return from;
         }
+        let pos = std::cell::Cell::new(from);
         self.bill_lines(id, cx, |l, _, _| {
-            if from < l.len() && to < l.len() {
-                let x = l.remove(from);
-                l.insert(to, x);
-            }
+            pos.set(reelin_core::facturation::deplacer(l, from, to));
         });
+        pos.get()
     }
 
     /// Alt (ou Ctrl) + ↑ / ↓ dans une ligne du devis : la ligne monte ou descend, et la saisie
-    /// la suit (sa description reçoit le focus à sa nouvelle place).
+    /// la suit (sa description reçoit le focus à sa nouvelle place). Une section passe avant ou
+    /// après la section voisine, avec ses lignes.
     #[allow(clippy::too_many_arguments)]
     fn bill_line_key(
         &mut self,
@@ -1029,13 +1037,22 @@ impl CleisApp {
         if !(m.alt || m.control) || m.shift {
             return false;
         }
+        let fin = self
+            .session()
+            .and_then(|s| {
+                b::quote(s, id)
+                    .map(|q| q.lines.clone())
+                    .or_else(|| b::invoice(s, id).map(|f| f.lines.clone()))
+            })
+            .map(|l| reelin_core::facturation::fin_section(&l, i))
+            .unwrap_or(i + 1);
         let j = match ev.keystroke.key.as_str() {
             "up" if i > 0 => i - 1,
-            "down" if i + 1 < n => i + 1,
+            "down" if fin < n => fin,
             "up" | "down" => return true,
             _ => return false,
         };
-        self.bill_line_move_to(id, i, j, cx);
+        let j = self.bill_line_move_to(id, i, j, cx);
         let k = format!("{key}.{id}.l.{j}.desc");
         if let Some(input) = self
             .session()
@@ -1044,6 +1061,49 @@ impl CleisApp {
             input.update(cx, |st, cx| st.focus(window, cx));
         }
         true
+    }
+
+    /// Reelin (maquette « DevisEditeur2 ») : une bascule d'une ligne (offerte, sous-section, en
+    /// option, total seul, saut de page, sans sous-total).
+    pub fn bill_line_set(
+        &mut self,
+        id: DocId,
+        i: usize,
+        f: impl FnOnce(&mut Line) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.bill_lines(id, cx, |l, _, _| {
+            if let Some(x) = l.get_mut(i) {
+                f(x);
+            }
+        });
+    }
+
+    /// Montre la case du descriptif d'une ligne, même vide.
+    pub fn bill_descriptif(&mut self, id: DocId, i: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let ligne = b::quote(s, id)
+            .and_then(|q| q.lines.get(i).map(|l| l.id.clone()))
+            .or_else(|| b::invoice(s, id).and_then(|f| f.lines.get(i).map(|l| l.id.clone())));
+        if let Some(l) = ligne {
+            s.billing.ui.descriptifs.insert(l);
+            let key = if b::quote(s, id).is_some() { "q" } else { "i" };
+            s.billing.ui.focus_box = Some(format!("{key}.{id}.l.{i}.texte"));
+        }
+        cx.notify();
+    }
+
+    /// Choisit la section dont le panneau s'ouvre à droite (aucune : le panneau se ferme).
+    pub fn bill_section_choisir(
+        &mut self,
+        id: DocId,
+        ligne: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.session() {
+            s.billing.ui.section = ligne.map(|l| (id, l));
+        }
+        cx.notify();
     }
 
     pub fn bill_line_dup(&mut self, id: DocId, i: usize, cx: &mut Context<Self>) {
@@ -1104,6 +1164,13 @@ impl CleisApp {
                     id: uid(),
                     kind: LineKind::Section,
                     description: tr("Section").to_owned(),
+                    ..Default::default()
+                }),
+                "sous-section" => l.push(Line {
+                    id: uid(),
+                    kind: LineKind::Section,
+                    description: "Sous-section".to_owned(),
+                    sous: true,
                     ..Default::default()
                 }),
                 "note" => l.push(Line {
@@ -1377,6 +1444,13 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         siren: "SIREN".into(),
         vat_number: tr("VAT number").to_owned(),
         iban: "IBAN".into(),
+        remise: tr("Discount on the quote").to_owned(),
+        apres_remise: tr("Total excl. VAT after discount").to_owned(),
+        options: tr("Options not included").to_owned(),
+        offert: tr("Free line").to_owned(),
+        sous_total: tr("Subtotal").to_owned(),
+        en_option: tr("optional").to_owned(),
+        excl_court: tr("excl. VAT").to_owned(),
     };
     let mut mentions = vec![];
     // Reelin, entreprise d'essai (D-60) : le document le dit, sur le titre et dans les mentions.
@@ -1422,6 +1496,9 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
             unit: &unit,
             pct: &pct,
             en_tete: en_tete(s, &st, q.project),
+            remise: q.remise,
+            objet: &q.objet,
+            introduction: &q.introduction,
         };
         if pages {
             let (p, i) = crate::bill_pdf::pages(&p);
@@ -1482,6 +1559,9 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         unit: &unit,
         pct: &pct,
         en_tete: en_tete(s, &st, i.project),
+        remise: 0,
+        objet: "",
+        introduction: "",
     };
     // A credit note on a deposit invoice is a 503 (BT-3).
     let deposit_credited = match i.kind {
@@ -1658,7 +1738,51 @@ fn lines_table(
     ));
     let n = lines.len();
     let accent = t.focus;
+    // Reelin (maquette « DevisEditeur2 », 19/12/2026) : les lignes d'une section repliée sont
+    // cachées dans l'éditeur (pas dans le PDF) ; les lignes sont en retrait sous leur section.
+    let replie = |l: &Line| {
+        s.prefs
+            .folded_sections
+            .contains(&format!("devis-replie:{}", l.id))
+    };
+    let mut cache = vec![false; n];
+    let mut en_option = vec![false; n];
+    for (k, l) in lines.iter().enumerate() {
+        if l.kind == LineKind::Section {
+            let fin = rf::fin_section(lines, k);
+            if replie(l) {
+                cache[k + 1..fin].iter_mut().for_each(|c| *c = true);
+            }
+            if l.option {
+                en_option[k..fin].iter_mut().for_each(|c| *c = true);
+            }
+        }
+    }
+    let cat = crate::catalogue::catalogue(s);
+    let choisie = s
+        .billing
+        .ui
+        .section
+        .as_ref()
+        .filter(|(d, _)| *d == id)
+        .map(|(_, l)| l.clone());
     for (i, l) in lines.iter().enumerate() {
+        if cache[i] {
+            continue;
+        }
+        let retrait = px(match rf::section_de(lines, i).map(|k| lines[k].sous) {
+            _ if l.kind == LineKind::Section => {
+                if l.sous {
+                    16.
+                } else {
+                    0.
+                }
+            }
+            Some(true) => 32.,
+            Some(false) => 16.,
+            None => 0.,
+        });
+        let gris = en_option[i];
         let k = |f: &str| format!("{key}.{id}.l.{i}.{f}");
         let rowid = SharedString::from(format!("bl-{i}"));
         let cle = key.to_owned();
@@ -1731,26 +1855,182 @@ fn lines_table(
                     },
                 )
             });
+        let descriptif = |s: &Session, decalage: f32| -> Option<AnyElement> {
+            let montre = !l.texte.is_empty() || s.billing.ui.descriptifs.contains(&l.id);
+            if !montre {
+                return None;
+            }
+            Some(
+                div()
+                    .pl(retrait + px(decalage))
+                    .pr(px(8.))
+                    .pb(px(6.))
+                    .text_size(TEXT_SM)
+                    .text_color(t.text_muted)
+                    .whitespace_normal()
+                    .child(if edit {
+                        bare_box(s, k("texte"), &l.texte, "Descriptif", t)
+                    } else {
+                        l.texte.clone().into_any_element()
+                    })
+                    .into_any_element(),
+            )
+        };
         match l.kind {
             LineKind::Section => {
-                d = d.child(base.pt(px(6.)).child(grip).child(cell(
-                    FILL,
-                    div().font_weight(W_STRONG).w_full().child(if edit {
+                if l.saut {
+                    d = d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .py(px(6.))
+                            .text_size(TEXT_XS)
+                            .text_color(t.text_faint)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(1.))
+                                    .border_t_1()
+                                    .border_dashed()
+                                    .border_color(t.line_strong),
+                            )
+                            .child(tr("Page break"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(1.))
+                                    .border_t_1()
+                                    .border_dashed()
+                                    .border_color(t.line_strong),
+                            ),
+                    );
+                }
+                let ouverte = !replie(l);
+                let cle_repli = format!("devis-replie:{}", l.id);
+                let chevron = div()
+                    .id(SharedString::from(format!("bl-chev-{i}")))
+                    .flex_none()
+                    .w(px(16.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .rounded(RADIUS_SM)
+                    .hover(|e| e.bg(t.surface_hover))
+                    .child(icon(
+                        if ouverte { "chevron" } else { "chevronR" },
+                        12.,
+                        t.text_muted,
+                    ))
+                    .tooltip(tip(if ouverte {
+                        "Replier la section"
+                    } else {
+                        "Déplier la section"
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let k = cle_repli.clone();
+                        this.update_prefs(
+                            |p| {
+                                if !p.folded_sections.remove(&k) {
+                                    p.folded_sections.insert(k);
+                                }
+                            },
+                            cx,
+                        );
+                    }));
+                let badge = |txt: &'static str| {
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(RADIUS_SM)
+                        .bg(t.chrome)
+                        .border_1()
+                        .border_color(t.line)
+                        .text_size(TEXT_XS)
+                        .text_color(t.text_muted)
+                        .child(tr(txt))
+                };
+                let est_choisie = choisie.as_deref() == Some(l.id.as_str());
+                let ligne_id = l.id.clone();
+                let titre = div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(W_STRONG)
+                    .when(!l.sous, |d| d.text_size(TEXT_LG))
+                    .child(if edit {
                         bare_box(s, k("desc"), &l.description, "Section", t)
                     } else {
                         l.description.clone().into_any_element()
-                    }),
-                )));
+                    });
+                d = d.child(
+                    base.pt(px(if l.sous { 2. } else { 8. }))
+                        .when(est_choisie, |d| d.bg(t.chrome))
+                        .when(edit, |d| {
+                            d.on_mouse_down(
+                                gpui_kit::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.bill_section_choisir(id, Some(ligne_id.clone()), cx)
+                                }),
+                            )
+                        })
+                        .child(grip)
+                        .child(chevron)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pl(retrait)
+                                .pr(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(titre)
+                                .when(l.option, |d| d.child(badge("Optional section")))
+                                .when(l.total_seul, |d| d.child(badge("Total only")))
+                                .when(l.discount > 0, |d| {
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(TEXT_XS)
+                                            .text_color(t.text_muted)
+                                            .child(format!("− {}", b::pct_text(l.discount))),
+                                    )
+                                }),
+                        )
+                        .when(!l.sans_sous_total, |d| {
+                            d.child(cell(
+                                cols[5],
+                                div()
+                                    .font_weight(W_STRONG)
+                                    .child(crate::format::money_cents(
+                                        rf::sous_total(lines, i),
+                                        &cur,
+                                    )),
+                            ))
+                        }),
+                );
+                if let Some(x) = descriptif(s, 30.) {
+                    d = d.child(x);
+                }
             }
             LineKind::Note => {
-                d = d.child(base.child(grip).child(cell(
-                    FILL,
-                    div().text_color(t.text_muted).w_full().child(if edit {
-                        bare_box(s, k("desc"), &l.description, "Note", t)
-                    } else {
-                        l.description.clone().into_any_element()
-                    }),
-                )));
+                d = d.child(
+                    base.child(grip).child(cell(
+                        FILL,
+                        div()
+                            .pl(retrait)
+                            .text_color(t.text_muted)
+                            .w_full()
+                            .child(if edit {
+                                bare_box(s, k("desc"), &l.description, "Note", t)
+                            } else {
+                                l.description.clone().into_any_element()
+                            }),
+                    )),
+                );
             }
             _ => {
                 let unit_label = crate::i18n::tr_owned(l.unit.label());
@@ -1784,16 +2064,53 @@ fn lines_table(
                         div().child(v).into_any_element()
                     }
                 };
+                // D-66 : le code de l'activité, à côté de son nom.
+                let code = match &l.kind {
+                    LineKind::Activity(a) => cat
+                        .fiche(a)
+                        .map(|f| f.code.clone())
+                        .filter(|c| !c.is_empty()),
+                    _ => None,
+                };
+                let total: AnyElement = if l.offert {
+                    div()
+                        .font_weight(W_MEDIUM)
+                        .text_color(t.primary)
+                        .child(tr("Free line"))
+                        .into_any_element()
+                } else {
+                    div()
+                        .font_weight(W_MEDIUM)
+                        .child(crate::format::money_cents(l.amount(), &cur))
+                        .into_any_element()
+                };
                 d = d.child(
-                    base.child(grip)
+                    base.when(gris, |d| d.text_color(t.text_muted))
+                        .child(grip)
                         .child(
                             cell(
                                 cols[0],
-                                div().w_full().whitespace_normal().child(if edit {
-                                    bare_box(s, k("desc"), &l.description, "Description", t)
-                                } else {
-                                    l.description.clone().into_any_element()
-                                }),
+                                div()
+                                    .w_full()
+                                    .pl(retrait)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .whitespace_normal()
+                                    .child(div().flex_1().min_w_0().child(if edit {
+                                        bare_box(s, k("desc"), &l.description, "Description", t)
+                                    } else {
+                                        l.description.clone().into_any_element()
+                                    }))
+                                    .when_some(code, |d, c| {
+                                        d.child(
+                                            div()
+                                                .flex_none()
+                                                .text_size(TEXT_XS)
+                                                .text_color(t.text_faint)
+                                                .child(c),
+                                        )
+                                    }),
                             )
                             .whitespace_normal(),
                         )
@@ -1815,23 +2132,36 @@ fn lines_table(
                                 "—",
                             ),
                         ))
-                        .child(cell(
-                            cols[5],
-                            div()
-                                .font_weight(W_MEDIUM)
-                                .child(crate::format::money_cents(l.amount(), &cur)),
-                        )),
+                        .child(cell(cols[5], total)),
                 );
+                if let Some(x) = descriptif(s, 24.) {
+                    d = d.child(x);
+                }
             }
         }
     }
     if edit {
         let open = s.billing.ui.menu == Some(Menu::AddLine(id));
+        let ajout = |idk: &str, ico: &'static str, txt: &'static str, what: &'static str| {
+            button(
+                SharedString::from(format!("bl-{idk}-{key}")),
+                t,
+                BtnKind::Ghost,
+                true,
+            )
+            .child(icon(ico, 14., t.text_muted))
+            .child(tr(txt))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.bill_add_line(id, what.to_owned(), cx)
+            }))
+        };
         d = d.child(
             div()
                 .relative()
                 .pt(px(8.))
                 .flex()
+                .gap(px(4.))
                 .child(
                     button(
                         SharedString::from(format!("bl-add-{key}")),
@@ -1847,6 +2177,9 @@ fn lines_table(
                     }))
                     .test_support(),
                 )
+                .child(ajout("sec", "heading", "Section", "section"))
+                .child(ajout("ssec", "heading", "Sub-section", "sous-section"))
+                .child(ajout("txt", "text", "Text line", "text"))
                 .when(open, |d| d.child(add_menu(s, id, t, cx))),
         );
     }
@@ -2001,9 +2334,233 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> A
     popup_below_left(drop_in(m.test_support()), CONTROL_SM).into_any_element()
 }
 
-fn totals_block(s: &Session, lines: &[Line], deposit: Option<u32>, t: &Tokens) -> Div {
+/// Reelin (maquette « DevisEditeur2 », 19/12/2026) : le panneau d'une section du devis.
+fn panneau_section(
+    s: &Session,
+    id: DocId,
+    lines: &[Line],
+    i: usize,
+    t: &Tokens,
+    cx: &mut Context<CleisApp>,
+) -> Div {
+    let l = &lines[i];
     let cur = b::settings(s).currency;
-    let tt = totals(lines);
+    let k = |f: &str| format!("q.{id}.l.{i}.{f}");
+    let bascule = |idk: &'static str,
+                   txt: &'static str,
+                   astuce: &'static str,
+                   on: bool,
+                   f: fn(&mut Line),
+                   cx: &mut Context<CleisApp>| {
+        div()
+            .id(SharedString::from(format!("bsec-{idk}")))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .cursor_pointer()
+            .child(tr(txt))
+            .child(switch(SharedString::from(format!("bsec-{idk}-s")), t, on))
+            .tooltip(tip(astuce))
+            .on_click(cx.listener(move |this, _, _, cx| this.bill_line_set(id, i, f, cx)))
+            .test_support()
+    };
+    let montrer = segmented(
+        "bsec-montrer",
+        t,
+        &["The detail", "Total only"],
+        l.total_seul as usize,
+    );
+    let catalogue = (!l.origine.is_empty())
+        .then(|| {
+            crate::catalogue::catalogue(s)
+                .dossier(&l.origine)
+                .map(|d| d.nom.clone())
+        })
+        .flatten();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .font_weight(W_MEDIUM)
+                .child(icon("heading", 14., t.text_muted))
+                .child(div().flex_1().min_w_0().truncate().child(format!(
+                    "{} « {} »",
+                    tr(if l.sous { "Sub-section" } else { "Section" }),
+                    l.description
+                )))
+                .child(
+                    div()
+                        .id("bsec-fermer")
+                        .cursor_pointer()
+                        .rounded(RADIUS_SM)
+                        .hover(|e| e.bg(t.surface_hover))
+                        .child(icon("x", 14., t.text_muted))
+                        .tooltip(tip("Fermer"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bill_section_choisir(id, None, cx)
+                        })),
+                ),
+        )
+        .child(field(
+            t,
+            "Shown to the client",
+            div()
+                .id("bsec-montrer-zone")
+                .child(montrer)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.bill_line_set(id, i, |l| l.total_seul = !l.total_seul, cx)
+                })),
+        ))
+        .child(field(
+            t,
+            "Description",
+            div()
+                .border_1()
+                .border_color(t.line_strong)
+                .rounded(RADIUS_MD)
+                .px(px(6.))
+                .py(px(4.))
+                .child(bare_box(
+                    s,
+                    k("texte"),
+                    &l.texte,
+                    "Printed under the title",
+                    t,
+                )),
+        ))
+        .child(bascule(
+            "sous-total",
+            "Subtotal",
+            "Le sous-total de la section, imprimé à droite de son titre",
+            !l.sans_sous_total,
+            |l| l.sans_sous_total = !l.sans_sous_total,
+            cx,
+        ))
+        .child(bascule(
+            "option",
+            "Optional, not in the total",
+            "Le client voit la section et son prix, hors du total du devis",
+            l.option,
+            |l| l.option = !l.option,
+            cx,
+        ))
+        .child(bascule(
+            "saut",
+            "Page break before",
+            "La section commence une nouvelle page du PDF",
+            l.saut,
+            |l| l.saut = !l.saut,
+            cx,
+        ))
+        .child(bascule(
+            "sous",
+            "Sub-section",
+            "Un titre de second niveau, dans la section qui la précède",
+            l.sous,
+            |l| l.sous = !l.sous,
+            cx,
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(tr("Discount on the section"))
+                .child(div().w(px(70.)).child(field_box(
+                    s,
+                    k("discount"),
+                    &if l.discount > 0 {
+                        b::pct_text(l.discount)
+                    } else {
+                        String::new()
+                    },
+                    "—",
+                    t,
+                    true,
+                ))),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_color(t.text_muted)
+                .child(tr("Subtotal"))
+                .child(
+                    div()
+                        .text_color(t.text)
+                        .font_weight(W_MEDIUM)
+                        .child(crate::format::money_cents(rf::sous_total(lines, i), &cur)),
+                ),
+        )
+        .when_some(catalogue, |d, c| {
+            d.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_color(t.text_muted)
+                    .child(tr("Catalogue folder"))
+                    .child(div().text_color(t.text).child(c)),
+            )
+        })
+        .child(div().h(px(1.)).bg(t.line))
+        .child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(
+                    button("bsec-up", t, BtnKind::Ghost, true)
+                        .child(icon("arrowU", 14., t.text_muted))
+                        .tooltip(tip("Monter, avec ses lignes (Alt+↑)"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if i > 0 {
+                                this.bill_line_move_to(id, i, i - 1, cx);
+                            }
+                        })),
+                )
+                .child(
+                    button("bsec-down", t, BtnKind::Ghost, true)
+                        .child(icon("arrowD", 14., t.text_muted))
+                        .tooltip(tip("Descendre, avec ses lignes (Alt+↓)"))
+                        .on_click({
+                            let fin = rf::fin_section(lines, i);
+                            let n = lines.len();
+                            cx.listener(move |this, _, _, cx| {
+                                if fin < n {
+                                    this.bill_line_move_to(id, i, fin, cx);
+                                }
+                            })
+                        }),
+                )
+                .child(div().flex_1())
+                .child(
+                    button("bsec-del", t, BtnKind::Ghost, true)
+                        .child(icon("trash", 14., t.danger_text))
+                        .tooltip(tip("Supprimer le titre ; ses lignes restent"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bill_section_choisir(id, None, cx);
+                            this.bill_line_delete(id, i, cx)
+                        })),
+                ),
+        )
+}
+
+/// `remise` : la remise commerciale du devis, et la clé de sa case quand elle se modifie.
+fn totals_block(
+    s: &Session,
+    lines: &[Line],
+    deposit: Option<u32>,
+    remise: (u32, Option<String>),
+    t: &Tokens,
+) -> Div {
+    let cur = b::settings(s).currency;
+    let tt = totals_remise(lines, remise.0);
     let row = |l: String, v: String| {
         div()
             .flex()
@@ -2015,8 +2572,53 @@ fn totals_block(s: &Session, lines: &[Line], deposit: Option<u32>, t: &Tokens) -
     };
     let mut d = div().w(px(300.)).flex().flex_col().gap(px(6.)).child(row(
         tr("Total excl. VAT").to_owned(),
-        crate::format::money_cents(tt.excl, &cur),
+        crate::format::money_cents(tt.excl + tt.remise, &cur),
     ));
+    // Reelin (maquette « DevisEditeur2 ») : la remise commerciale, modifiable dans le devis.
+    match &remise.1 {
+        Some(cle) => {
+            d = d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .text_color(t.text_muted)
+                    .child(tr("Discount on the quote"))
+                    .child(div().w(px(56.)).child(field_box(
+                        s,
+                        cle.clone(),
+                        &if remise.0 > 0 {
+                            b::pct_text(remise.0)
+                        } else {
+                            String::new()
+                        },
+                        "—",
+                        t,
+                        true,
+                    )))
+                    .child(div().flex_1())
+                    .child(div().text_color(t.text).child(if tt.remise != 0 {
+                        format!("− {}", crate::format::money_cents(tt.remise, &cur))
+                    } else {
+                        String::new()
+                    })),
+            );
+        }
+        None if tt.remise != 0 => {
+            d = d.child(row(
+                format!("{} {}", tr("Discount on the quote"), b::pct_text(remise.0)),
+                format!("− {}", crate::format::money_cents(tt.remise, &cur)),
+            ));
+        }
+        None => {}
+    }
+    if tt.remise != 0 {
+        d = d.child(row(
+            tr("Total excl. VAT after discount").to_owned(),
+            crate::format::money_cents(tt.excl, &cur),
+        ));
+    }
     for (r, _, v) in &tt.vat {
         d = d.child(row(
             format!("{} {}", tr("VAT"), b::pct_text(*r)),
@@ -2034,6 +2636,21 @@ fn totals_block(s: &Session, lines: &[Line], deposit: Option<u32>, t: &Tokens) -
             .child(crate::format::money_cents(tt.incl, &cur))
             .test_support(),
     );
+    if tt.options != 0 {
+        d = d.child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(TEXT_SM)
+                .text_color(t.text_muted)
+                .child(tr("Options not included"))
+                .child(format!(
+                    "{} {}",
+                    crate::format::money_cents(tt.options, &cur),
+                    tr("excl. VAT")
+                )),
+        );
+    }
     if let Some(p) = deposit.filter(|p| *p > 0) {
         d = d.child(
             div()
@@ -2606,13 +3223,44 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                 .child(contact)
                 .child(project),
         )
-        .child(lines_table(s, id, &q.lines, "q", edit, t, cx))
         .child(
+            // Reelin (maquette « DevisEditeur2 ») : l'objet et l'introduction, imprimés sous
+            // le client.
             div()
                 .flex()
-                .justify_end()
-                .child(totals_block(s, &q.lines, Some(q.deposit), t)),
+                .flex_col()
+                .gap(px(6.))
+                .child(label("Quote subject"))
+                .child(div().font_weight(W_MEDIUM).child(if edit {
+                    field_box(s, k("objet"), &q.objet, "Subject of the quote", t, false)
+                } else {
+                    div().child(q.objet.clone()).into_any_element()
+                }))
+                .child(if edit {
+                    field_box(
+                        s,
+                        k("introduction"),
+                        &q.introduction,
+                        "Introduction, printed under the subject",
+                        t,
+                        false,
+                    )
+                } else {
+                    div()
+                        .text_color(t.text_muted)
+                        .whitespace_normal()
+                        .child(q.introduction.clone())
+                        .into_any_element()
+                }),
         )
+        .child(lines_table(s, id, &q.lines, "q", edit, t, cx))
+        .child(div().flex().justify_end().child(totals_block(
+            s,
+            &q.lines,
+            Some(q.deposit),
+            (q.remise, edit.then(|| k("remise"))),
+            t,
+        )))
         .child(
             div()
                 .flex()
@@ -2730,6 +3378,19 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
                     cx,
                 ))
         });
+    // Reelin (maquette « DevisEditeur2 ») : une section choisie ouvre son panneau à la place.
+    let section_ouverte = s
+        .billing
+        .ui
+        .section
+        .as_ref()
+        .filter(|(d, _)| *d == id && edit)
+        .and_then(|(_, l)| q.lines.iter().position(|x| &x.id == l))
+        .filter(|&i| q.lines[i].kind == LineKind::Section);
+    let side = match section_ouverte {
+        Some(i) => div().child(panneau_section(s, id, &q.lines, i, t, cx)),
+        None => side,
+    };
     // Aperçu seul : la page au centre, plus grande ; côte à côte : le devis et sa page.
     if s.billing.ui.preview {
         return div()
@@ -3177,7 +3838,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisAp
                         mentions(s, id, i.operation, i.vat_on_debits, true, div(), t, cx)
                             .w(px(320.)),
                     )
-                    .child(totals_block(s, &i.lines, None, t)),
+                    .child(totals_block(s, &i.lines, None, (0, None), t)),
             );
         return body;
     }
@@ -3388,7 +4049,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisAp
             div()
                 .flex()
                 .justify_end()
-                .child(totals_block(s, &i.lines, None, t)),
+                .child(totals_block(s, &i.lines, None, (0, None), t)),
         );
     if !i.payments.is_empty() {
         let mut pays = card(t).child(card_head("binv-pays", t, "euro", "Payments", None));

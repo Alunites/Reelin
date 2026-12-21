@@ -544,6 +544,13 @@ fn exemple(
             siren: "SIREN".into(),
             vat_number: "Numéro de TVA".into(),
             iban: "IBAN".into(),
+            remise: "Remise commerciale".into(),
+            apres_remise: "Total HT après remise".into(),
+            options: "Options non comprises".into(),
+            offert: "Offert".into(),
+            sous_total: "Sous-total".into(),
+            en_option: "en option".into(),
+            excl_court: "HT".into(),
         },
         notes: "",
         mentions: vec![],
@@ -575,6 +582,9 @@ fn exemple(
             emetteur: "Émetteur".into(),
             cgv_titre: "Conditions générales de vente".into(),
         }),
+        remise: 0,
+        objet: "",
+        introduction: "",
     };
     let (pages, images) = reelin_docs::facture::pages(&p);
     reelin_socle::screens::bill_apercu::page(

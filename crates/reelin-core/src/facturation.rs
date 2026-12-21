@@ -423,6 +423,210 @@ pub struct Line {
     /// faite à la main, ou devis d'avant (rangement par le nom).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub origine: String,
+    /// Reelin (maquette « DevisEditeur2 », 19/12/2026) : le descriptif imprimé sous la ligne,
+    /// ou sous le titre d'une section.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub texte: String,
+    /// Section : sous-section (second niveau, dans la section qui la précède).
+    #[serde(skip_serializing_if = "non")]
+    pub sous: bool,
+    /// Ligne offerte : son prix est imprimé, son montant est nul.
+    #[serde(skip_serializing_if = "non")]
+    pub offert: bool,
+    /// Section en option : ses lignes ne comptent pas dans le total.
+    #[serde(skip_serializing_if = "non")]
+    pub option: bool,
+    /// Section : un saut de page avant elle.
+    #[serde(skip_serializing_if = "non")]
+    pub saut: bool,
+    /// Section : le client ne voit que son titre, son descriptif et son sous-total.
+    #[serde(skip_serializing_if = "non")]
+    pub total_seul: bool,
+    /// Section : pas de sous-total.
+    #[serde(skip_serializing_if = "non")]
+    pub sans_sous_total: bool,
+}
+
+fn non(b: &bool) -> bool {
+    !*b
+}
+
+fn zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// La fin (exclue) du bloc de la section `i` : ses lignes, et ses sous-sections pour une
+/// section. Pour une ligne qui n'est pas une section : `i + 1`.
+pub fn fin_section(lignes: &[Line], i: usize) -> usize {
+    let Some(l) = lignes.get(i) else {
+        return i;
+    };
+    if l.kind != LineKind::Section {
+        return i + 1;
+    }
+    let mut j = i + 1;
+    while j < lignes.len() {
+        let x = &lignes[j];
+        if x.kind == LineKind::Section && (!x.sous || l.sous) {
+            break;
+        }
+        j += 1;
+    }
+    j
+}
+
+/// La section (ou sous-section) qui contient la ligne `i`, s'il y en a une.
+pub fn section_de(lignes: &[Line], i: usize) -> Option<usize> {
+    (0..i)
+        .rev()
+        .find(|&k| lignes[k].kind == LineKind::Section && fin_section(lignes, k) > i)
+}
+
+/// Déplace la ligne `from` vers la place de la ligne `to` (glisser-déposer, Alt+↑ / Alt+↓) et
+/// rend sa nouvelle place. Une section emmène ses lignes et ses sous-sections, et se pose avant
+/// ou après le bloc de même niveau visé, jamais au milieu (elle prendrait les lignes d'une autre
+/// section). Viser son propre bloc ne fait rien.
+pub fn deplacer(lignes: &mut Vec<Line>, from: usize, to: usize) -> usize {
+    if from >= lignes.len() || to >= lignes.len() {
+        return from;
+    }
+    let fin = fin_section(lignes, from);
+    if to >= from && to < fin {
+        return from;
+    }
+    let tete = &lignes[from];
+    let mut t = to;
+    if tete.kind == LineKind::Section {
+        let sous = tete.sous;
+        let k = (0..=t).rev().find(|&k| {
+            let x = &lignes[k];
+            x.kind == LineKind::Section && (x.sous == sous || !x.sous) && fin_section(lignes, k) > t
+        });
+        if let Some(k) = k.filter(|&k| !lignes[k].sous || sous) {
+            // Le bloc visé, du même niveau (une sous-section ne sort pas de sa section en visant
+            // le titre de celle-ci : elle se pose juste après lui).
+            if lignes[k].sous == sous {
+                t = if to > from {
+                    fin_section(lignes, k) - 1
+                } else {
+                    k
+                };
+            } else if to < from {
+                t = k + 1;
+            }
+        }
+    }
+    let n = fin - from;
+    let bloc: Vec<Line> = lignes.drain(from..fin).collect();
+    let pos = if t > from { t + 1 - n } else { t };
+    let pos = pos.min(lignes.len());
+    lignes.splice(pos..pos, bloc);
+    pos
+}
+
+/// Les lignes telles qu'elles comptent : sans les sections en option (ni leurs lignes), avec la
+/// remise de chaque section puis la remise commerciale du document (`remise`, points de base)
+/// en lignes négatives, une par taux de TVA. `libelle` nomme la remise commerciale ; celle
+/// d'une section porte le nom de la section. Les totaux, le PDF et le Factur-X partent de là.
+pub fn effectives(lignes: &[Line], remise: u32, libelle: &str) -> Vec<Line> {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < lignes.len() {
+        let l = &lignes[i];
+        if l.kind == LineKind::Section {
+            let fin = fin_section(lignes, i);
+            if l.option {
+                i = fin;
+                continue;
+            }
+            let mut bloc = vec![Line {
+                discount: 0,
+                ..l.clone()
+            }];
+            bloc.extend(effectives(&lignes[i + 1..fin], 0, libelle));
+            let remise_section = l.discount.min(10_000);
+            let lignes_remise = remise_par_taux(&bloc, remise_section, &l.description);
+            out.extend(bloc);
+            out.extend(lignes_remise);
+            i = fin;
+        } else {
+            out.push(l.clone());
+            i += 1;
+        }
+    }
+    let r = remise_par_taux(&out, remise.min(10_000), libelle);
+    out.extend(r);
+    out
+}
+
+/// Une remise de `bp` sur `lignes`, en lignes négatives, une par taux.
+fn remise_par_taux(lignes: &[Line], bp: u32, libelle: &str) -> Vec<Line> {
+    if bp == 0 {
+        return vec![];
+    }
+    let mut par_taux: BTreeMap<u32, i64> = BTreeMap::new();
+    for l in lignes {
+        *par_taux.entry(l.vat).or_default() += l.amount();
+    }
+    par_taux
+        .into_iter()
+        .filter(|(_, base)| *base != 0)
+        .map(|(taux, base)| Line {
+            id: format!("remise-{taux}"),
+            kind: LineKind::Text,
+            description: libelle.to_owned(),
+            unit: Unit::Flat,
+            qty: 1000,
+            price: -arrondi(base as i128 * bp as i128, 10_000),
+            vat: taux,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// « 5 % », « 2,5 % » : un taux en points de base, à la française.
+pub fn pct_fr(bp: u32) -> String {
+    if bp.is_multiple_of(100) {
+        format!("{} %", bp / 100)
+    } else {
+        format!(
+            "{},{} %",
+            bp / 100,
+            format!("{:02}", bp % 100).trim_end_matches('0')
+        )
+    }
+}
+
+/// `n / d` arrondi au plus proche (moitiés vers le haut en valeur absolue).
+fn arrondi(n: i128, d: i128) -> i64 {
+    let q = (n.abs() + d / 2) / d;
+    (if n < 0 { -q } else { q }) as i64
+}
+
+/// Le sous-total de la section `i` : ses lignes, ses sous-sections (sans celles en option) et sa
+/// remise ; une section en option a aussi le sien.
+pub fn sous_total(lignes: &[Line], i: usize) -> i64 {
+    let fin = fin_section(lignes, i);
+    let mut bloc = lignes[i..fin].to_vec();
+    if let Some(t) = bloc.first_mut() {
+        t.option = false;
+    }
+    effectives(&bloc, 0, "").iter().map(Line::amount).sum()
+}
+
+/// Le total hors taxes des sections en option, non compris dans le document.
+pub fn total_options(lignes: &[Line]) -> i64 {
+    let mut total = 0;
+    let mut i = 0;
+    while i < lignes.len() {
+        if lignes[i].kind == LineKind::Section && lignes[i].option {
+            total += sous_total(lignes, i);
+            i = fin_section(lignes, i);
+        } else {
+            i += 1;
+        }
+    }
+    total
 }
 
 /// D-65 : range une ligne d'activité dans un devis. `section` : le dossier du catalogue de
@@ -470,10 +674,12 @@ pub fn ranger_activite(lignes: &mut Vec<Line>, ligne: Line, section: Option<(&st
 
 impl Line {
     pub fn amount(&self) -> i64 {
-        if matches!(self.kind, LineKind::Section | LineKind::Note) {
+        if matches!(self.kind, LineKind::Section | LineKind::Note) || self.offert {
             return 0;
         }
-        let gross = (self.price as i128 * self.qty as i128 + 500) / 1000;
+        // 19/12/2026 : arrondi au plus proche aussi pour une ligne négative (« + 500 » puis la
+        // division vers zéro donnait un centime de moins : − 280,00 comptait − 279,99).
+        let gross = arrondi(self.price as i128 * self.qty as i128, 1000) as i128;
         let net = gross * (10_000 - self.discount.min(10_000) as i128) / 10_000;
         net as i64
     }
@@ -493,6 +699,10 @@ pub struct Totals {
     pub excl: i64,
     pub vat: Vec<(u32, i64, i64)>,
     pub incl: i64,
+    /// Reelin : la remise commerciale du document (montant positif), comprise dans `excl`.
+    pub remise: i64,
+    /// Reelin : les sections en option, hors total.
+    pub options: i64,
 }
 
 impl Totals {
@@ -502,6 +712,15 @@ impl Totals {
 }
 
 pub fn totals(lines: &[Line]) -> Totals {
+    totals_remise(lines, 0)
+}
+
+/// Les totaux avec la remise commerciale du document (`remise`, points de base).
+pub fn totals_remise(lines: &[Line], remise: u32) -> Totals {
+    let options = total_options(lines);
+    let avant: Vec<Line> = effectives(lines, 0, "");
+    let lines = &effectives(lines, remise, "")[..];
+    let brut: i64 = avant.iter().map(Line::amount).sum();
     let mut by_rate: BTreeMap<u32, i64> = BTreeMap::new();
     for l in lines {
         let a = l.amount();
@@ -522,7 +741,14 @@ pub fn totals(lines: &[Line]) -> Totals {
         })
         .collect();
     let incl = excl + vat.iter().map(|(_, _, v)| v).sum::<i64>();
-    Totals { excl, vat, incl }
+    let remise = brut - excl;
+    Totals {
+        excl,
+        vat,
+        incl,
+        remise,
+        options,
+    }
 }
 
 /// The client as a document prints it, kept when it is issued.
@@ -604,6 +830,15 @@ pub struct Quote {
     pub vat_on_debits: bool,
     pub payment: String,
     pub notes: String,
+    /// Reelin (maquette « DevisEditeur2 », 19/12/2026) : l'objet du devis, imprimé sous le
+    /// client, et son introduction.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub objet: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub introduction: String,
+    /// La remise commerciale sur tout le devis, en points de base (500 : 5 %).
+    #[serde(skip_serializing_if = "zero")]
+    pub remise: u32,
     /// The invoices made from it.
     pub invoices: Vec<DocId>,
     pub created: Timestamp,
@@ -612,7 +847,7 @@ pub struct Quote {
 
 impl Quote {
     pub fn totals(&self) -> Totals {
-        totals(&self.lines)
+        totals_remise(&self.lines, self.remise)
     }
     /// Minutes sold per activity.
     pub fn sold(&self, minutes_a_day: i64) -> BTreeMap<String, i64> {
@@ -1154,18 +1389,23 @@ pub fn deposit_lines(q: &Quote, pct: u32, label: &str) -> Vec<Line> {
             price: (*base as i128 * pct as i128 / 100) as i64,
             discount: 0,
             vat: *rate,
-            origine: String::new(),
+            ..Default::default()
         });
     }
     out
 }
 
 /// The balance of a quote: its lines, less what was already invoiced on it (one line per rate).
+/// Reelin (19/12/2026) : sans les sections en option ; les remises des sections et la remise
+/// commerciale du devis deviennent des lignes (`effectives`), nommées « Remise commerciale ».
 pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> {
-    let mut out: Vec<Line> = q
-        .lines
-        .iter()
-        .cloned()
+    let libelle = if q.remise > 0 {
+        format!("Remise commerciale {}", pct_fr(q.remise))
+    } else {
+        String::new()
+    };
+    let mut out: Vec<Line> = effectives(&q.lines, q.remise, &libelle)
+        .into_iter()
         .map(|mut l| {
             l.id = uid();
             l
@@ -1188,7 +1428,7 @@ pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> 
                 price: -base,
                 discount: 0,
                 vat: rate,
-                origine: String::new(),
+                ..Default::default()
             });
         }
     }
@@ -1384,13 +1624,19 @@ pub fn cii_xml_of(inv: &Invoice, s: &Settings, deposit_credited: bool) -> String
     }
     x.push_str("</rsm:ExchangedDocument>\n<rsm:SupplyChainTradeTransaction>\n");
     let mut n = 0;
-    for l in inv
-        .lines
+    // Reelin (19/12/2026) : les lignes telles qu'elles comptent (sans les options, remises des
+    // sections en lignes négatives) ; une ligne offerte a un prix net nul.
+    let lignes = effectives(&inv.lines, 0, "Remise");
+    for l in lignes
         .iter()
         .filter(|l| !matches!(l.kind, LineKind::Section | LineKind::Note))
     {
         n += 1;
-        let net_price = l.price as i128 * (10_000 - l.discount.min(10_000) as i128) / 10_000;
+        let net_price = if l.offert {
+            0
+        } else {
+            l.price as i128 * (10_000 - l.discount.min(10_000) as i128) / 10_000
+        };
         let cat = if l.vat == 0 {
             if s.regime == Regime::Franchise {
                 "E"
@@ -1679,7 +1925,7 @@ mod tests {
             price,
             discount: 0,
             vat,
-            origine: String::new(),
+            ..Default::default()
         }
     }
 
@@ -1864,5 +2110,153 @@ mod tests {
         let mut bad = inv.clone();
         bad.client.siren.clear();
         assert!(!checks(&bad, &s, true)[1].ok);
+    }
+}
+
+/// Reelin (maquette « DevisEditeur2 », 19/12/2026) : sections, sous-sections, ligne offerte,
+/// section en option, remise de section et remise commerciale.
+#[cfg(test)]
+mod tests_devis_editeur {
+    use super::*;
+
+    fn section(nom: &str, sous: bool) -> Line {
+        Line {
+            id: nom.into(),
+            kind: LineKind::Section,
+            description: nom.into(),
+            sous,
+            ..Default::default()
+        }
+    }
+    fn ligne(nom: &str, qty: i64, prix: i64) -> Line {
+        Line {
+            id: nom.into(),
+            kind: LineKind::Text,
+            description: nom.into(),
+            unit: Unit::Day,
+            qty: qty * 1000,
+            price: prix * 100,
+            vat: 2000,
+            ..Default::default()
+        }
+    }
+
+    fn devis() -> Vec<Line> {
+        vec![
+            section("Préparation", false),
+            ligne("Chef de projet", 1, 570),
+            ligne("Repérages", 1, 570),
+            section("Tournage", false),
+            section("Équipe", true),
+            ligne("Réalisateur", 2, 950),
+            ligne("Chef opérateur", 2, 750),
+            Line {
+                offert: true,
+                ..ligne("Photographe", 1, 400)
+            },
+            section("Matériel", true),
+            ligne("Caméra", 2, 650),
+            Line {
+                discount: 2000,
+                ..ligne("Lumière", 2, 280)
+            },
+            section("Post-production", false),
+            ligne("Montage", 4, 550),
+            ligne("Étalonnage", 1, 600),
+            Line {
+                option: true,
+                ..section("Options", false)
+            },
+            Line {
+                unit: Unit::Flat,
+                ..ligne("Version anglaise", 1, 1200)
+            },
+        ]
+    }
+
+    #[test]
+    fn blocs_et_sous_totaux() {
+        let l = devis();
+        assert_eq!(fin_section(&l, 0), 3);
+        assert_eq!(fin_section(&l, 3), 11);
+        assert_eq!(fin_section(&l, 4), 8);
+        assert_eq!(section_de(&l, 6), Some(4));
+        assert_eq!(section_de(&l, 0), None);
+        assert_eq!(sous_total(&l, 0), 114_000);
+        assert_eq!(sous_total(&l, 4), 340_000);
+        assert_eq!(sous_total(&l, 8), 174_800);
+        assert_eq!(sous_total(&l, 3), 514_800);
+        assert_eq!(sous_total(&l, 14), 120_000);
+    }
+
+    #[test]
+    fn totaux_de_la_maquette() {
+        let l = devis();
+        let t = totals_remise(&l, 500);
+        // (La maquette comptait 3 100 pour la post-production ; ses deux lignes font 2 800.)
+        assert_eq!(t.excl + t.remise, 908_800);
+        assert_eq!(t.remise, 45_440);
+        assert_eq!(t.excl, 863_360);
+        assert_eq!(t.vat, vec![(2000, 863_360, 172_672)]);
+        assert_eq!(t.incl, 1_036_032);
+        assert_eq!(t.options, 120_000);
+        // Sans remise, l'option reste hors total.
+        assert_eq!(totals(&l).excl, 908_800);
+    }
+
+    #[test]
+    fn remise_de_section_et_solde() {
+        let mut l = devis();
+        l[11].discount = 1000; // Post-production − 10 %.
+        assert_eq!(sous_total(&l, 11), 280_000 - 28_000);
+        let q = Quote {
+            lines: l,
+            remise: 500,
+            ..Default::default()
+        };
+        let solde = balance_lines(&q, &[], "Déjà facturé");
+        assert!(!solde.iter().any(|x| x.description == "Version anglaise"));
+        assert!(
+            solde
+                .iter()
+                .any(|x| x.description == "Remise commerciale 5 %")
+        );
+        assert_eq!(totals(&solde).excl, q.totals().excl);
+        assert_eq!(pct_fr(250), "2,5 %");
+    }
+
+    fn noms(l: &[Line]) -> Vec<&str> {
+        l.iter().map(|x| x.description.as_str()).collect()
+    }
+
+    #[test]
+    fn une_section_emmene_ses_lignes() {
+        // Post-production (11..14) glissée sur une ligne de Tournage : elle passe avant Tournage.
+        let mut l = devis();
+        let pos = deplacer(&mut l, 11, 6);
+        assert_eq!(pos, 3);
+        assert_eq!(noms(&l)[3..6], ["Post-production", "Montage", "Étalonnage"]);
+        assert_eq!(l[6].description, "Tournage");
+        // Préparation glissée sur Étalonnage (après Tournage) : elle se pose après Tournage.
+        let mut l = devis();
+        let pos = deplacer(&mut l, 0, 9);
+        assert_eq!(
+            noms(&l)[pos..pos + 3],
+            ["Préparation", "Chef de projet", "Repérages"]
+        );
+        assert_eq!(l[pos - 1].description, "Lumière");
+        // Une ligne seule se déplace comme avant.
+        let mut l = devis();
+        assert_eq!(deplacer(&mut l, 1, 2), 2);
+        assert_eq!(noms(&l)[1..3], ["Repérages", "Chef de projet"]);
+        // Une sous-section reste dans sa section.
+        let mut l = devis();
+        let pos = deplacer(&mut l, 8, 4);
+        assert_eq!(pos, 4);
+        assert_eq!(noms(&l)[3..6], ["Tournage", "Matériel", "Caméra"]);
+        // Viser son propre bloc ne fait rien.
+        let mut l = devis();
+        assert_eq!(deplacer(&mut l, 3, 6), 3);
+        assert_eq!(l, devis());
     }
 }

@@ -4403,7 +4403,7 @@ pub fn billing(s: &mut crate::app::Session) {
         price,
         discount: 0,
         vat,
-        origine: String::new(),
+        ..Default::default()
     };
     let section = |name: &str| Line {
         id: uid(),
@@ -4483,9 +4483,9 @@ pub fn billing(s: &mut crate::app::Session) {
                 qty: 1000,
                 price: 45_000,
                 vat,
-                origine: String::new(),
                 id: uid(),
                 discount: 0,
+                ..Default::default()
             },
         ],
     );
@@ -4507,9 +4507,9 @@ pub fn billing(s: &mut crate::app::Session) {
                 qty: 1000,
                 price: 1_000,
                 vat,
-                origine: String::new(),
                 id: uid(),
                 discount: 0,
+                ..Default::default()
             },
         ],
     );
@@ -4531,9 +4531,9 @@ pub fn billing(s: &mut crate::app::Session) {
                 qty: 2000,
                 price: 9_000,
                 vat,
-                origine: String::new(),
                 id: uid(),
                 discount: 0,
+                ..Default::default()
             },
         ],
     );
@@ -4571,9 +4571,9 @@ pub fn billing(s: &mut crate::app::Session) {
                 qty: 1000,
                 price: 10_000,
                 vat,
-                origine: String::new(),
                 id: uid(),
                 discount: 0,
+                ..Default::default()
             },
         ],
     );
@@ -4589,6 +4589,67 @@ pub fn billing(s: &mut crate::app::Session) {
             line("edit", "Montage (dépassement)", Unit::Day, 1.5, 55_000),
         ],
     );
+    // Reelin (maquette « DevisEditeur2 ») : un brouillon qui montre l'éditeur de devis
+    // (sous-sections, descriptifs, ligne offerte, options, remise commerciale).
+    let sous = |name: &str| Line {
+        sous: true,
+        ..section(name)
+    };
+    let _ = quote(
+        s,
+        44,
+        film,
+        bank,
+        QuoteStatus::Draft,
+        0,
+        vec![
+            Line {
+                texte: "Écriture, repérages et organisation du tournage.".into(),
+                ..section("Préparation")
+            },
+            line("pm", "Gestion de projet", Unit::Day, 1., 57_000),
+            line("pm", "Repérages", Unit::Day, 1., 57_000),
+            section("Tournage"),
+            sous("Équipe"),
+            Line {
+                texte: "Réalisation et direction d'acteurs sur les deux jours.".into(),
+                ..line("cam", "Réalisateur", Unit::Day, 2., 95_000)
+            },
+            line("cam", "Chef opérateur", Unit::Day, 2., 75_000),
+            Line {
+                offert: true,
+                ..line("cam", "Photographe de plateau", Unit::Day, 1., 40_000)
+            },
+            sous("Matériel"),
+            line("cam", "Caméra et optiques", Unit::Day, 2., 65_000),
+            Line {
+                saut: true,
+                ..section("Post-production")
+            },
+            line("edit", "Montage", Unit::Day, 4., 55_000),
+            line("edit", "Étalonnage", Unit::Day, 1., 60_000),
+            Line {
+                option: true,
+                texte: "Non comprises dans le total ; à confirmer à la signature.".into(),
+                ..section("Options")
+            },
+            line(
+                "motion",
+                "Version anglaise sous-titrée",
+                Unit::Flat,
+                1.,
+                120_000,
+            ),
+        ],
+    );
+    if let Some(q) = quotes.last_mut() {
+        q.title = "Film de marque, version longue".into();
+        q.objet = "Film de marque de 90 secondes et ses déclinaisons".into();
+        q.introduction = "Suite à notre rendez-vous, voici notre proposition pour le tournage \
+                          et la post-production du film."
+            .into();
+        q.remise = 500;
+    }
     for q in &quotes {
         let _ = crate::billing::write(s, q.clone());
     }

@@ -681,7 +681,10 @@ impl ReelinApp {
             }
             // Captures : le devis le plus long du jeu d'essai, avec son aperçu (maquette
             // « EditeurDevis »).
-            Some(m @ ("devis-ouvert" | "devis-cote" | "devis-apercu")) => {
+            Some(
+                m @ ("devis-ouvert" | "devis-cote" | "devis-apercu" | "devis-apercu2"
+                | "devis-section"),
+            ) => {
                 app.onglet = Onglet::Dossiers;
                 if let Some(c) = app.cleis.clone() {
                     c.update(cx, |a, cx| {
@@ -694,8 +697,18 @@ impl ReelinApp {
                         if let Some(id) = id {
                             a.bill_go(reelin_socle::screens::billing::View::Quote(id), cx);
                             if let Some(s) = a.session() {
-                                s.billing.ui.preview = m == "devis-apercu";
+                                s.billing.ui.preview = m.starts_with("devis-apercu");
+                                s.billing.ui.apercu_page = usize::from(m == "devis-apercu2");
                                 s.billing.ui.cote_a_cote = m == "devis-cote";
+                                if m == "devis-section" {
+                                    let l = reelin_socle::billing::quote(s, id).and_then(|q| {
+                                        q.lines
+                                            .iter()
+                                            .find(|l| l.description == "Tournage")
+                                            .map(|l| l.id.clone())
+                                    });
+                                    s.billing.ui.section = l.map(|l| (id, l));
+                                }
                             }
                         }
                     });

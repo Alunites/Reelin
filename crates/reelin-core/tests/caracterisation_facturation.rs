@@ -46,7 +46,7 @@ fn ligne(
         price,
         discount,
         vat,
-        origine: String::new(),
+        ..Default::default()
     }
 }
 
@@ -158,6 +158,9 @@ fn devis_type() -> Quote {
         vat_on_debits: false,
         payment: "30 jours".into(),
         notes: "Notes".into(),
+        objet: String::new(),
+        introduction: String::new(),
+        remise: 0,
         invoices: vec![u(200)],
         created: 1_799_000_000,
         updated: 1_800_000_100,

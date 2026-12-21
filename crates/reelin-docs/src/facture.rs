@@ -28,6 +28,11 @@ pub struct Printed<'a> {
     /// Reelin (maquette « PdfDevis », 19/12/2026) : l'habillage de la marque. Aucun : la mise en
     /// page d'avant (société en haut à gauche, sans logo ni pied de page).
     pub en_tete: Option<EnTete<'a>>,
+    /// Reelin (maquette « DevisEditeur2 ») : la remise commerciale du devis (points de base),
+    /// son objet et son introduction, imprimés sous le client. Facture : 0 et vides.
+    pub remise: u32,
+    pub objet: &'a str,
+    pub introduction: &'a str,
 }
 
 /// L'habillage d'un document : le logo et la mention de la marque en haut à gauche, sa couleur
@@ -66,6 +71,15 @@ pub struct Labels {
     pub siren: String,
     pub vat_number: String,
     pub iban: String,
+    /// « Remise commerciale », « Total HT après remise », « Options non comprises », « Offert »,
+    /// « Sous-total », « en option », « HT ».
+    pub remise: String,
+    pub apres_remise: String,
+    pub options: String,
+    pub offert: String,
+    pub sous_total: String,
+    pub en_option: String,
+    pub excl_court: String,
 }
 
 /// `attach`: the invoice, the settings and whether the invoice a credit note corrects was a
@@ -80,6 +94,18 @@ pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec
         xmp: xmp(&p.title, p.number),
     });
     d.finish(attachment)
+}
+
+/// Les lignes d'un descriptif (aucune s'il est vide).
+fn lignes_de(d: &Sheet, texte: &str, largeur: f32) -> Vec<String> {
+    if texte.trim().is_empty() {
+        return vec![];
+    }
+    texte
+        .trim()
+        .lines()
+        .flat_map(|p| d.wrap(false, 8.5, p, largeur))
+        .collect()
 }
 
 /// The pages of the document, as the PDF draws them: the preview of the quote editor
@@ -225,6 +251,25 @@ fn feuille(p: &Printed) -> Sheet {
     // montants à quatre chiffres (« 1 950,00 » barré en apparence).
     let cols = [LEFT, 265., 293., 333., 415., RIGHT];
     let mut y = ct.max(top) + 40.;
+    if !p.objet.trim().is_empty() {
+        for r in d.wrap(true, 11., p.objet.trim(), RIGHT - LEFT) {
+            d.text(true, 11., ink, LEFT, y, &r);
+            y += 15.;
+        }
+        y += 4.;
+    }
+    if !p.introduction.trim().is_empty() {
+        for para in p.introduction.trim().lines() {
+            for r in d.wrap(false, 9.5, para, RIGHT - LEFT) {
+                d.text(false, 9.5, ink, LEFT, y, &r);
+                y += 13.5;
+            }
+        }
+        y += 6.;
+    }
+    if !p.objet.trim().is_empty() || !p.introduction.trim().is_empty() {
+        y += 14.;
+    }
     let head = |d: &mut Sheet, y: f32| {
         d.fill(LEFT - 6., y - 12., RIGHT - LEFT + 12., 18., 0.94);
         d.text(true, 8.5, muted, cols[0], y, &p.labels.description);
@@ -236,46 +281,110 @@ fn feuille(p: &Printed) -> Sheet {
     };
     head(&mut d, y);
     y += 22.;
-    for l in p.lines {
-        let rows = d.wrap(
-            matches!(l.kind, LineKind::Section),
-            9.5,
-            &l.description,
-            cols[1] - cols[0] - 10.,
-        );
-        let h = 14. * rows.len().max(1) as f32 + 4.;
-        if y + h > Sheet::H - if p.en_tete.is_some() { 170. } else { 150. } {
+    // Reelin (maquette « DevisEditeur2 », 19/12/2026) : sections et sous-sections avec leur
+    // sous-total et leur descriptif, lignes en retrait, ligne offerte, section en option (hors
+    // total), saut de page avant une section, section montrée par son total seul.
+    let bas = Sheet::H - if p.en_tete.is_some() { 170. } else { 150. };
+    let mut masque_jusqua = 0;
+    let mut dans_option = 0;
+    for (i, l) in p.lines.iter().enumerate() {
+        if i < masque_jusqua {
+            continue;
+        }
+        let parent = section_de(p.lines, i);
+        let retrait = match parent.map(|k| p.lines[k].sous) {
+            Some(true) => 22.,
+            Some(false) => 11.,
+            None => 0.,
+        };
+        let largeur = cols[1] - cols[0] - 10. - retrait;
+        if l.kind == LineKind::Section {
+            let fin = fin_section(p.lines, i);
+            if l.option && i >= dans_option {
+                dans_option = fin;
+            }
+            let retrait = if l.sous { 11. } else { 0. };
+            let titre = if l.sous {
+                l.description.clone()
+            } else {
+                l.description.to_uppercase()
+            };
+            let desc = lignes_de(&d, &l.texte, RIGHT - LEFT - 150. - retrait);
+            let h = 22. + 12. * desc.len() as f32;
+            if (l.saut && y > 140.) || y + h + 18. > bas {
+                d.new_page();
+                y = 70.;
+                head(&mut d, y);
+                y += 22.;
+            }
+            y += 4.;
+            let taille = if l.sous { 9.5 } else { 10. };
+            match couleur {
+                Some(rgb) if !l.sous => d.text_rgb(true, taille, rgb, cols[0] + retrait, y, &titre),
+                _ => d.text(true, taille, ink, cols[0] + retrait, y, &titre),
+            }
+            if l.option {
+                let w = d.width(true, taille, &titre);
+                d.text(
+                    false,
+                    8.,
+                    muted,
+                    cols[0] + retrait + w + 8.,
+                    y,
+                    &format!("({})", p.labels.en_option),
+                );
+            }
+            if !l.sans_sous_total {
+                d.text_right(
+                    true,
+                    taille,
+                    ink,
+                    cols[5],
+                    y,
+                    &(p.money)(sous_total(p.lines, i)),
+                );
+                d.text_right(false, 8., muted, cols[4] + 40., y, &p.labels.sous_total);
+            }
+            for r in &desc {
+                y += 12.;
+                d.text(false, 8.5, muted, cols[0] + retrait, y, r);
+            }
+            y += 18.;
+            if l.total_seul {
+                masque_jusqua = fin;
+                d.line(LEFT - 6., y - 10., RIGHT + 6., y - 10., 0.88);
+            }
+            continue;
+        }
+        let rows = d.wrap(false, 9.5, &l.description, largeur);
+        let desc = lignes_de(&d, &l.texte, largeur);
+        let h = 14. * rows.len().max(1) as f32 + 12. * desc.len() as f32 + 4.;
+        if y + h > bas {
             d.new_page();
             y = 70.;
             head(&mut d, y);
             y += 22.;
         }
-        match l.kind {
-            LineKind::Section => {
-                y += 4.;
-                match couleur {
-                    Some(rgb) => d.text_rgb(true, 10., rgb, cols[0], y, &l.description),
-                    None => d.text(true, 10., ink, cols[0], y, &l.description),
-                }
-                y += 18.;
-                continue;
+        let x0 = cols[0] + retrait;
+        if l.kind == LineKind::Note {
+            for r in &rows {
+                d.text(false, 9., muted, x0, y, r);
+                y += 14.;
             }
-            LineKind::Note => {
-                for r in &rows {
-                    d.text(false, 9., muted, cols[0], y, r);
-                    y += 14.;
-                }
-                y += 2.;
-                continue;
-            }
-            _ => {}
+            y += 2.;
+            continue;
         }
-        for (i, r) in rows.iter().enumerate() {
-            d.text(false, 9.5, ink, cols[0], y + 14. * i as f32, r);
+        let gris = if i < dans_option { muted } else { ink };
+        for (k, r) in rows.iter().enumerate() {
+            d.text(false, 9.5, gris, x0, y + 14. * k as f32, r);
+        }
+        let dy = 14. * rows.len().max(1) as f32;
+        for (k, r) in desc.iter().enumerate() {
+            d.text(false, 8.5, muted, x0, y + dy - 2. + 12. * k as f32, r);
         }
         d.text(false, 9.5, muted, cols[1], y, &(p.unit)(l.unit));
-        d.text_right(false, 9.5, ink, cols[2] + 35., y, &(p.qty)(l.qty));
-        d.text_right(false, 9.5, ink, cols[3] + 62., y, &(p.money)(l.price));
+        d.text_right(false, 9.5, gris, cols[2] + 35., y, &(p.qty)(l.qty));
+        d.text_right(false, 9.5, gris, cols[3] + 62., y, &(p.money)(l.price));
         d.text_right(
             false,
             9.5,
@@ -288,19 +397,47 @@ fn feuille(p: &Printed) -> Sheet {
                 "—".into()
             },
         );
-        d.text_right(false, 9.5, ink, cols[5], y, &(p.money)(l.amount()));
+        if l.offert {
+            d.text_right(true, 9.5, muted, cols[5], y, &p.labels.offert);
+        } else {
+            d.text_right(false, 9.5, gris, cols[5], y, &(p.money)(l.amount()));
+        }
         y += h;
         d.line(LEFT - 6., y - 10., RIGHT + 6., y - 10., 0.88);
     }
     // The totals.
-    let t = totals(p.lines);
+    let t = totals_remise(p.lines, p.remise);
     y += 10.;
-    if y > Sheet::H - 170. {
+    if y > Sheet::H - 190. {
         d.new_page();
         y = 70.;
     }
-    let tx = 360.;
-    d.text(false, 10., muted, tx, y, &p.labels.excl);
+    let tx = 330.;
+    if t.remise != 0 {
+        d.text(false, 10., muted, tx, y, &p.labels.excl);
+        d.text_right(false, 10., ink, RIGHT, y, &(p.money)(t.excl + t.remise));
+        y += 16.;
+        d.text(
+            false,
+            10.,
+            muted,
+            tx,
+            y,
+            &format!("{} {}", p.labels.remise, (p.pct)(p.remise)),
+        );
+        d.text_right(
+            false,
+            10.,
+            ink,
+            RIGHT,
+            y,
+            &format!("− {}", (p.money)(t.remise)),
+        );
+        y += 16.;
+        d.text(false, 10., muted, tx, y, &p.labels.apres_remise);
+    } else {
+        d.text(false, 10., muted, tx, y, &p.labels.excl);
+    }
     d.text_right(false, 10., ink, RIGHT, y, &(p.money)(t.excl));
     for (rate, _, vat) in &t.vat {
         y += 16.;
@@ -322,6 +459,18 @@ fn feuille(p: &Printed) -> Sheet {
     y += 18.;
     d.text(true, 12., ink, tx, y, &p.labels.incl);
     d.text_right(true, 12., ink, RIGHT, y, &(p.money)(t.incl));
+    if t.options != 0 {
+        y += 16.;
+        d.text(false, 9., muted, tx, y, &p.labels.options);
+        d.text_right(
+            false,
+            9.,
+            muted,
+            RIGHT,
+            y,
+            &format!("{} {}", (p.money)(t.options), p.labels.excl_court),
+        );
+    }
     // Notes and mentions at the foot.
     let mut fy = y + 36.;
     if !p.notes.trim().is_empty() {
@@ -579,6 +728,13 @@ mod tests {
                 siren: "SIREN".into(),
                 vat_number: "VAT".into(),
                 iban: "IBAN".into(),
+                remise: "Remise commerciale".into(),
+                apres_remise: "Total HT après remise".into(),
+                options: "Options non comprises".into(),
+                offert: "Offert".into(),
+                sous_total: "Sous-total".into(),
+                en_option: "en option".into(),
+                excl_court: "HT".into(),
             },
             notes: "",
             mentions: vec!["Late penalties: 3 × legal rate".into()],
@@ -588,6 +744,9 @@ mod tests {
             unit: &unit,
             pct: &pct,
             en_tete: None,
+            remise: 0,
+            objet: "",
+            introduction: "",
         };
         let pdf = document(&p, Some((&inv, &s, false)));
         if let Ok(out) = std::env::var("CLEIS_BILL_OUT") {
@@ -674,6 +833,13 @@ mod tests {
                 siren: "SIREN".into(),
                 vat_number: "TVA".into(),
                 iban: "IBAN".into(),
+                remise: "Remise commerciale".into(),
+                apres_remise: "Total HT après remise".into(),
+                options: "Options non comprises".into(),
+                offert: "Offert".into(),
+                sous_total: "Sous-total".into(),
+                en_option: "en option".into(),
+                excl_court: "HT".into(),
             },
             notes: "",
             mentions: vec![],
@@ -693,6 +859,9 @@ mod tests {
                 emetteur: "Émetteur".into(),
                 cgv_titre: "Conditions générales de vente".into(),
             }),
+            remise: 0,
+            objet: "",
+            introduction: "",
         };
         let (pages, images) = pages(&p);
         assert_eq!(pages.len(), 2, "le devis, puis les CGV");

@@ -56,7 +56,9 @@ for theme in ${THEMES:-dark}; do
   shot "devis-cree-$theme" --tab dossiers --menu devis-cree --theme $theme
   shot "devis-ouvert-$theme" --tab dossiers --menu devis-ouvert --theme $theme
   shot "devis-cote-$theme" --tab dossiers --menu devis-cote --theme $theme
+  shot "devis-section-$theme" --tab dossiers --menu devis-section --theme $theme
   shot "devis-apercu-$theme" --tab dossiers --menu devis-apercu --theme $theme
+  shot "devis-apercu2-$theme" --tab dossiers --menu devis-apercu2 --theme $theme
   shot "habillage-$theme" --menu habillage-page --theme $theme
   shot "devis-habille-$theme" --tab dossiers --menu habillage-essai --theme $theme
   shot "nouvelle-piste-$theme" --tab prospection --menu nouvelle-piste --theme $theme

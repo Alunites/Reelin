@@ -332,6 +332,10 @@ pub struct BillingUi {
     /// Reelin (maquette « EditeurDevis », 18/12/2026) : le devis et sa page côte à côte ;
     /// sinon, hors Aperçu, Édition seule, le mode d'ouverture (demande du 19/12/2026).
     pub cote_a_cote: bool,
+    /// Reelin (maquette « DevisEditeur2 ») : la section dont le panneau est ouvert (document,
+    /// identifiant de la ligne), et les lignes dont la case du descriptif est montrée même vide.
+    pub section: Option<(DocId, String)>,
+    pub descriptifs: std::collections::HashSet<String>,
     /// La page montrée par l'aperçu (0 : la première).
     pub apercu_page: usize,
     /// Projects grouped by client, or by status.
@@ -808,6 +812,7 @@ fn commit_line(l: &mut Line, f: &str, v: &str) -> Result<(), String> {
     let v = v.trim();
     match f {
         "desc" => l.description = v.to_owned(),
+        "texte" => l.texte = v.to_owned(),
         "qty" => l.qty = b::parse_qty(v).ok_or_else(|| tr("Not a number").to_owned())?,
         "price" => l.price = b::parse_cents(v).unwrap_or(0),
         "discount" => {
@@ -860,6 +865,15 @@ fn commit_quote(
             }
             "payment" => q.payment = v.trim().to_owned(),
             "po" => q.client.purchase_order = v.trim().to_owned(),
+            "objet" => q.objet = v.trim().to_owned(),
+            "introduction" => q.introduction = v.trim().to_owned(),
+            "remise" => {
+                q.remise = if v.trim().is_empty() || v.trim() == "—" {
+                    0
+                } else {
+                    b::parse_pct(v.trim()).ok_or_else(|| tr("Not a rate").to_owned())?
+                }
+            }
             _ => {}
         },
     }
@@ -3904,6 +3918,60 @@ pub fn ctx_menu(
                 cx,
                 move |this, _, cx| this.bill_line_dup(id, i, cx),
             ));
+            // Reelin (maquette « DevisEditeur2 ») : descriptif, offerte ; pour une section, son
+            // panneau.
+            let ligne = b::quote(s, id)
+                .and_then(|q| q.lines.get(i).cloned())
+                .or_else(|| b::invoice(s, id).and_then(|f| f.lines.get(i).cloned()));
+            if let Some(l) = ligne {
+                r.sep();
+                if l.texte.is_empty() {
+                    r.row(act(
+                        item(
+                            "cx-bl-texte",
+                            t,
+                            "text",
+                            tr("Add a description"),
+                            None,
+                            false,
+                        ),
+                        cx,
+                        move |this, _, cx| this.bill_descriptif(id, i, cx),
+                    ));
+                }
+                match l.kind {
+                    LineKind::Section => {
+                        let lid = l.id.clone();
+                        r.row(act(
+                            item(
+                                "cx-bl-sec",
+                                t,
+                                "heading",
+                                tr("Section settings…"),
+                                None,
+                                false,
+                            ),
+                            cx,
+                            move |this, _, cx| this.bill_section_choisir(id, Some(lid.clone()), cx),
+                        ));
+                    }
+                    LineKind::Note => {}
+                    _ => {
+                        let txt = if l.offert {
+                            "Not free any more"
+                        } else {
+                            "Offer the line"
+                        };
+                        r.row(act(
+                            item("cx-bl-offert", t, "gift", tr(txt), None, false),
+                            cx,
+                            move |this, _, cx| {
+                                this.bill_line_set(id, i, |l| l.offert = !l.offert, cx)
+                            },
+                        ));
+                    }
+                }
+            }
             r.sep();
             r.row(act(
                 item("cx-bl-delete", t, "trash", tr("Delete"), None, true),
