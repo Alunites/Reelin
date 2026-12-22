@@ -1,15 +1,12 @@
 //! Settings › Shortcuts (mockups 38, 38b, 27/11/2026): every keyboard shortcut in one place.
-//! The system-wide ones (Quick Access, Fill best match) move here from Autofill; those inside
-//! Cleis (lock, new, search, the selected item's) can be changed too. Each one is changed by
+//! Those inside the app (lock, new, search) can be changed. Each one is changed by
 //! pressing the new keys; Esc cancels, Backspace leaves it without keys. Keys used twice are
 //! marked "In use" on both rows; the shortcut that comes first in the list is the one that runs.
 
 use crate::app::{CleisApp, Session};
-use crate::autofill::AutofillState;
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
-use cleis_autofill::hotkeys::{Shortcut, Status};
 use cleis_core::settings::{APP_KEYS, Preferences, parse_keys};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
@@ -71,49 +68,30 @@ fn app_keys_from(ev: &KeyDownEvent) -> Option<String> {
 
 /// The label of a shortcut's id (for "In use" tooltips).
 fn label_of(id: &str) -> &'static str {
-    match id {
-        "qa" => "Quick Access",
-        "best" => "Fill best match",
-        _ => APP_KEYS
-            .iter()
-            .find(|(k, _, _)| *k == id)
-            .map(|(_, l, _)| *l)
-            .unwrap_or(""),
-    }
+    APP_KEYS
+        .iter()
+        .find(|(k, _, _)| *k == id)
+        .map(|(_, l, _)| *l)
+        .unwrap_or("")
 }
 
 fn default_of(id: &str) -> String {
-    let d = Preferences::default();
-    match id {
-        "qa" => d.autofill.quick_access.keys,
-        "best" => d.autofill.fill_best_match.keys,
-        _ => d.app_key(id),
-    }
+    Preferences::default().app_key(id)
 }
 
 fn keys_of(p: &Preferences, id: &str) -> String {
-    match id {
-        "qa" => p.autofill.quick_access.keys.clone(),
-        "best" => p.autofill.fill_best_match.keys.clone(),
-        _ => p.app_key(id),
-    }
+    p.app_key(id)
 }
 
 fn set_keys(p: &mut Preferences, id: &str, keys: String) {
-    match id {
-        "qa" => p.autofill.quick_access.keys = keys,
-        "best" => p.autofill.fill_best_match.keys = keys,
-        _ => {
-            if keys == p.app_key(id) {
-                return;
-            }
-            let default = Preferences::default().app_key(id);
-            if keys == default {
-                p.app_keys.remove(id);
-            } else {
-                p.app_keys.insert(id.to_owned(), keys);
-            }
-        }
+    if keys == p.app_key(id) {
+        return;
+    }
+    let default = Preferences::default().app_key(id);
+    if keys == default {
+        p.app_keys.remove(id);
+    } else {
+        p.app_keys.insert(id.to_owned(), keys);
     }
 }
 
@@ -141,17 +119,11 @@ fn caps(keys: &str) -> Vec<String> {
         .collect()
 }
 
-/// A system-wide shortcut's switch: on, and what turns it over.
-type Switch = (bool, fn(&mut Preferences));
-
 struct Row {
     id: &'static str,
     label: &'static str,
     tip: Option<&'static str>,
     first: bool,
-    /// System-wide: the switch and the system's answer.
-    switch: Option<Switch>,
-    status: Option<Status>,
 }
 
 fn shortcut_row(s: &Session, r: Row, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
@@ -166,21 +138,8 @@ fn shortcut_row(s: &Session, r: Row, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         .flex_1()
         .child(tr(r.label))
         .when_some(r.tip, |d, tp| d.tooltip(tip(tr(tp))));
-    let unavailable = match (&r.status, r.switch) {
-        (Some(Status::Unavailable(why)), Some((true, _))) => Some(why.clone()),
-        _ => None,
-    };
     row(t, r.first)
         .child(name)
-        .when_some(unavailable, |d, why| {
-            d.child(
-                div()
-                    .id(SharedString::from(format!("{id}-status")))
-                    .child(chip(t, Tone::Warn, tr("Unavailable"), true))
-                    .tooltip(crate::ui::tip(why))
-                    .test_support(),
-            )
-        })
         .when_some(clash, |d, other| {
             d.child(
                 div()
@@ -273,23 +232,10 @@ fn shortcut_row(s: &Session, r: Row, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                 }))
                 .test_support()
         })
-        .child(match r.switch {
-            Some((on, flip)) => switch(if id == "qa" { "af-qa" } else { "af-best" }, t, on)
-                .on_click(cx.listener(move |this, _, _, cx| this.update_prefs(flip, cx)))
-                .test_support()
-                .into_any_element(),
-            None => div().w(px(26.)).flex_none().into_any_element(),
-        })
+        .child(div().w(px(26.)).flex_none())
 }
 
-pub fn page(s: &Session, af: &AutofillState, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
-    let p = &s.prefs;
-    let a = &p.autofill;
-    let status = |which: Shortcut| {
-        af.status
-            .as_ref()
-            .and_then(|st| st.iter().find(|(w, _)| *w == which).map(|(_, s)| s.clone()))
-    };
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let head = div()
         .flex()
         .items_center()
@@ -301,56 +247,13 @@ pub fn page(s: &Session, af: &AutofillState, t: &Tokens, cx: &mut Context<CleisA
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.update_prefs(
                         |p| {
-                            let d = Preferences::default();
                             p.app_keys.clear();
-                            p.autofill.quick_access.keys = d.autofill.quick_access.keys;
-                            p.autofill.fill_best_match.keys = d.autofill.fill_best_match.keys;
                         },
                         cx,
                     )
                 }))
                 .test_support(),
         );
-    let everywhere = section(t)
-        .when(!a.enabled, |d| d.opacity(0.45))
-        .child(
-            div()
-                .id("keys-everywhere")
-                .child(section_title(t, tr("Everywhere")))
-                .tooltip(tip(tr(
-                    "Work in any app, even when Cleis is in the background",
-                ))),
-        )
-        .child(shortcut_row(
-            s,
-            Row {
-                id: "qa",
-                label: "Quick Access",
-                tip: None,
-                first: true,
-                switch: Some((a.quick_access.enabled, |p| {
-                    p.autofill.quick_access.enabled = !p.autofill.quick_access.enabled
-                })),
-                status: status(Shortcut::QuickAccess),
-            },
-            t,
-            cx,
-        ))
-        .child(shortcut_row(
-            s,
-            Row {
-                id: "best",
-                label: "Fill best match",
-                tip: Some("Fills the item linked to the window in front"),
-                first: false,
-                switch: Some((a.fill_best_match.enabled, |p| {
-                    p.autofill.fill_best_match.enabled = !p.autofill.fill_best_match.enabled
-                })),
-                status: status(Shortcut::FillBestMatch),
-            },
-            t,
-            cx,
-        ));
     let group = |title: &'static str, ids: &[&'static str], cx: &mut Context<CleisApp>| {
         let mut sec = section(t).child(section_title(t, tr(title)));
         for (i, id) in ids.iter().enumerate() {
@@ -367,8 +270,6 @@ pub fn page(s: &Session, af: &AutofillState, t: &Tokens, cx: &mut Context<CleisA
                     label,
                     tip,
                     first: i == 0,
-                    switch: None,
-                    status: None,
                 },
                 t,
                 cx,
@@ -377,11 +278,6 @@ pub fn page(s: &Session, af: &AutofillState, t: &Tokens, cx: &mut Context<CleisA
         sec
     };
     let in_cleis = group("In Cleis", &["lock", "new", "search", "everywhere"], cx);
-    let item = group(
-        "Selected item",
-        &["copy_user", "copy_pass", "copy_totp", "duplicate", "trash"],
-        cx,
-    );
     // D-183: the keys built in, read here too (they were nowhere): fixed, so shown, not boxes
     // to click.
     let redo = if cfg!(target_os = "macos") {
@@ -396,22 +292,12 @@ pub fn page(s: &Session, af: &AutofillState, t: &Tokens, cx: &mut Context<CleisA
     } else {
         ("Alt+←", "Alt+→")
     };
-    let fixed: [(&'static str, &str); 16] = [
+    let fixed: [(&'static str, &str); 6] = [
         ("Undo", "Ctrl+Z"),
         ("Redo", redo),
         ("Back (also the mouse's side button)", back),
         ("Forward", forward),
         ("Show or hide the sidebar", "Ctrl+\\"),
-        ("Rename the page", "F2"),
-        ("Blocks of a page", "/"),
-        ("Select every block", "Ctrl+A"),
-        ("Bold", "Ctrl+B"),
-        ("Italic", "Ctrl+I"),
-        ("Underline", "Ctrl+U"),
-        ("Play or pause (player)", "Space"),
-        ("Back or forward 10 s (player)", "J / L"),
-        ("Mute (player)", "M"),
-        ("Full screen (player)", "F"),
         ("Close", "Esc"),
     ];
     let mut built_in = section(t).child(section_title(t, tr("Built in")));
@@ -449,27 +335,22 @@ pub fn page(s: &Session, af: &AutofillState, t: &Tokens, cx: &mut Context<CleisA
                         cx.notify();
                         return;
                     }
-                    // No keys for it (not for the system-wide ones: switched off instead).
-                    "backspace" if which != "qa" && which != "best" => {
+                    // No keys for it.
+                    "backspace" => {
                         s.recording = None;
                         this.update_prefs(move |p| set_keys(p, which, String::new()), cx);
                         return;
                     }
                     _ => {}
                 }
-                let keys = if which == "qa" || which == "best" {
-                    super::settings::shortcut_from(ev)
-                } else {
-                    app_keys_from(ev)
+                let Some(keys) = app_keys_from(ev) else {
+                    return;
                 };
-                let Some(keys) = keys else { return };
                 s.recording = None;
                 this.update_prefs(move |p| set_keys(p, which, keys), cx);
             }))
         })
         .child(head)
-        .child(everywhere)
         .child(in_cleis)
-        .child(item)
         .child(built_in)
 }

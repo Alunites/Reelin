@@ -19,9 +19,9 @@ use std::rc::Rc;
 
 /// The groups of the organization shown (its calendar's), by name.
 pub fn org_groups<'a>(s: &'a Session, o: &OrgSession) -> Vec<&'a Group> {
-    let cal = super::agenda_org::calendar_of(s, &o.m.key());
+    let cal = crate::travail::calendar_of(s, &o.m.key());
     let mut v: Vec<&Group> = s
-        .agenda
+        .travail
         .groups
         .iter()
         .filter(|g| cal.is_some() && g.space == cal)
@@ -576,7 +576,7 @@ impl CleisApp {
     pub fn open_group(&mut self, id: Option<GroupId>, window: &mut Window, cx: &mut Context<Self>) {
         let g = id.and_then(|id| {
             self.session()
-                .and_then(|s| s.agenda.groups.iter().find(|g| g.id == id).cloned())
+                .and_then(|s| s.travail.groups.iter().find(|g| g.id == id).cloned())
         });
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Name of the group")));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
@@ -621,21 +621,10 @@ impl CleisApp {
             members,
             updated: cleis_core::now(),
         };
-        let before = s.agenda.groups.iter().find(|x| x.id == g.id).cloned();
         match s.vault.put_group(space, &g) {
             Ok(()) => {
-                // Ctrl+Z in the Calendar (audit of 09/12).
-                s.agenda.redo.clear();
-                s.agenda.undo.push(super::agenda::UndoStep {
-                    groups: vec![(g.id, before)],
-                    ..Default::default()
-                });
-                s.agenda.groups.retain(|x| x.id != g.id);
-                if id.is_none() {
-                    s.prefs.calendar.groups.push(g.id);
-                    let _ = s.vault.set_preferences(&mut s.prefs);
-                }
-                s.agenda.groups.push(g);
+                s.travail.groups.retain(|x| x.id != g.id);
+                s.travail.groups.push(g);
                 if let Some(o) = s.org.as_mut() {
                     o.ui.group = None;
                 }
@@ -654,18 +643,9 @@ impl CleisApp {
             return;
         };
         let Some(s) = self.session() else { return };
-        let before = s.agenda.groups.iter().find(|g| g.id == id).cloned();
         match s.vault.purge_group(id) {
             Ok(_) => {
-                s.agenda.redo.clear();
-                s.agenda.undo.push(super::agenda::UndoStep {
-                    groups: vec![(id, before)],
-                    ..Default::default()
-                });
-                s.agenda.groups.retain(|g| g.id != id);
-                s.prefs.calendar.groups.retain(|g| *g != id);
-                s.prefs.calendar.groups_on.remove(&id);
-                let _ = s.vault.set_preferences(&mut s.prefs);
+                s.travail.groups.retain(|g| g.id != id);
                 if let Some(o) = s.org.as_mut() {
                     o.ui.group = None;
                 }
@@ -697,7 +677,7 @@ impl CleisApp {
         let mut done = vec![];
         for (member, groups) in waiting {
             for gid in &groups {
-                if let Some(g) = s.agenda.groups.iter_mut().find(|g| g.id == *gid)
+                if let Some(g) = s.travail.groups.iter_mut().find(|g| g.id == *gid)
                     && let Some(space) = g.space
                     && !g.members.contains(&member)
                 {

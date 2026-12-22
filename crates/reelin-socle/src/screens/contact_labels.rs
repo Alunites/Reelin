@@ -94,7 +94,7 @@ fn chosen<'a>(s: &'a Session, l: &str) -> Option<&'a str> {
 /// A label's dot in the sidebar and the filter menu.
 pub fn dot(s: &Session, t: &Tokens, l: &str) -> Hsla {
     if let Some(c) = chosen(s, l) {
-        return super::lib_table::label_color(t, Some(c));
+        return super::commun::label_color(t, Some(c));
     }
     if is_trade(l) {
         return t.text_faint;
@@ -112,7 +112,7 @@ pub fn dot(s: &Session, t: &Tokens, l: &str) -> Hsla {
 pub fn chip(s: &Session, t: &Tokens, l: &str) -> gpui_kit::Div {
     match chosen(s, l) {
         Some(c) => {
-            let fg = super::lib_table::label_color(t, Some(c));
+            let fg = super::commun::label_color(t, Some(c));
             crate::ui::chip(t, Tone::Neutral, name_of(l).to_owned(), false)
                 .bg(fg.opacity(0.16))
                 .text_color(fg)
@@ -176,11 +176,11 @@ pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_
     // The colours of the labels' palette, the one in use ringed.
     let now = chosen(s, &l).unwrap_or("").to_owned();
     let mut swatches = div().px(px(8.)).pb(px(6.)).flex().flex_wrap().gap(px(7.));
-    for (key, name) in super::lib_table::LABEL_COLORS.iter() {
+    for (key, name) in super::commun::LABEL_COLORS.iter() {
         let colour = if key.is_empty() {
             t.text_faint
         } else {
-            super::lib_table::label_color(t, Some(key))
+            super::commun::label_color(t, Some(key))
         };
         let on = now == *key;
         let (l2, key2) = (l.clone(), key.to_string());

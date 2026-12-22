@@ -35,7 +35,7 @@ struct Line {
 }
 
 fn in_period(s: &Session, p: &b::Project, f: &Figures) -> bool {
-    let (from, to) = s.billing.ui.period.range(super::agenda::today());
+    let (from, to) = s.billing.ui.period.range(super::commun::today());
     let mut days: Vec<i64> = vec![];
     if let Some(q) = f.quote.and_then(|q| b::quote(s, q)) {
         days.push(q.date);
@@ -1495,7 +1495,7 @@ fn overview(
         .into_iter()
         .filter(|i| i.project == Some(page.r()))
         .collect();
-    let today = super::agenda::today();
+    let today = super::commun::today();
     for i in &invs {
         let id = i.id;
         inv_card = inv_card.child(
@@ -1680,7 +1680,7 @@ pub fn quote_chip(t: &Tokens, st: QuoteStatus) -> Div {
     chip(t, tone, crate::i18n::tr_owned(st.label()), false)
 }
 
-fn time_of(s: &Session, work: &[Work], t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn time_of(s: &Session, work: &[Work], t: &Tokens, _cx: &mut Context<CleisApp>) -> Div {
     let mad = b::settings(s).minutes_a_day();
     let r = b::rates(s);
     let cols = [col(110.), col(200.), col(180.), FILL, num(80.)];
@@ -1704,16 +1704,14 @@ fn time_of(s: &Session, work: &[Work], t: &Tokens, cx: &mut Context<CleisApp>) -
             .unwrap_or_else(|| w.name.clone());
         let what = w
             .task
-            .and_then(|id| s.agenda.tasks.iter().find(|x| x.id == id.c()))
+            .and_then(|id| s.travail.tasks.iter().find(|x| x.id == id.c()))
             .map(|x| x.title.clone())
             .or_else(|| {
                 w.event
-                    .and_then(|id| s.agenda.events.iter().find(|x| x.id == id.c()))
+                    .and_then(|id| s.travail.events.iter().find(|x| x.id == id.c()))
                     .map(|x| x.title.clone())
             })
             .unwrap_or_default();
-        let task = w.task.map(VersCleis::c);
-        let event = w.event.map(VersCleis::c);
         list = list.child(
             row_of(format!("pj-time-{i}"), t, false)
                 .child(cell(
@@ -1738,10 +1736,6 @@ fn time_of(s: &Session, work: &[Work], t: &Tokens, cx: &mut Context<CleisApp>) -
                         .child(what),
                 ))
                 .child(cell(cols[4], b::days(w.minutes, mad)))
-                .tooltip(tip(tr("Open in the Calendar")))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.bill_open_work(task, event, window, cx)
-                }))
                 .test_support(),
         );
     }
@@ -2092,7 +2086,7 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) 
 
 fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let cur = b::settings(s).currency;
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let cols = [col(140.), FILL, col(100.), num(120.), col(140.)];
     let mut list = div().flex().flex_col().child(head_row(
         t,
@@ -2275,531 +2269,5 @@ impl CleisApp {
             app.bill_carried(page, Carried::Client, cx);
             app.bill_go(View::Quote(id), cx);
         });
-    }
-
-    /// Opens the task or event of a project's time in the Calendar.
-    pub fn bill_open_work(
-        &mut self,
-        task: Option<cleis_core::TaskId>,
-        event: Option<cleis_core::EventId>,
-        window: &mut gpui_kit::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(s) = self.session() {
-            s.tab = crate::app::Tab::Calendar;
-        }
-        let day = self.session().and_then(|s| {
-            task.and_then(|t| {
-                s.agenda
-                    .tasks
-                    .iter()
-                    .find(|x| x.id == t)
-                    .and_then(|x| x.day)
-            })
-            .or_else(|| {
-                event.and_then(|e| s.agenda.events.iter().find(|x| x.id == e).map(|x| x.day))
-            })
-        });
-        if let Some(s) = self.session() {
-            s.agenda.detail = task
-                .map(super::agenda::Detail::Task)
-                .or(event.map(super::agenda::Detail::Event));
-            if let Some(d) = day {
-                s.agenda.day = d;
-            }
-        }
-        let _ = window;
-        cx.notify();
-    }
-}
-
-// ------------------------------------------------------------------ the Calendar (70f)
-
-/// What a task or an event of a project counts, in its detail (Billing's members): its
-/// activity, the activity's sold and spent days on the project, whether it counts, the project
-/// in Billing. The activity's tags are not drawn on the cards (user's request, 10/12/2026).
-#[allow(clippy::too_many_arguments)]
-pub fn work_rows(
-    s: &Session,
-    page: Option<PageId>,
-    activity: Option<&str>,
-    uncounted: bool,
-    task: Option<cleis_core::TaskId>,
-    event: Option<cleis_core::EventId>,
-    minutes: i64,
-    t: &Tokens,
-    cx: &mut Context<CleisApp>,
-) -> Option<Div> {
-    let page = page?;
-    b::space(s)?;
-    let st = b::settings(s);
-    let mad = st.minutes_a_day();
-    let r = b::rates(s);
-    let act = activity.and_then(|a| r.activity(a));
-    let open = s.billing.ui.menu == Some(Menu::Pick(Field::Filter)) && false;
-    let _ = open;
-    let picking =
-        s.agenda.detail.is_some() && s.billing.ui.menu == Some(Menu::More(work_key(task, event)));
-    let label = act
-        .map(|a| a.name.clone())
-        .unwrap_or_else(|| tr("None").to_owned());
-    let mut menu = menu_box(t)
-        .id("work-activity-menu")
-        .min_w(px(220.))
-        .max_h(px(320.))
-        .overflow_y_scroll()
-        .occlude();
-    for (i, a) in std::iter::once(None)
-        .chain(r.activities.iter().map(Some))
-        .enumerate()
-    {
-        let id = a.map(|a| a.id.clone());
-        let on = id.as_deref() == activity;
-        menu = menu.child(
-            menu_item(
-                SharedString::from(format!("work-act-{i}")),
-                t,
-                a.map(|a| act_icon(Some(a))),
-                a.map(|a| a.name.clone())
-                    .unwrap_or_else(|| tr("None").to_owned()),
-                false,
-            )
-            .child(div().flex_1())
-            .when(on, |d| d.child(icon("check", 14., t.accent_text)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                let id = id.clone();
-                if let Some(s) = this.session() {
-                    s.billing.ui.menu = None;
-                }
-                this.bill_work_set(task, event, move |a, _| *a = id, cx)
-            }))
-            .test_support(),
-        );
-    }
-    let activity_row = super::agenda::prop_row(
-        t,
-        tr("Activity"),
-        div()
-            .relative()
-            .child(
-                div()
-                    .id("work-activity")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(t.accent_text))
-                    .child(label)
-                    .child(icon("chevron", 11., t.text_muted))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.bill_menu(Menu::More(work_key(task, event)), cx)
-                    }))
-                    .test_support(),
-            )
-            .when(picking, |d| {
-                d.child(popup_below_left(drop_in(menu.test_support()), px(20.)))
-            }),
-    );
-    let d = div()
-        .flex()
-        .flex_col()
-        .child(activity_row)
-        .child(super::agenda::prop_row(
-            t,
-            tr("Time"),
-            crate::trf!("{} this one", b::days(minutes, mad)),
-        ));
-    let mut more = div().px(px(14.)).pt(px(8.)).flex().flex_col().gap(px(10.));
-    // Sold against spent for this activity on the project (the graph: Billing's members).
-    let f = b::figures_of(s, page);
-    if let Some(l) = f
-        .lines
-        .iter()
-        .find(|l| l.activity.as_deref() == activity && activity.is_some())
-    {
-        let whole = l.sold.max(l.spent).max(1);
-        let sold_w = l.sold.min(l.spent) as f32 / whole as f32;
-        let over_w = (l.spent - l.sold).max(0) as f32 / whole as f32;
-        let name = act.map(|a| a.name.clone()).unwrap_or_default();
-        more = more.child(
-            card(t)
-                .p(px(12.))
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .font_weight(W_MEDIUM)
-                        .child(icon("hourglass", 13., t.text_muted))
-                        .child(crate::trf!("{} on this project", name)),
-                )
-                .child(
-                    div()
-                        .id("work-sold-bar")
-                        .w_full()
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(t.surface_active)
-                        .flex()
-                        .child(
-                            div()
-                                .w(gpui_kit::relative(sold_w))
-                                .h_full()
-                                .rounded_l_full()
-                                .bg(series_colour(2)),
-                        )
-                        .child(
-                            div()
-                                .w(gpui_kit::relative(over_w))
-                                .h_full()
-                                .rounded_r_full()
-                                .bg(t.warning_text),
-                        )
-                        .test_support(),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(TEXT_SM)
-                        .child(
-                            div()
-                                .text_color(t.text_muted)
-                                .child(crate::trf!("Sold {}", b::days(l.sold, mad))),
-                        )
-                        .child(
-                            div()
-                                .text_color(if l.over() > 0 {
-                                    t.warning_text
-                                } else {
-                                    t.text_muted
-                                })
-                                .child(if l.over() > 0 {
-                                    format!(
-                                        "{} · +{}",
-                                        crate::trf!("Spent {}", b::days(l.spent, mad)),
-                                        b::days(l.over(), mad)
-                                    )
-                                } else {
-                                    crate::trf!("Spent {}", b::days(l.spent, mad))
-                                }),
-                        ),
-                ),
-        );
-    }
-    more = more
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_size(TEXT_SM)
-                .child(
-                    div()
-                        .text_color(t.text_muted)
-                        .child(tr("Counts toward the project")),
-                )
-                .child(
-                    switch("work-counts", t, !uncounted)
-                        .tooltip(tip(tr("Its time is spent on the project in Billing")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.bill_work_set(task, event, |_, u| *u = !*u, cx)
-                        }))
-                        .test_support(),
-                ),
-        )
-        .child(
-            button("work-open-billing", t, BtnKind::Default, false)
-                .w_full()
-                .justify_center()
-                .child(icon("chart", 14., t.text_muted))
-                .child(tr("Open the project in Billing"))
-                .on_click(cx.listener(move |this, _, _, cx| this.bill_go(View::Project(page), cx)))
-                .test_support(),
-        );
-    Some(d.child(more))
-}
-
-/// The menu key of a task's or an event's activity list.
-fn work_key(task: Option<cleis_core::TaskId>, event: Option<cleis_core::EventId>) -> DocId {
-    task.map(|t| t.0).or(event.map(|e| e.0)).unwrap_or_default()
-}
-
-/// The projects of the week shown, their sold and spent days (the Calendar's sidebar, Billing's
-/// members).
-pub fn cal_projects(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
-    b::space(s)?;
-    let days = super::agenda::shown_days(s);
-    let (from, to) = (*days.first()?, *days.last()?);
-    let mad = b::settings(s).minutes_a_day();
-    let mut rows = div().flex().flex_col().gap(px(2.));
-    let mut n = 0;
-    for p in b::projects(s) {
-        let work = b::work_of(s, p.page);
-        if !work.iter().any(|w| w.day >= from && w.day <= to) {
-            continue;
-        }
-        n += 1;
-        let f = b::figures_of(s, p.page);
-        let page = p.page;
-        rows = rows.child(
-            div()
-                .id(SharedString::from(format!("cal-proj-{page}")))
-                .h(px(28.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(RADIUS_MD)
-                .cursor_pointer()
-                .hover(|d| d.bg(t.surface_hover))
-                .child(icon("briefcase", 13., t.text_muted))
-                .child(div().flex_1().min_w_0().truncate().child(p.name.clone()))
-                .child(
-                    div()
-                        .text_size(TEXT_SM)
-                        .text_color(if f.over() > 0 {
-                            t.warning_text
-                        } else {
-                            t.text_faint
-                        })
-                        .child(format!(
-                            "{} / {}",
-                            b::days_n(f.sold, mad),
-                            b::days(f.spent, mad)
-                        )),
-                )
-                .tooltip(tip(tr("Sold / spent; open in Billing")))
-                .on_click(cx.listener(move |this, _, _, cx| this.bill_go(View::Project(page), cx)))
-                .test_support(),
-        );
-    }
-    if n == 0 {
-        return None;
-    }
-    let key = "cal-sec-projects";
-    let folded = s.prefs.folded_sections.contains(key);
-    let head = crate::ui::fold_head(key, key, "Projects", folded, t, cx).test_support();
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(head)
-            .children(crate::ui::fold_section(s, key, folded, rows)),
-    )
-}
-
-/// The Time view (70f): each person's time per project over the days shown.
-pub fn time_view(s: &Session, days: &[i64], t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
-    let mad = b::settings(s).minutes_a_day();
-    let (from, to) = (
-        days.first().copied().unwrap_or(0),
-        days.last().copied().unwrap_or(0),
-    );
-    // (person, project) → minutes per day.
-    let mut grid: std::collections::BTreeMap<
-        (String, String),
-        std::collections::BTreeMap<i64, i64>,
-    > = Default::default();
-    let mut names: std::collections::BTreeMap<String, String> = Default::default();
-    let projects = b::projects(s);
-    for p in &projects {
-        for w in b::work_of(s, p.page) {
-            if w.day < from || w.day > to {
-                continue;
-            }
-            if let Some(m) = w.member
-                && !b::sees_time_of(s, m.c())
-            {
-                continue;
-            }
-            let who = match w.member {
-                Some(m) => {
-                    let n = b::member(s, m.c()).0;
-                    names.insert(m.to_string(), n);
-                    m.to_string()
-                }
-                None if w.name.is_empty() => {
-                    names.insert(String::new(), tr("Unassigned").to_owned());
-                    String::new()
-                }
-                None => {
-                    names.insert(w.name.clone(), crate::trf!("{} · freelance", w.name));
-                    w.name.clone()
-                }
-            };
-            *grid
-                .entry((who, p.name.clone()))
-                .or_default()
-                .entry(w.day)
-                .or_default() += w.minutes;
-        }
-    }
-    let mut cols: Vec<Col> = vec![col(200.), FILL];
-    let mut heads: Vec<String> = vec![tr("Person").to_owned(), tr("Project").to_owned()];
-    for d in days {
-        cols.push(num(70.));
-        heads.push(super::agenda::short_date(*d));
-    }
-    cols.push(num(80.));
-    heads.push(tr("Total").to_owned());
-    let mut head = div()
-        .h(px(32.))
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(t.line)
-        .text_size(TEXT_SM)
-        .text_color(t.text_muted);
-    for (c, h) in cols.iter().zip(&heads) {
-        head = head.child(cell(*c, h.clone()));
-    }
-    let mut table = div().flex().flex_col().child(head);
-    let mut last: Option<String> = None;
-    let mut day_tot: std::collections::BTreeMap<i64, i64> = Default::default();
-    for (i, ((who, project), per_day)) in grid.iter().enumerate() {
-        let name = names.get(who).cloned().unwrap_or_default();
-        let first = last.as_ref() != Some(who);
-        last = Some(who.clone());
-        let mut row = div()
-            .id(SharedString::from(format!("time-row-{i}")))
-            .h(px(32.))
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(t.line)
-            .child(cell(
-                cols[0],
-                if first {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(avatar(
-                            t,
-                            &crate::org::initials(if who.is_empty() {
-                                "?"
-                            } else {
-                                name.split(" · ").next().unwrap_or_default()
-                            }),
-                            18.,
-                        ))
-                        .child(name.clone())
-                } else {
-                    div()
-                },
-            ))
-            .child(cell(
-                cols[1],
-                div().text_color(t.text_muted).child(project.clone()),
-            ));
-        let mut total = 0;
-        for (j, d) in days.iter().enumerate() {
-            let m = per_day.get(d).copied().unwrap_or(0);
-            total += m;
-            *day_tot.entry(*d).or_default() += m;
-            row = row.child(cell(
-                cols[2 + j],
-                if m > 0 {
-                    div().child(b::days(m, mad))
-                } else {
-                    div().text_color(t.text_faint).child("·")
-                },
-            ));
-        }
-        row = row.child(cell(
-            cols[cols.len() - 1],
-            div().font_weight(W_MEDIUM).child(b::days(total, mad)),
-        ));
-        table = table.child(row.test_support());
-    }
-    if grid.is_empty() {
-        table = table.child(
-            div()
-                .p(px(16.))
-                .text_color(t.text_faint)
-                .child(tr("No time on a project these days")),
-        );
-    } else {
-        let mut row = div()
-            .h(px(32.))
-            .flex()
-            .items_center()
-            .font_weight(W_MEDIUM)
-            .child(cell(cols[0], tr("Total").to_owned()))
-            .child(cell(cols[1], div()));
-        let mut all = 0;
-        for (j, d) in days.iter().enumerate() {
-            let m = day_tot.get(d).copied().unwrap_or(0);
-            all += m;
-            row = row.child(cell(cols[2 + j], b::days(m, mad)));
-        }
-        table = table.child(row.child(cell(cols[cols.len() - 1], b::days(all, mad))));
-    }
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(crate::scroll::area(
-            "cal-time",
-            &s.scrolls,
-            div()
-                .id("cal-time")
-                .flex_1()
-                .overflow_y_scroll()
-                .p(px(16.))
-                .child(table),
-            t,
-            cx,
-        ))
-}
-
-impl CleisApp {
-    /// A task's or an event's activity, or whether it counts (70f), as one Calendar Ctrl+Z.
-    pub fn bill_work_set(
-        &mut self,
-        task: Option<cleis_core::TaskId>,
-        event: Option<cleis_core::EventId>,
-        f: impl FnOnce(&mut Option<String>, &mut bool),
-        cx: &mut Context<Self>,
-    ) {
-        self.remember(event.into_iter().collect(), task.into_iter().collect());
-        let Some(s) = self.session() else { return };
-        let now = cleis_core::now();
-        let r = if let Some(id) = task {
-            match s.agenda.tasks.iter_mut().find(|k| k.id == id) {
-                Some(k) => {
-                    f(&mut k.activity, &mut k.uncounted);
-                    k.updated = now;
-                    let k = k.clone();
-                    s.vault.put_task(&k).map_err(|e| e.to_string())
-                }
-                None => Ok(()),
-            }
-        } else if let Some(id) = event {
-            match s.agenda.events.iter_mut().find(|e| e.id == id) {
-                Some(e) => {
-                    f(&mut e.activity, &mut e.uncounted);
-                    e.updated = now;
-                    let e = e.clone();
-                    s.vault.put_event(&e).map_err(|e| e.to_string())
-                }
-                None => Ok(()),
-            }
-        } else {
-            Ok(())
-        };
-        if let Some(s) = self.session() {
-            s.agenda.mirror_dirty = true;
-        }
-        if let Err(e) = r {
-            self.toast(e, cx);
-        }
-        self.billing_saved(cx);
     }
 }

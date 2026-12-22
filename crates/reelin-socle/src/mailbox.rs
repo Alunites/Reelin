@@ -458,7 +458,7 @@ pub fn drop_mailbox_events(s: &mut Session) -> bool {
     for id in &gone {
         let _ = s.vault.purge_event(*id);
     }
-    s.agenda.events.retain(|e| !gone.contains(&e.id));
+    s.travail.events.retain(|e| !gone.contains(&e.id));
     !gone.is_empty()
 }
 
@@ -484,7 +484,6 @@ impl CleisApp {
                 return;
             }
         };
-        self.outlook_url = Some(pending.url.clone());
         if !cfg!(test) && !self.demo && e.api == Endpoints::official(c).api {
             cx.open_url(&pending.url);
         }
@@ -853,7 +852,7 @@ impl CleisApp {
         now.updated = at;
         let _ = s.vault.put_mailbox(&now);
         if changed {
-            let _ = crate::sync::reload(s);
+            let _ = crate::app::reload(s);
             s.refilter();
         }
         if changed || cals_changed {

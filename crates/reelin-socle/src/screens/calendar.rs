@@ -7,7 +7,6 @@ use crate::theme::*;
 use crate::ui::*;
 use chrono::{Datelike, Months, NaiveDate};
 use cleis_core::ColumnId;
-use cleis_core::edit::Field;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
@@ -15,14 +14,10 @@ use gpui_kit::{Context, Div, SharedString, Window, div, px};
 /// The box a calendar fills.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CalTarget {
-    Field(Field),
-    Custom(ColumnId),
     /// A contact's birthday (mockup 48f): a day may be kept without its year.
     Birthday,
     /// A date column of the contacts.
     ContactCustom(ColumnId),
-    /// The day of the Event or Task form (0.3.0).
-    Work,
 }
 
 /// The calendar open below a date box, on the month shown.
@@ -64,38 +59,10 @@ fn read(text: &str) -> Option<NaiveDate> {
 
 /// The text of the box a calendar fills.
 fn text_of(s: &Session, target: &CalTarget, cx: &gpui_kit::App) -> String {
-    if *target == CalTarget::Work {
-        return s
-            .agenda
-            .form
-            .as_ref()
-            .and_then(|f| f.day)
-            .map(|d| {
-                let (y, m, dd) = cleis_core::work::ymd(d);
-                format!("{y:04}-{m:02}-{dd:02}")
-            })
-            .unwrap_or_default();
-    }
     if let Some(i) = contact_input(s, target) {
         return i.read(cx).value().to_string();
     }
-    let Some(ed) = s.editor.as_ref() else {
-        return String::new();
-    };
-    match target {
-        CalTarget::Birthday | CalTarget::ContactCustom(_) | CalTarget::Work => String::new(),
-        CalTarget::Field(f) => ed
-            .inputs
-            .get(f)
-            .map(|i| i.read(cx).value().to_string())
-            .unwrap_or_default(),
-        CalTarget::Custom(id) => ed
-            .custom
-            .iter()
-            .find(|(c, _)| &c.id == id)
-            .map(|(_, i)| i.read(cx).value().to_string())
-            .unwrap_or_default(),
-    }
+    String::new()
 }
 
 /// The box of a contact date.
@@ -114,7 +81,6 @@ fn contact_input(
             .iter()
             .find(|(c, _)| &c.id == id)
             .map(|(_, i)| i.clone()),
-        _ => None,
     }
 }
 
@@ -162,15 +128,6 @@ pub fn render(
     let born = birthday.then(|| read_birthday(&text)).flatten();
     let chosen = read(&text);
     let now = today();
-    // A task's span (End date on): its days marked between the start and the end.
-    let work = s
-        .agenda
-        .form
-        .as_ref()
-        .filter(|_| cal.target == CalTarget::Work);
-    let task_form = work.is_some_and(|f| f.kind == super::agenda::FormKind::Task);
-    let span = work.and_then(|f| Some((f.day?, f.until?)));
-    let as_day = |d: NaiveDate| cleis_core::work::days(d.year() as i64, d.month(), d.day());
     let first = NaiveDate::from_ymd_opt(cal.year, cal.month, 1).unwrap_or(now);
     let next = first + Months::new(1);
     let days = (next - first).num_days() as u32;
@@ -228,9 +185,8 @@ pub fn render(
                     && date.day() == u32::from(b.day)
                     && b.year.is_none_or(|y| y == date.year())
             }
-            None => chosen == Some(date) || span.is_some_and(|(_, e)| as_day(date) == e),
+            None => chosen == Some(date),
         };
-        let inside = span.is_some_and(|(b, e)| (b + 1..e).contains(&as_day(date)));
         let is_today = date == now;
         grid = grid.child(
             div()
@@ -253,10 +209,7 @@ pub fn render(
                         .cursor_pointer()
                         .text_size(TEXT_SM)
                         .when(on, |d| d.bg(t.primary).text_color(t.primary_ink))
-                        .when(inside && !on, |d| {
-                            d.bg(t.accent_soft).text_color(t.accent_text)
-                        })
-                        .when(!on && !inside, |d| d.hover(|d| d.bg(t.surface_hover)))
+                        .when(!on, |d| d.hover(|d| d.bg(t.surface_hover)))
                         .when(is_today && !on, |d| {
                             d.border_1()
                                 .border_color(t.line_strong)
@@ -329,34 +282,8 @@ pub fn render(
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                // 07/12/2026: a task's End date, as Notion does (start, then end).
-                .when(task_form, |d| {
-                    let on = span.is_some();
-                    d.child(
-                        div()
-                            .id("cal-end-date")
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(6.))
-                            .h(px(28.))
-                            .rounded(RADIUS_SM)
-                            .cursor_pointer()
-                            .hover(|d| d.bg(t.surface_hover))
-                            .child(crate::ui::switch("cal-end-switch", t, on))
-                            .child(tr("End date"))
-                            .tooltip(tip(tr(
-                                "A start and an end: pick the first day, then the last",
-                            )))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.form_end_toggle(cx)
-                            }))
-                            .test_support(),
-                    )
-                })
                 // 07/12/2026: no +1 month / +1 year in the Event / Task form.
-                .when(!birthday && cal.target != CalTarget::Work, |d| {
+                .when(!birthday, |d| {
                     d.child(foot(
                         "cal-month",
                         "+1 month",
@@ -466,16 +393,6 @@ impl CleisApp {
     fn write_date(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let Some(cal) = s.calendar.take() else { return };
-        if cal.target == CalTarget::Work {
-            let day = cleis_core::entry::iso_days(&text);
-            // A task's end still to pick: the menu stays (07/12/2026).
-            if self.form_date(day, cx)
-                && let Some(s) = self.session()
-            {
-                s.calendar = Some(cal);
-            }
-            return;
-        }
         if let Some(i) = contact_input(s, &cal.target) {
             i.update(cx, |st, cx| st.set_value(text, window, cx));
             match cal.target {
@@ -483,28 +400,9 @@ impl CleisApp {
                     self.commit_contact_field(cleis_core::contact_edit::Field::Birthday, cx)
                 }
                 CalTarget::ContactCustom(id) => self.commit_contact_custom(&id, cx),
-                _ => {}
             }
             cx.notify();
             return;
-        }
-        let Some(ed) = s.editor.as_ref() else { return };
-        let input = match &cal.target {
-            CalTarget::Birthday | CalTarget::ContactCustom(_) | CalTarget::Work => None,
-            CalTarget::Field(f) => ed.inputs.get(f).cloned(),
-            CalTarget::Custom(id) => ed
-                .custom
-                .iter()
-                .find(|(c, _)| &c.id == id)
-                .map(|(_, i)| i.clone()),
-        };
-        if let Some(i) = input {
-            i.update(cx, |st, cx| st.set_value(text, window, cx));
-        }
-        match cal.target {
-            CalTarget::Field(f) => self.commit_field(f, cx),
-            CalTarget::Custom(id) => self.commit_custom(&id, cx),
-            CalTarget::Birthday | CalTarget::ContactCustom(_) | CalTarget::Work => {}
         }
         cx.notify();
     }

@@ -1,42 +1,22 @@
-//! Locking some parts of Cleis (mockups 63a-63c, D-201): in "Some parts" mode, inactivity, the
-//! lock button and its shortcut close the personal parts ticked in Settings › Account ›
-//! Locking (My vault, My Library, My contacts, My calendar); the rest of Cleis stays open.
-//! A part locked is hidden from the window's lists; Quick Access and autofill list its items with
-//! a lock and ask the unlock method before a fill, then not again for a minute.
+//! Locking some parts (mockups 63a-63c, D-201): in "Some parts" mode, inactivity, the lock
+//! button and its shortcut close the personal parts ticked in Settings › Security › Locking (in
+//! Reelin, My contacts); the rest stays open. A part locked is hidden from the window's lists.
 //!
-//! The lock of a part is a lock of the window: the vault stays open (its keys in memory) for
-//! Quick Access, autofill and the organizations. Only "All of Cleis" closes the vault.
+//! The lock of a part is a lock of the window: the vault stays open (its keys in memory) for the
+//! organizations. Only "All" closes the vault.
 
 use crate::app::{CleisApp, Session};
 use crate::i18n::tr;
 use crate::screens::pin::PinBoxes;
 use crate::theme::*;
 use crate::ui::*;
-use cleis_autofill::Foreground;
-use cleis_core::autofill::{Focus, Plan};
-use cleis_core::settings::FillMethod;
-use cleis_core::{EntryId, SpaceId};
+use cleis_core::SpaceId;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt, Window, div, px};
-use std::time::{Duration, Instant};
-use zeroize::Zeroizing;
 
 /// The parts that may lock: key, name, icon, what it holds.
-pub const PARTS: [(&str, &str, &str, &str); 4] = [
-    ("vault", "My vault", "lock", "Its passwords, cards, notes"),
-    ("library", "My Library", "book", "Personal pages and files"),
-    ("contacts", "My contacts", "users", ""),
-    (
-        "calendar",
-        "My calendar",
-        "calendar",
-        "Events and tasks of My calendar",
-    ),
-];
-
-/// After a fill from a locked part, Quick Access and autofill ask again only after this.
-pub const FILL_GRACE: Duration = Duration::from_secs(60);
+pub const PARTS: [(&str, &str, &str, &str); 1] = [("contacts", "My contacts", "users", "")];
 
 /// The unlock card's boxes, made at the next frame (they need the window).
 pub struct PartUnlock {
@@ -45,25 +25,6 @@ pub struct PartUnlock {
     pub password: Option<Entity<InputState>>,
     pub error: Option<SharedString>,
     pub busy: bool,
-}
-
-/// What waits for the unlock method: a fill or a copy of an item of a locked part.
-pub enum PartWait {
-    Fill {
-        entry: EntryId,
-        fg: Foreground,
-        from_quick_access: bool,
-        method: Option<FillMethod>,
-        custom: Box<dyn FnOnce(Focus) -> Plan + Send + 'static>,
-    },
-    Copy {
-        entry: EntryId,
-        text: Zeroizing<String>,
-        what: String,
-        /// Asked from Quick Access (14/12/2026): the window in front, kept there; the unlock
-        /// is asked as for a fill (Hello alone, or the small window), never by Cleis's window.
-        fg: Option<Foreground>,
-    },
 }
 
 impl Session {
@@ -83,42 +44,6 @@ impl Session {
             Some(o) => o.closes(part),
         }
     }
-
-    /// Quick Access and autofill fill a locked item without asking (a minute after a fill).
-    pub fn fill_free(&self) -> bool {
-        self.fill_grace.is_some_and(|t| t > Instant::now())
-    }
-
-    /// The Vault shows My vault (or one of its folders): the card takes its place.
-    pub fn vault_card_shown(&self) -> bool {
-        use crate::app::{Filter, Scope};
-        if !self.part_on("vault") || self.part_asking {
-            return false;
-        }
-        match self.filter {
-            Filter::Personal => true,
-            Filter::Space(sp) => self.org_of(sp).is_none(),
-            _ => matches!(self.scope, Scope::Personal),
-        }
-    }
-}
-
-/// The calendar's personal events and tasks taken out of the window while it is locked (read
-/// again from the vault when it opens).
-pub fn stash_work(s: &mut Session) {
-    if !s.part_on("calendar") {
-        return;
-    }
-    let keep_e: Vec<_> = std::mem::take(&mut s.agenda.events)
-        .into_iter()
-        .filter(|e| s.org_of(e.space).is_some())
-        .collect();
-    let keep_t: Vec<_> = std::mem::take(&mut s.agenda.tasks)
-        .into_iter()
-        .filter(|k| s.org_of(k.space).is_some())
-        .collect();
-    s.agenda.events = keep_e;
-    s.agenda.tasks = keep_t;
 }
 
 impl CleisApp {
@@ -139,21 +64,13 @@ impl CleisApp {
     }
 
     pub fn lock_parts(&mut self, cx: &mut Context<Self>) {
-        self.flush_edits(cx);
+        self.flush_contact_editor(cx);
         let Some(s) = self.session() else { return };
         if s.parts_locked {
             return;
         }
         s.parts_locked = true;
         s.part_unlock = None;
-        s.fill_grace = None;
-        if s.selected_entry()
-            .is_some_and(|e| s.hides("vault", e.space))
-        {
-            s.selected = None;
-        }
-        stash_work(s);
-        s.refilter();
         cx.notify();
     }
 
@@ -216,7 +133,7 @@ impl CleisApp {
         let password = u
             .password
             .as_ref()
-            .map(|p| Zeroizing::new(p.read(cx).value().to_string()));
+            .map(|p| zeroize::Zeroizing::new(p.read(cx).value().to_string()));
         if let Some(s) = self.session()
             && let Some(u) = s.part_unlock.as_mut()
         {
@@ -263,21 +180,6 @@ impl CleisApp {
             let r = task.await;
             this.update(cx, |app, cx| match r {
                 Ok(()) => app.parts_opened(cx),
-                // Windows Hello / Touch ID asked alone for a fill (68a): refused or cancelled,
-                // nothing is filled and nothing stays waiting.
-                Err(_)
-                    if mode == crate::opening::Mode::Hello
-                        && app.fill_popup.is_none()
-                        && matches!(
-                            app.part_wait,
-                            Some(PartWait::Fill { .. } | PartWait::Copy { fg: Some(_), .. })
-                        ) =>
-                {
-                    if let Some(s) = app.session() {
-                        s.part_unlock = None;
-                    }
-                    app.cancel_part_wait(cx);
-                }
                 Err(e) => {
                     if let Some(s) = app.session()
                         && let Some(u) = s.part_unlock.as_mut()
@@ -296,89 +198,12 @@ impl CleisApp {
         .detach();
     }
 
-    /// The unlock method was right: a fill or copy waiting goes on (the parts stay locked, no
-    /// question for a minute); otherwise the parts open.
+    /// The unlock method was right: the parts open.
     pub fn parts_opened(&mut self, cx: &mut Context<Self>) {
-        self.close_fill_popup(cx);
-        let wait = self.part_wait.take();
         let Some(s) = self.session() else { return };
         s.part_unlock = None;
         s.part_asking = false;
-        match wait {
-            Some(w) => {
-                s.fill_grace = Some(Instant::now() + FILL_GRACE);
-                match w {
-                    PartWait::Fill {
-                        entry,
-                        fg,
-                        from_quick_access,
-                        method,
-                        custom,
-                    } => self.start_fill_with(entry, fg, from_quick_access, method, custom, cx),
-                    PartWait::Copy {
-                        entry, text, what, ..
-                    } => self.copy_of(entry, text.to_string(), &what, cx),
-                }
-            }
-            None => {
-                s.parts_locked = false;
-                s.fill_grace = None;
-                if s.agenda.loaded {
-                    super::agenda_org::reload(s);
-                }
-                s.refilter();
-            }
-        }
-        cx.notify();
-    }
-
-    /// Quick Access or autofill chose an item of a locked part: the window comes forward with
-    /// the unlock card, the action waits for it.
-    pub fn ask_part(&mut self, wait: PartWait, cx: &mut Context<Self>) {
-        // A fill (09/12/2026, mockups 68a, 68b): Cleis stays where it is; Windows Hello /
-        // Touch ID asks alone, a PIN or the password in a small window over the app filled.
-        let fill_fg = match &wait {
-            PartWait::Fill { fg, .. } => Some(fg.clone()),
-            PartWait::Copy { fg, .. } => fg.clone(),
-        };
-        self.part_wait = Some(wait);
-        if let Some(s) = self.session() {
-            s.part_unlock = None;
-            s.part_asking = true;
-        }
-        let mode = crate::opening::mode(&self.path);
-        match (fill_fg, mode) {
-            (Some(_), crate::opening::Mode::Nothing) => self.parts_opened(cx),
-            (Some(_), crate::opening::Mode::Hello) => {
-                if let Some(s) = self.session() {
-                    s.part_unlock = Some(PartUnlock {
-                        mode,
-                        pin: None,
-                        password: None,
-                        error: None,
-                        busy: false,
-                    });
-                }
-                self.unlock_parts_now(cx);
-            }
-            (Some(fg), _) => self.open_fill_popup(fg, None, cx),
-            (None, _) => self.show_main(cx),
-        }
-        cx.notify();
-    }
-
-    pub fn cancel_part_wait(&mut self, cx: &mut Context<Self>) {
-        if self.fill_popup.as_ref().is_some_and(|p| p.whole.is_none()) {
-            if let Some(p) = self.fill_popup.as_mut() {
-                // Closed below without asking again.
-                p.whole = None;
-            }
-            self.close_fill_popup(cx);
-        }
-        self.part_wait = None;
-        if let Some(s) = self.session() {
-            s.part_asking = false;
-        }
+        s.parts_locked = false;
         cx.notify();
     }
 }
@@ -498,50 +323,4 @@ pub fn card(
         .child(body)
         .test_support()
         .into_any_element()
-}
-
-/// Quick Access or autofill waits for the unlock method: the card over the window.
-pub fn dialog(
-    app: &CleisApp,
-    t: &Tokens,
-    window: &Window,
-    cx: &mut Context<CleisApp>,
-) -> Option<AnyElement> {
-    let wait = app.part_wait.as_ref()?;
-    let crate::app::Phase::Main(s) = &app.phase else {
-        return None;
-    };
-    let entry = match wait {
-        PartWait::Fill { entry, .. } | PartWait::Copy { entry, .. } => *entry,
-    };
-    let name = s
-        .entries
-        .iter()
-        .find(|e| e.id == entry)
-        .map(|e| e.name.clone())
-        .unwrap_or_default();
-    let title = match wait {
-        PartWait::Fill { .. } => crate::trf!("Unlock to fill {}", name),
-        PartWait::Copy { .. } => crate::trf!("Unlock to copy {}", name),
-    };
-    Some(
-        scrim(t)
-            .child(
-                div()
-                    .id("part-dialog")
-                    .occlude()
-                    .relative()
-                    .child(card(s, &title, t, window, cx))
-                    .child(
-                        div().absolute().top(px(8.)).right(px(8.)).child(
-                            icon_button("part-cancel", t, "x", true)
-                                .tooltip(tip(tr("Cancel")))
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_part_wait(cx)))
-                                .test_support(),
-                        ),
-                    )
-                    .test_support(),
-            )
-            .into_any_element(),
-    )
 }

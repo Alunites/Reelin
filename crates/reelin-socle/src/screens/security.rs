@@ -806,7 +806,7 @@ pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<CleisApp>
                 "New password",
                 Input::new(new).id("pw-new").mask_toggle(),
             ))
-            .child(super::inspector::strength(t, &typed))
+            .child(strength(t, &typed))
             .child(field(
                 t,
                 "Repeat the new password",
@@ -911,19 +911,6 @@ pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<CleisApp>
                                 }))
                                 .test_support(),
                         )
-                        .child({
-                            let k = key.clone();
-                            button("recovery-key-kit", t, BtnKind::Default, false)
-                                .child(icon("printer", 14., t.text))
-                                .child(tr("Emergency kit"))
-                                .tooltip(tip(tr(
-                                    "A PDF to print with this key and every other key to keep",
-                                )))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.save_emergency_kit(Some(k.clone()), cx)
-                                }))
-                                .test_support()
-                        })
                         .child(
                             button("recovery-key-done", t, BtnKind::Primary, false)
                                 .child(tr("I saved it"))
@@ -1170,11 +1157,10 @@ impl CleisApp {
     /// Confirmed (D-76): the recovery key and this computer's key open the vault from now on.
     pub fn remove_password(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
-        // D-96: no recovery key required; a synced vault keeps its key in the account instead.
+        // D-96: no recovery key required.
         match s.vault.remove_password_only() {
             Ok(()) => {
                 self.toast(tr("Password removed"), cx);
-                self.account_key_at_place(cx);
             }
             Err(e) => {
                 s.toast = Some(crate::trf!("Not changed: {}", e).into());
@@ -1188,8 +1174,6 @@ impl CleisApp {
             s.security.dialog = None;
             window.focus(&s.main_focus.clone(), cx);
         }
-        // Mockup 37r: the new vault's recovery key put away, it goes to the GitHub account.
-        self.resume_github(window, cx);
         cx.notify();
     }
 
@@ -1362,8 +1346,6 @@ impl CleisApp {
                         if let Some(then) = this.session().and_then(|s| s.after_password.take()) {
                             this.apply_opening(then, cx);
                         }
-                        // D-96: a password now: the key kept in the account is taken away.
-                        this.account_key_at_place(cx);
                     }
                     other => {
                         if let Some(SecDialog::ChangePassword { error, busy, .. }) =
@@ -1442,4 +1424,34 @@ fn parts_closed(app: &mut CleisApp, cx: &mut Context<CleisApp>) -> bool {
         return true;
     }
     false
+}
+
+/// Strength bars under the password (charter: four bars).
+fn strength(t: &Tokens, password: &str) -> Div {
+    let bits = cleis_core::generator::entropy_bits(password);
+    let level = if password.is_empty() {
+        0
+    } else if bits >= 90. {
+        4
+    } else if bits >= 70. {
+        3
+    } else if bits >= 50. {
+        2
+    } else {
+        1
+    };
+    let color = match level {
+        4 | 3 => t.success_text,
+        2 => t.warning_text,
+        _ => t.danger_text,
+    };
+    let mut bars = div().flex().gap(px(3.));
+    for i in 0..4 {
+        bars = bars.child(div().flex_1().h(px(3.)).rounded(px(2.)).bg(if i < level {
+            color
+        } else {
+            t.line_strong
+        }));
+    }
+    bars
 }

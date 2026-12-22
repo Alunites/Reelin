@@ -105,9 +105,7 @@ pub fn reglages(
         let page = reelin_socle::screens::settings::reelin_page(
             extra,
             s,
-            &app.autofill,
             &app.path,
-            &app.cloud_hosts,
             Some(versions),
             &t,
             window,

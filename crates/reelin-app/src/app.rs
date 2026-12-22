@@ -1858,7 +1858,7 @@ impl ReelinApp {
             cx,
         );
         let ex = crate::pilotage::Exercice::de(
-            reelin_socle::screens::agenda::today(),
+            reelin_socle::screens::commun::today(),
             self.base.reglages.debut_exercice,
         );
         let objectifs = [1, 2, 3].map(|q| {
@@ -1958,7 +1958,7 @@ impl ReelinApp {
                 .ok_or_else(|| {
                     reelin_core::Refus::Champ("Début d'exercice : un mois, de 1 à 12.".into())
                 })?;
-            let ex = crate::pilotage::Exercice::de(reelin_socle::screens::agenda::today(), mois);
+            let ex = crate::pilotage::Exercice::de(reelin_socle::screens::commun::today(), mois);
             let mut r = self.base.reglages.clone();
             r.debut_exercice = mois;
             for (i, o) in objs.iter().enumerate() {

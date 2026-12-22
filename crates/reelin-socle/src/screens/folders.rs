@@ -267,7 +267,7 @@ impl CleisApp {
         };
         match r {
             Ok(()) => {
-                let _ = crate::sync::reload(s);
+                let _ = crate::app::reload(s);
                 // Preferences › Vaults shows the personal vault's name: read again.
                 s.vault_name = None;
             }
@@ -347,7 +347,7 @@ impl CleisApp {
         if let Err(e) = s.vault.rename_space(id, &name) {
             s.toast = Some(crate::trf!("Not done: {}", e).into());
         }
-        let _ = crate::sync::reload(s);
+        let _ = crate::app::reload(s);
         s.vault_name = None;
         cx.notify();
     }

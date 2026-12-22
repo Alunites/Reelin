@@ -574,7 +574,7 @@ impl CleisApp {
     /// Shows a Billing view (the menus closed).
     pub fn bill_go(&mut self, v: View, cx: &mut Context<Self>) {
         // The projects are the Library's.
-        self.load_library();
+        self.load_pages();
         // Émissions de factures restées en attente (D-57, A6).
         self.bill_reprendre_emissions(cx);
         if let Some(s) = self.session() {
@@ -2133,7 +2133,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
     let liste = s.billing.ui.liste;
     let bought = s.billing.ui.bought;
     let open = b::space(s).is_some();
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let mut picks = [0usize; 6];
     if open {
         for p in b::projects(s) {
@@ -2801,7 +2801,7 @@ fn overview(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
     let mad = st.minutes_a_day();
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let (from, to) = s.billing.ui.period.range(today);
     let within = |d: i64| d >= from && d <= to;
     let invoices: Vec<&Invoice> = b::invoices(s)
@@ -3605,7 +3605,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Any
                         field_box(
                             s,
                             "dlg.date",
-                            &cleis_core::work::iso(super::agenda::today()),
+                            &cleis_core::work::iso(super::commun::today()),
                             "YYYY-MM-DD",
                             t,
                             false,
@@ -3794,7 +3794,7 @@ impl CleisApp {
             Dialog::Payment(id) => {
                 let amount = b::parse_cents(&text("dlg.amount", s, cx));
                 let day = cleis_core::entry::iso_days(text("dlg.date", s, cx).trim())
-                    .unwrap_or(super::agenda::today());
+                    .unwrap_or(super::commun::today());
                 let note = text("dlg.note", s, cx);
                 match amount {
                     Some(a) if a > 0 => super::bill_docs::record_payment(s, id, a, day, note),
@@ -4188,18 +4188,10 @@ impl CleisApp {
         });
     }
 
-    /// Opens a project's page in the Library.
-    pub fn bill_open_library(&mut self, page: PageId, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.session() {
-            s.tab = Tab::Library;
-        }
-        self.open_page(page, window, cx);
-    }
-
     /// Reminders of the invoices overdue (70j): one e-mail each, from the account signed in.
     pub fn bill_send_reminders(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
-        let today = super::agenda::today();
+        let today = super::commun::today();
         let late: Vec<DocId> = b::invoices(s)
             .into_iter()
             .filter(|i| i.late(today).is_some())

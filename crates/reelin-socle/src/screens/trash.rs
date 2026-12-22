@@ -1,5 +1,5 @@
-//! Trash (vault sidebar): deleted items, restorable; deleting for good asks first, since the
-//! file erases them for real (`secure_delete`).
+//! The contacts' trash (its lines, restorable) and the questions asked before what cannot be
+//! undone (the file erases for real, `secure_delete`).
 
 use crate::app::{CleisApp, Confirm, ConfirmAction, Session};
 use crate::i18n::tr;
@@ -98,7 +98,7 @@ pub fn common(
                 .child(
                     col(150.)
                         .text_color(t.text_muted)
-                        .child(l.deleted.map(super::library::ago).unwrap_or_default()),
+                        .child(l.deleted.map(super::commun::ago).unwrap_or_default()),
                 )
                 .child(
                     div()
@@ -191,58 +191,6 @@ pub fn common(
             cx,
         ))
 }
-
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
-    let mut items: Vec<_> = s.trash.iter().collect();
-    items.sort_by_key(|e| std::cmp::Reverse(e.updated));
-    let lines = items
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let id = e.id;
-            let name = e.name.clone();
-            let from = s
-                .spaces
-                .iter()
-                .find(|x| x.id == e.space)
-                .map(|x| crate::i18n::space(&x.name))
-                .unwrap_or_default();
-            TrashLine {
-                row_id: format!("trash-row-{i}"),
-                restore_id: format!("restore-{i}"),
-                purge_id: format!("purge-{i}"),
-                icon: site_icon(t, e.name.chars().next().unwrap_or('?'), 20.).into_any_element(),
-                name: e.name.clone(),
-                from,
-                deleted: Some(e.updated),
-                restore: std::rc::Rc::new(move |this, cx| this.restore_entry(id, cx)),
-                purge: std::rc::Rc::new(move |this, cx| {
-                    this.ask(
-                        Confirm {
-                            title: crate::trf!("Delete “{}” for good?", name).into(),
-                            body: "It is erased from this computer and cannot be restored.".into(),
-                            button: tr("Delete").into(),
-                            action: ConfirmAction::PurgeEntry(id),
-                            alt: None,
-                        },
-                        cx,
-                    )
-                }),
-            }
-        })
-        .collect();
-    common(
-        s,
-        t,
-        "trash-list",
-        "empty-trash",
-        lines,
-        crate::i18n::plural(items.len(), "{} item", "{} items"),
-        std::rc::Rc::new(|this, cx| this.ask_empty_trash(cx)),
-        cx,
-    )
-}
-
 /// Confirmation over the window (charter: the destructive button only appears here).
 pub fn dialog(c: &Confirm, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     div()
@@ -374,25 +322,12 @@ impl CleisApp {
             ),
             // Mockup 49l: the only member who can invite would be locked out for good.
             A::LeaveOrg if s.org.as_ref().is_some_and(|o| !o.others_can_invite()) => {
-                let is_super = s
-                    .org
-                    .as_ref()
-                    .and_then(|o| o.role())
-                    .is_some_and(|r| r.is_super());
                 s.confirm = Some(Confirm {
                     title: crate::trf!("Leave {}?", org).into(),
                     body: tr("You are the only member who can invite people. After leaving, no one could let you back in.").into(),
-                    button: if is_super {
-                        tr("Delete the organization").into()
-                    } else {
-                        tr("Members").into()
-                    },
-                    action: if is_super {
-                        A::OpenDeleteOrg
-                    } else {
-                        A::GoMembers
-                    },
-                    alt: is_super.then(|| (tr("Members").into(), "users", A::GoMembers)),
+                    button: tr("Members").into(),
+                    action: A::GoMembers,
+                    alt: None,
                 });
                 cx.notify();
                 return;
@@ -409,133 +344,6 @@ impl CleisApp {
                     .to_owned(),
                 "Rotate",
             ),
-            A::DisconnectPlace => (
-                crate::trf!("Disconnect {}?", s.sync.provider.name()),
-                tr("This device stops syncing there. The copy already there is kept.").to_owned(),
-                "Disconnect",
-            ),
-            A::RevokeGitHub => (
-                tr("Revoke GitHub access?").to_owned(),
-                crate::trf!(
-                    "Every computer stops syncing with @{}.",
-                    super::account::github_login(s).unwrap_or_default()
-                ),
-                "Revoke on GitHub",
-            ),
-            A::RevokeCloud => {
-                let r = s.sync.remote.as_ref();
-                let k = r.and_then(|r| r.cloud());
-                (
-                    crate::trf!("Revoke {} access?", k.map_or("", |k| k.name())),
-                    crate::trf!(
-                        "Every computer stops syncing with {}.",
-                        r.and_then(|r| r.account()).unwrap_or_default()
-                    ),
-                    "Revoke access",
-                )
-            }
-            A::DeleteBackups => (
-                tr("Delete all backups?").to_owned(),
-                crate::trf!(
-                    "The {} dated copies on this computer. The vault stays.",
-                    crate::sync::backups(&s.vault.path().unwrap_or_default()).len()
-                ),
-                "Delete",
-            ),
-            A::DisconnectAccount => {
-                let Some((pv, acc)) = s.agenda.disconnect.clone() else {
-                    return;
-                };
-                let cals: Vec<_> = s
-                    .prefs
-                    .calendar
-                    .outside
-                    .iter()
-                    .filter(|c| c.provider() == Some(pv) && c.account() == Some(acc.as_str()))
-                    .collect();
-                let own = cals.iter().filter(|c| c.owner().is_none()).count();
-                let shared = cals.len() - own;
-                let mut body = crate::trf!(
-                    "{} and {} shared with it leave Cleis.",
-                    crate::i18n::plural(own, "Its {} calendar", "Its {} calendars"),
-                    crate::i18n::plural(shared, "{} calendar", "{} calendars")
-                );
-                body.push(' ');
-                body.push_str(if cals.iter().any(|c| c.keep) {
-                    tr("Their events stay in My calendar.")
-                } else {
-                    tr("Their events leave too.")
-                });
-                let keeps_vault = super::accounts::cards(s).iter().any(|c| {
-                    c.address.eq_ignore_ascii_case(&acc) && !c.stored.is_empty()
-                });
-                body.push(' ');
-                body.push_str(if keeps_vault {
-                    tr("Your vault stays there: Sync & backups moves it elsewhere first.")
-                } else {
-                    tr("Your vault stays where it is.")
-                });
-                body.push(' ');
-                body.push_str(tr("On your other computers too."));
-                (
-                    crate::trf!("Disconnect {}?", acc),
-                    body,
-                    "Disconnect",
-                )
-            }
-            A::DeleteLocalCalendar => {
-                let mine = |space| !super::agenda_org::is_calendar(&s.agenda, space);
-                let events = s
-                    .agenda
-                    .events
-                    .iter()
-                    .filter(|e| e.outside.is_none() && mine(e.space))
-                    .count();
-                let tasks = s.agenda.tasks.iter().filter(|k| mine(k.space)).count();
-                (
-                    tr("Delete My calendar?").to_owned(),
-                    crate::trf!(
-                        "{} and {} are deleted; your connected calendars and Team Planning stay. A local calendar can be made again later.",
-                        crate::i18n::plural(events, "{} event", "{} events"),
-                        crate::i18n::plural(tasks, "{} task", "{} tasks")
-                    ),
-                    "Delete",
-                )
-            }
-            A::StopMainSync => (
-                tr("Stop syncing your private data here?").to_owned(),
-                crate::trf!(
-                    "This vault stays on this computer; the copy kept in {} is not erased (Settings › Sync & backups erases it). Another computer no longer receives your changes.",
-                    tr(s.sync.provider.name())
-                ),
-                "Stop",
-            ),
-            A::ErasePlace => {
-                let key = s.place_to_erase.clone().unwrap_or_default();
-                let (name, github) = if key == "main" {
-                    (
-                        s.sync.provider.name(),
-                        s.sync.provider == crate::sync::Provider::GitHub,
-                    )
-                } else {
-                    s.sync
-                        .copies
-                        .iter()
-                        .find(|c| c.id == key)
-                        .map(|c| (c.provider.name(), c.provider == crate::sync::Provider::GitHub))
-                        .unwrap_or(("", false))
-                };
-                (
-                    crate::trf!("Erase Cleis data at {}?", tr(name)),
-                    if github {
-                        tr("The vault's copy, its files and the key there are deleted, the branch's history with them; then this computer stops syncing there. The vault here stays.")
-                    } else {
-                        tr("The vault's copy, its files and the key there are deleted; then this computer stops syncing there. The vault here stays.")
-                    }
-                    .to_owned(),
-                    "Erase",
-                )
-            }
             A::RemovePassword => (
                 tr("Remove the password?").to_owned(),
                 tr("This computer opens Cleis as chosen; any other computer needs the recovery key. Your other devices follow at their next sync.")
@@ -571,37 +379,11 @@ impl CleisApp {
     fn run_confirmed(
         &mut self,
         action: ConfirmAction,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(s) = self.session() else { return };
         match action {
-            ConfirmAction::DeleteBackup => {
-                if let Some(p) = s.backup_to_delete.take() {
-                    s.toast = Some(match std::fs::remove_file(&p) {
-                        Ok(()) => tr("Backup deleted").into(),
-                        Err(e) => crate::trf!("Not deleted: {}", e).into(),
-                    });
-                }
-            }
-            ConfirmAction::MoveVault => self.move_vault_and_restart(cx),
-            ConfirmAction::DeleteLocalCalendar => self.delete_local_calendar(cx),
-            ConfirmAction::DisconnectAccount => {
-                if let Some((pv, acc)) = self.session().and_then(|s| s.agenda.disconnect.take()) {
-                    self.disconnect_account(pv, &acc, cx)
-                }
-            }
-            ConfirmAction::StopMainSync => self.disconnect_sync(cx),
-            ConfirmAction::ErasePlace => {
-                if let Some(k) = s.place_to_erase.take() {
-                    self.erase_place(&k, cx);
-                }
-            }
-            ConfirmAction::DeleteSignLabel => {
-                if let Some(l) = s.label_to_delete.take() {
-                    self.delete_sign_label(&l, cx);
-                }
-            }
             ConfirmAction::DeleteContactLabel => {
                 if let Some(l) = s.contacts_ui.label_aim.take() {
                     self.delete_contact_label(&l, cx);
@@ -610,21 +392,6 @@ impl CleisApp {
             ConfirmAction::GoMembers => {
                 s.tab = crate::app::Tab::Settings;
                 s.settings_page = "Members";
-            }
-            ConfirmAction::OpenDeleteOrg => {
-                s.tab = crate::app::Tab::Settings;
-                s.settings_page = "Server";
-                self.open_delete_org(window, cx);
-                cx.notify();
-                return;
-            }
-            ConfirmAction::PurgeEntry(id) => {
-                // Erased for good: Ctrl+Z no longer brings it back (D-161).
-                s.forget_records();
-                if s.vault.purge_entry(id).is_ok() {
-                    s.trash.retain(|e| e.id != id);
-                    s.toast = Some(tr("Deleted").into());
-                }
             }
             ConfirmAction::DeleteContact(id) => {
                 self.delete_contact(id);
@@ -643,126 +410,10 @@ impl CleisApp {
             ConfirmAction::RevokeInvite(id) => self.org_invite_action(id, false, cx),
             ConfirmAction::LeaveOrg => self.org_leave(cx),
             ConfirmAction::RotateKey => self.org_rotate(cx),
-            ConfirmAction::DisconnectPlace => self.disconnect_sync(cx),
-            ConfirmAction::RevokeGitHub => self.revoke_github(cx),
-            ConfirmAction::RevokeCloud => self.revoke_cloud(cx),
             ConfirmAction::RemovePassword => self.remove_password(cx),
-            ConfirmAction::DeleteBackups => self.delete_backups(cx),
-            ConfirmAction::EmptyLibTrash => self.empty_lib_trash(cx),
             ConfirmAction::EmptyContactTrash => self.empty_contact_trash(cx),
             ConfirmAction::DeleteContactField => self.delete_contact_field(cx),
-            ConfirmAction::EmptyTrash => {
-                s.forget_records();
-                let ids: Vec<_> = s.trash.iter().map(|e| e.id).collect();
-                let mut failed = 0;
-                for id in ids {
-                    match s.vault.purge_entry(id) {
-                        Ok(_) => s.trash.retain(|e| e.id != id),
-                        Err(_) => failed += 1,
-                    }
-                }
-                s.toast = Some(if failed == 0 {
-                    tr("Trash emptied").into()
-                } else {
-                    crate::i18n::plural(
-                        failed,
-                        "{} item could not be deleted",
-                        "{} items could not be deleted",
-                    )
-                    .into()
-                });
-            }
         }
         cx.notify();
-    }
-
-    pub fn restore_entry(&mut self, id: cleis_core::EntryId, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        s.remember_entries(&[id]);
-        match s.vault.restore_entry(id) {
-            Ok(_) => {
-                if let Some(i) = s.trash.iter().position(|e| e.id == id) {
-                    let e = s.trash.remove(i);
-                    s.selected = Some(e.id);
-                    s.entries.push(e);
-                    s.refilter();
-                }
-                s.toast = Some(tr("Restored").into());
-            }
-            Err(err) => s.toast = Some(crate::trf!("Not restored: {}", err).into()),
-        }
-        cx.notify();
-    }
-}
-
-impl CleisApp {
-    /// Mockup 49i: one backup deleted, asked first (it cannot come back).
-    /// `org`: one of the organization's (mockup 50f), named by its date.
-    pub fn ask_delete_backup(
-        &mut self,
-        file: std::path::PathBuf,
-        org: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let name = if org {
-            std::fs::metadata(&file)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| crate::format::when(d.as_secs() as i64, cleis_core::now()))
-                .unwrap_or_default()
-        } else {
-            file.file_stem()
-                .map(|n| n.to_string_lossy().trim_start_matches("vault-").to_owned())
-                .unwrap_or_default()
-        };
-        if let Some(s) = self.session() {
-            s.backup_to_delete = Some(file);
-        }
-        self.ask(
-            Confirm {
-                title: if org {
-                    tr("Delete this backup?").to_owned()
-                } else {
-                    crate::trf!("Delete the backup of {}?", name)
-                }
-                .into(),
-                body: if org {
-                    crate::trf!(
-                        "{}: this copy of the organization is erased from this computer. The organization stays.",
-                        name
-                    )
-                } else {
-                    tr("This dated copy is erased from this computer. The vault stays.").to_owned()
-                }
-                .into(),
-                button: tr("Delete").into(),
-                action: ConfirmAction::DeleteBackup,
-                alt: None,
-            },
-            cx,
-        )
-    }
-
-    /// Empty trash (the Trash page's button, the sidebar's right-click): asked first.
-    pub fn ask_empty_trash(&mut self, cx: &mut Context<Self>) {
-        let Some(n) = self.session().map(|s| s.trash.len()).filter(|n| *n > 0) else {
-            return;
-        };
-        self.ask(
-            Confirm {
-                title: crate::trf!(
-                    "Delete {} item{} for good?",
-                    n,
-                    if n == 1 { "" } else { "s" }
-                )
-                .into(),
-                body: "They are erased from this computer and cannot be restored.".into(),
-                button: tr("Empty trash").into(),
-                action: ConfirmAction::EmptyTrash,
-                alt: None,
-            },
-            cx,
-        )
     }
 }

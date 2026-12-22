@@ -257,7 +257,6 @@ impl CleisApp {
                 return;
             }
         };
-        self.outlook_url = Some(pending.url.clone());
         if !cfg!(test) && !self.demo && e.api == Endpoints::official(c).api {
             cx.open_url(&pending.url);
         }
@@ -923,11 +922,11 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
             )
             .child(Input::new(&ui.shared).id("signin-shared"));
         let seg = |prefix: &'static str, write: bool, cx: &mut Context<CleisApp>| {
-            let mut sb = super::agenda::SegBox::new(prefix);
+            let mut sb = super::commun::SegBox::new(prefix);
             for (k, label, on) in [("ro", "Read only", !write), ("rw", "Read and write", write)] {
                 let to = k == "rw";
                 sb = sb.opt(
-                    super::agenda::seg_button(
+                    super::commun::seg_button(
                         if k == "ro" {
                             "signin-con-ro"
                         } else {

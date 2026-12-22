@@ -75,10 +75,6 @@ pub struct Confirm {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
-    PurgeEntry(EntryId),
-    EmptyTrash,
-    /// The Library's trash (D-154).
-    EmptyLibTrash,
     /// A contact of the trash deleted for good.
     DeleteContact(cleis_core::ContactId),
     /// The contacts' trash emptied (30/11/2026).
@@ -93,39 +89,12 @@ pub enum ConfirmAction {
     RevokeInvite(uuid::Uuid),
     LeaveOrg,
     RotateKey,
-    DisconnectPlace,
-    /// Settings › Account › Revoke access (mockup 39c): Cleis forgets GitHub, then GitHub's page
-    /// for Cleis opens to remove the authorization everywhere.
-    RevokeGitHub,
-    /// D-104: the same for a Microsoft or Google account (Google revoked at once).
-    RevokeCloud,
     /// D-76: no more master password.
     RemovePassword,
-    /// Mockup 37l: every dated copy on this computer.
-    DeleteBackups,
-    /// Mockup 49i: one dated copy (`Session::backup_to_delete`).
-    DeleteBackup,
     /// Mockup 49l: leaving refused, Settings › Members instead.
     GoMembers,
-    /// Mockup 49l: leaving refused, the organization's deletion instead (Server page).
-    OpenDeleteOrg,
-    /// D-113: a sign-in label used by items (`Session::label_to_delete`); they go back to a
-    /// password.
-    DeleteSignLabel,
     /// Mockup 71c: a contacts' label (`contacts_ui.label_aim`) taken off every contact.
     DeleteContactLabel,
-    /// D-208: what Cleis keeps at a place erased, then the place disconnected
-    /// (`Session::place_to_erase`: `main` or a copy's id).
-    ErasePlace,
-    /// Mockup 79c (D-261): "Sync my Private Data" turned off on the main place.
-    StopMainSync,
-    /// D-211: the vault moved to `Session::vault_move_to` at the next start.
-    MoveVault,
-    /// Mockup 66d: My calendar deleted, its events and tasks with it.
-    DeleteLocalCalendar,
-    /// Mockup 74h: an account disconnected (`AgendaUi::disconnect`), saying what stays and what
-    /// goes.
-    DisconnectAccount,
 }
 
 pub struct Welcome {
@@ -134,28 +103,12 @@ pub struct Welcome {
     pub confirm: Entity<InputState>,
     pub error: Option<SharedString>,
     pub busy: bool,
-    /// "Restore my vault" (screen 22) instead of creating one.
-    pub restore: Option<crate::screens::welcome::Restore>,
-    /// "Add an organization server" chosen (screen 03): joined once the vault exists.
-    pub org: bool,
-    /// The option chosen (mockups 40, 27/11/2026): none, the three options alone in the middle;
-    /// one, they move up and how the vault opens appears under them.
-    pub choice: Option<crate::screens::welcome::Start>,
-    /// Counts the moves up and down (each one replays the animation), and the way of the last.
-    pub round: u32,
-    pub up: bool,
-    /// Height of what appears under the options, measured: how far they move.
-    pub below_h: std::rc::Rc<std::cell::Cell<f32>>,
     pub join: crate::screens::org::JoinForm,
     /// How this computer will open the vault (mockup 35i, D-76).
     pub opening: crate::opening::Mode,
     /// Mockup 37h: the PIN, typed twice, when the vault opens with one.
     pub pin: crate::screens::pin::PinBoxes,
     pub pin_confirm: crate::screens::pin::PinBoxes,
-    /// D-211: the folder chosen for the new vault (`None`: Cleis' data folder).
-    pub place: Option<PathBuf>,
-    /// "Choose a location" picked (the folder may not be chosen yet).
-    pub custom_place: bool,
 }
 
 pub struct Unlock {
@@ -307,8 +260,6 @@ pub struct Session {
     pub filter: Filter,
     pub selected: Option<EntryId>,
     pub search: Entity<InputState>,
-    /// Mockup 71f: the search over every tab (Ctrl+K), when open.
-    pub search_all: Option<crate::screens::search_all::SearchAll>,
     pub query: String,
     pub reveal: bool,
     pub toast: Option<SharedString>,
@@ -329,8 +280,6 @@ pub struct Session {
     pub keys_focus: gpui_kit::FocusHandle,
     /// Main window shortcuts (Ctrl+L lock, Ctrl+F search) when no field has the focus.
     pub main_focus: gpui_kit::FocusHandle,
-    /// Boxes of the selected item (inspector).
-    pub editor: Option<crate::editor::EntryEditor>,
     /// Inspector on its History tab.
     pub history_tab: bool,
     /// The item panel's Linked tab (mockup 71d), and its contact picker open.
@@ -338,22 +287,8 @@ pub struct Session {
     pub link_contact_menu: bool,
     /// Question shown over the window.
     pub confirm: Option<Confirm>,
-    /// The backup the confirmation is about (mockup 49i).
-    pub backup_to_delete: Option<std::path::PathBuf>,
-    /// D-208: the place whose Cleis data is about to be erased (`main` or a copy's id).
-    pub place_to_erase: Option<String>,
-    /// D-211: the folder the vault moves to once asked.
-    pub vault_move_to: Option<std::path::PathBuf>,
     /// The sign-in label asked to be deleted (D-113).
     pub label_to_delete: Option<String>,
-    /// Mac (28/11/2026): Autofill was switched on without Accessibility; its row pulses until
-    /// the permission works, then Autofill turns on by itself.
-    pub ax_attention: bool,
-    /// Its check every second while it pulses.
-    pub ax_watch: Option<gpui_kit::Task<()>>,
-    /// Whether filling needs Accessibility here, and whether it works (set at each render of
-    /// Settings › Autofill).
-    pub ax_state: (bool, bool),
     /// The window's width at the last frame: bars too wide for it fold (small screens).
     pub win_w: f32,
     /// The window's height at the last render (the month's rows, D-183).
@@ -362,15 +297,8 @@ pub struct Session {
     pub background: Option<(i64, Option<std::sync::Arc<gpui_kit::Image>>)>,
     /// The open picker's lines that Up, Down and Enter reach (D-184).
     pub nav: crate::ui::KeyNav,
-    /// A rectangle drawn to pick several things (D-184), and when the last one ended.
-    pub marquee: Option<crate::marquee::Marquee>,
-    pub marquee_done: Option<std::time::Instant>,
-    /// Sync & backups: every backup listed, not only the 5 latest (mockup 49i).
-    pub backups_all: bool,
     /// Columns menu of the vault (screen 02).
     pub columns_menu: Option<crate::screens::columns::ColumnsMenu>,
-    /// Settings › Import & export, kept while moving between pages.
-    pub import: crate::screens::import::ImportState,
     /// Contacts tab: filter, search, inspector boxes, menus (screens 20, 21).
     pub contacts_ui: crate::screens::contacts::ContactsUi,
     /// Positions of the scrolled areas (their bars, the middle click).
@@ -389,7 +317,6 @@ pub struct Session {
     /// fill until then.
     pub parts_locked: bool,
     pub part_unlock: Option<crate::screens::parts::PartUnlock>,
-    pub fill_grace: Option<std::time::Instant>,
     /// A locked part chosen in its tab's sidebar (its card shown): "library".
     pub part_view: Option<&'static str>,
     /// Mockup 67a: the organization (its key) whose card shows in the Library or the Calendar,
@@ -397,25 +324,10 @@ pub struct Session {
     pub org_card: Option<String>,
     /// Quick Access or autofill waits for the unlock method: the card is in the dialog only.
     pub part_asking: bool,
-    /// This device's sync place and backups (Settings › Sync & backups).
-    pub sync: crate::sync::SyncConfig,
-    pub sync_menu: bool,
-    /// Sync & backups (mockups 49f, 49g): `add`, `main` or a copy place's id, its menu open.
-    pub place_menu: Option<String>,
-    /// Mockups 69c, 69c2: the dialog of a shared sync, what the one being made will share.
-    pub shared: crate::screens::shared_sync::SharedUi,
     /// Mockup 69d: the mailbox page of the organization shown.
     pub mailbox: crate::mailbox::MailboxUi,
     /// Lot 70 (D-245): the Billing records and the tab's state.
     pub billing: crate::billing::Billing,
-    /// The account's menu, under its picture at the top right (mockup 40d).
-    pub account_menu: bool,
-    /// Mockup 46c: the profile edited under its picture.
-    pub profile_edit: Option<crate::screens::profile::ProfileEdit>,
-    /// Health tab: space shown and issue filter.
-    pub health: crate::screens::health::HealthUi,
-    /// Mockup 77c: what Have I Been Pwned said of the passwords (in memory only).
-    pub leaks: crate::leaks::Leaks,
     /// Open select of Settings › Preferences.
     pub pref_menu: Option<&'static str>,
     /// Vault toolbar: Filter menu (screen 01b) and Cards view.
@@ -426,6 +338,8 @@ pub struct Session {
     pub vault_cards: bool,
     /// The organization shown (tab, settings, activity), if any (D-59). The vault's other
     /// organizations wait in `orgs_idle` and take its place while they are shown or synced (D-69).
+    /// This computer's id for the vault (`org::device_id`).
+    pub device: String,
     pub org: Option<crate::org::OrgSession>,
     pub orgs_idle: Vec<crate::org::OrgSession>,
     /// Reelin (D-60): a test company. Its PDFs say "ESSAI" and nothing is sent outside.
@@ -436,12 +350,6 @@ pub struct Session {
     pub scope: Scope,
     /// Personal folders (D-62): the dialog open, the folder whose menu is open.
     pub folder: Option<FolderDialog>,
-    /// Sync & backups: GitHub / SFTP place being set up (D-65).
-    pub place: Option<crate::screens::places::PlaceDialog>,
-    /// The main place holds another vault (D-172): what to do with the two.
-    pub other_vault: Option<crate::screens::other_vault::Ask>,
-    /// Settings › Account: the account chosen before "Sign in" (36b; none: Local).
-    pub account_pick: Option<crate::sync::Provider>,
     pub folder_menu: Option<cleis_core::SpaceId>,
     /// Customize mode (mockup 35f): handles to reorder, crosses to delete, shortcuts shown or hidden.
     pub customize: bool,
@@ -472,18 +380,12 @@ pub struct Session {
     /// Settings › Organization: joining one from an open vault.
     pub join: crate::screens::org::JoinForm,
     pub join_subs: Vec<Subscription>,
-    /// Sync & backups › Delete account (mockup 37m).
-    pub erase: Option<crate::screens::erase::EraseAccount>,
     /// Security › Opening Cleis › PIN: the new PIN typed twice (mockup 37f).
     pub pin_setup: Option<crate::screens::pin::PinSetup>,
-    /// Views behind and ahead: the mouse's side buttons, Alt+← / Alt+→ (27/11/2026).
-    pub history: crate::nav::History,
-    /// The day the renewal dates were last moved on (D-122).
-    pub rolled_day: i64,
-    /// Calendar tab: events, tasks, the day shown, the form (0.3.0).
-    pub agenda: crate::screens::agenda::AgendaUi,
-    /// Library tab: pages, tables (0.3.0, D-151).
-    pub library: crate::screens::library::LibraryUi,
+    /// The calendars' events and tasks, for the time spent on the projects.
+    pub travail: crate::travail::Travail,
+    /// The organization's pages: the project tables.
+    pub pages: crate::pages::Pages,
 }
 
 /// Vaults shown by the Vault tab: everything (one tab), the personal vault, or one organization
@@ -744,7 +646,7 @@ impl Session {
     ) -> std::collections::HashMap<cleis_core::SpaceId, (usize, usize)> {
         use cleis_store::SpaceKind;
         let mut out = std::collections::HashMap::new();
-        let mine = crate::screens::sidebar::ordered(
+        let mine = crate::screens::commun::ordered(
             self,
             self.spaces
                 .iter()
@@ -767,7 +669,7 @@ impl Session {
                 continue;
             };
             // As the sidebar: the spaces the organization names (contacts: its folders).
-            let mut theirs = crate::screens::sidebar::ordered(
+            let mut theirs = crate::screens::commun::ordered(
                 self,
                 self.spaces.iter().filter(|sp| {
                     sp.for_contacts == contacts
@@ -784,7 +686,7 @@ impl Session {
         }
         // Spaces no membership claims (an organization left, the demo without its server):
         // last, together, as in the sidebar.
-        let orphans = crate::screens::sidebar::ordered(
+        let orphans = crate::screens::commun::ordered(
             self,
             self.spaces.iter().filter(|sp| {
                 sp.for_contacts == contacts
@@ -1057,65 +959,21 @@ pub struct CleisApp {
     /// Reelin (D-55) : dessinée dans la fenêtre de Reelin, qui a sa barre de titre ; l'accueil et
     /// l'ouverture du coffre n'en posent pas une seconde.
     pub embedded: bool,
-    /// Sign in with GitHub under way (mockup 37n), whatever the phase.
-    pub github: Option<crate::screens::github::GitHubSignIn>,
-    /// Signed in on the first launch with no vault on the account (mockup 37r): the vault made
-    /// next is saved to it.
-    pub github_after: Option<crate::screens::github::Signed>,
-    /// Where GitHub is: github.com, or the tests' stand-in.
-    pub github_hosts: crate::github_login::Hosts,
-    /// Sign in with Microsoft or Google under way (D-104), whatever the phase.
-    pub cloud: Option<crate::screens::cloud::CloudSignIn>,
-    /// Signed in on the first launch with no vault in the account: the vault made next goes
-    /// there (the place and its secret).
-    pub cloud_after: Option<(crate::remote::RemotePlace, crate::remote::Secret)>,
-    /// The calendars asked with the vault's sign-in, connected once a vault is open.
-    pub calendar_after: Option<crate::screens::cloud::CalendarAfter>,
-    /// Mockup 66f: "Import my contacts" ticked in the sign-in box.
-    pub contacts_wanted: bool,
-    /// Mockup 69c: the sign-in under way is for a shared sync (`true`: a new one, `false`: to
-    /// join the one the account holds), not for the vault's place.
-    pub cloud_shared: Option<bool>,
-    /// The contacts to read once a vault is open: (provider, API, access token).
-    pub contacts_after: Option<(crate::cloud::Cloud, String, String)>,
     /// Where Microsoft and Google are: their own addresses, or the tests' stand-in.
     pub cloud_hosts: crate::cloud::CloudHosts,
-    /// The tests' stand-in for every subscribed link (D-163): read instead of the network.
-    pub ics_stand_in: Option<String>,
-    /// The tests' stand-in for every web page read (D-171: a bookmark's page).
-    pub web_stand_in: Option<String>,
-    /// The tests' and demo's stand-in for Have I Been Pwned: a password's SHA-1 (upper-case
-    /// hexadecimal) and how often it was seen (mockup 77c).
-    pub pwned_stand_in: Option<std::collections::BTreeMap<String, u64>>,
     /// The tests' stand-in for the DNS of Merge & fix › E-mail addresses (mockup 59f).
     pub mail_stand_in: Option<std::collections::BTreeMap<String, cleis_core::email_check::Verdict>>,
     /// When the click-outside layer last closed a menu: the button of that menu, clicked to
     /// close it, must not open it again with the same click (01/12/2026).
     pub menus_closed_at: Option<(std::time::Instant, String)>,
-    /// The Microsoft page opened to connect Outlook (D-163), for the tests' browser.
-    pub outlook_url: Option<String>,
     /// Theme forced on the command line (screenshots); otherwise preferences decide.
     pub forced_mode: Option<Mode>,
     /// The colour wheel's field to rewrite at the next render (it needs the window).
     pub wheel_field: Option<(Entity<InputState>, String)>,
-    /// Filling needs the Accessibility permission (a Mac), and how it is checked (replaced in
-    /// the tests, 28/11/2026).
-    pub ax_needed: bool,
-    pub ax_allowed: fn() -> bool,
     /// Main window, brought back when a shortcut is pressed while the vault is locked.
     pub main_window: Option<gpui_kit::AnyWindowHandle>,
-    /// The small window that unlocks for a fill (mockup 68b), when one is open.
-    pub fill_popup: Option<crate::screens::fill_unlock::FillPopup>,
-    /// Mockup 63: a fill or copy of a locked part waiting for the unlock method.
-    pub part_wait: Option<crate::screens::parts::PartWait>,
-    pub autofill: crate::autofill::AutofillState,
     /// Screenshots and tests: never take the system shortcuts.
     pub no_shortcuts: bool,
-    /// An e-mail provider chosen in Settings › Server, put in the boxes at the next drawing.
-    /// Notification area icon; while it exists, closing the window hides it (D-55).
-    pub tray: Option<crate::tray::Tray>,
-    /// Windows: handle of the main window, hidden and shown from the tray.
-    pub main_hwnd: Option<u64>,
     /// Demo vault (`--demo`, `--try-autofill`): nothing is registered on the computer.
     pub demo: bool,
     /// Reelin : le vrai nom de cet ordinateur, même dans le coffre d'essai (pas « MAC-LEA »).
@@ -1176,19 +1034,13 @@ impl CleisApp {
     ) -> Self {
         // Heights measured by another window (an earlier test on this thread) do not apply here.
         crate::ui::forget_fold_heights();
-        // One tick per second keeps 2FA codes and their countdown current.
+        // One tick per second: the organization's syncs, the lock after inactivity.
         let ticker = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let Ok(idle) = this.update(cx, |app, cx| {
                     cx.notify();
                     app.update_due(cx);
-                    if app.auto_sync_due() {
-                        app.sync(true, cx);
-                    }
-                    if app.auto_backup_due() {
-                        app.backup(true, cx);
-                    }
                     // Every organization of the vault, each in turn (D-69).
                     for key in app.org_keys() {
                         app.in_org(&key, |app| {
@@ -1207,10 +1059,6 @@ impl CleisApp {
                     }
                     // An organization asks again after its own inactivity delay (D-98).
                     app.org_idle_check(cx);
-                    // D-122: a new day may move renewal dates on.
-                    app.roll_renewals(cx);
-                    // My calendar as the organizations' members see it (D-149).
-                    app.agenda_tick(cx);
                     app.idle_lock_due().then_some(app.main_window).flatten()
                 }) else {
                     break;
@@ -1230,15 +1078,9 @@ impl CleisApp {
             embedded: false,
             forced_mode,
             wheel_field: None,
-            ax_needed: cfg!(target_os = "macos"),
-            ax_allowed: cleis_autofill::accessibility_allowed,
             main_window: Some(window.window_handle()),
-            part_wait: None,
-            autofill: Default::default(),
             no_shortcuts: false,
             opened: vec![],
-            tray: None,
-            main_hwnd: crate::tray::hwnd_of(window),
             demo: false,
             nom_reel: false,
             start_locked: false,
@@ -1250,40 +1092,16 @@ impl CleisApp {
             },
             toast_seen: None,
             toast_life: Duration::from_millis(4000),
-            github: None,
-            github_after: None,
-            github_hosts: Default::default(),
-            cloud: None,
-            cloud_after: None,
-            calendar_after: None,
-            contacts_wanted: false,
-            cloud_shared: None,
-            contacts_after: None,
             cloud_hosts: Default::default(),
-            ics_stand_in: None,
-            web_stand_in: None,
             mail_stand_in: None,
-            pwned_stand_in: None,
             menus_closed_at: None,
-            outlook_url: None,
             _ticker: ticker,
             _subs: vec![],
             _activation: None,
-            fill_popup: None,
         };
         app._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
             this.window_activation(window.is_window_active(), window, cx)
         }));
-        // A server started by Cleis stops with it (an installed service does not).
-        // The files opened with the computer's apps (D-157) are erased on quitting too, and
-        // those a crash left behind at the next launch.
-        cx.on_app_quit(|this, _| {
-            crate::host::stop();
-            this.erase_opened_copies();
-            async {}
-        })
-        .detach();
-        crate::screens::lib_files::erase_stale_copies();
         if app.path.exists() {
             app.show_unlock(window, cx);
             // "Nothing" on this computer (D-76): the vault opens by itself at launch.
@@ -1373,18 +1191,10 @@ impl CleisApp {
             confirm,
             error: None,
             busy: false,
-            restore: None,
-            org: false,
-            choice: None,
-            round: 0,
-            up: true,
-            below_h: Default::default(),
             join,
             opening: crate::opening::Mode::Password,
             pin: crate::screens::pin::PinBoxes::new(crate::opening::DEFAULT_PIN_LEN, cx),
             pin_confirm: crate::screens::pin::PinBoxes::new(crate::opening::DEFAULT_PIN_LEN, cx),
-            place: None,
-            custom_place: false,
         }));
         cx.notify();
     }
@@ -1475,7 +1285,7 @@ impl CleisApp {
             None
         };
         // Joining: the code must be checked and, without a name in the invitation, one typed.
-        let join = if w.org {
+        let join = {
             let read = |e: &Option<Entity<InputState>>| {
                 e.as_ref()
                     .map(|i| i.read(cx).value().to_string())
@@ -1507,35 +1317,16 @@ impl CleisApp {
                 return;
             }
             Some((read(&j.address), read(&j.code), name, read(&j.email)))
-        } else {
-            None
         };
-        // D-211: a folder of one's choice, or Cleis' data folder.
-        let chosen = if w.custom_place {
-            match &w.place {
-                Some(d) => Some(d.join("vault.cleis")),
-                None => {
-                    w.error = Some(tr("Choose a folder for the vault").into());
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        if let Some(p) = chosen.as_ref().filter(|p| p.exists()) {
-            w.error = Some(crate::trf!("A vault is already there: {}", p.display()).into());
+        // Reelin chose where the vault goes (`entreprise.rs`).
+        if self.path.exists() {
+            w.error = Some(crate::trf!("A vault is already there: {}", self.path.display()).into());
             cx.notify();
             return;
         }
         w.busy = true;
         w.error = None;
         cx.notify();
-        if let Some(p) = &chosen {
-            self.path = p.clone();
-        } else if !self.no_shortcuts && crate::folders::location().vault.is_some() {
-            self.path = crate::folders::default_vault();
-        }
         let path = self.path.clone();
         let challenge = crate::opening::new_challenge();
         cx.spawn_in(window, async move |this, cx| {
@@ -1619,16 +1410,6 @@ impl CleisApp {
             };
             this.update_in(cx, |this, window, cx| match res {
                 Ok((v, joined)) => {
-                    // D-211: where the vault is, for the next starts.
-                    // (Not from the tests and the demo, whose vaults are temporary.)
-                    let kept = if this.no_shortcuts || this.demo {
-                        Ok(())
-                    } else {
-                        let mut loc = crate::folders::location();
-                        loc.vault = (this.path != crate::folders::default_vault())
-                            .then(|| this.path.clone());
-                        crate::folders::save_location(&loc)
-                    };
                     let failed = match joined {
                         Some(Ok(m)) => {
                             let _ = v.set_org_setting(crate::org::SETTING, &Some(m));
@@ -1638,21 +1419,12 @@ impl CleisApp {
                         None => None,
                     };
                     this.enter(v, window, cx);
-                    // Mockup 66a: a new vault has no local calendar; made on demand.
-                    this.calendar_prefs(|p| p.no_local = true, cx);
-                    if let Err(e) = kept {
-                        this.toast_for(crate::trf!("Vault place not kept: {}", e), 8, cx);
-                    }
-                    // The recovery key, shown once (mockup 35i: "shown next"); without one, the
-                    // account (if signed in) is reached at once.
-                    match recovery {
-                        Some(key) => {
-                            if let Some(s) = this.session() {
-                                s.security.dialog =
-                                    Some(crate::screens::security::SecDialog::RecoveryKey(key));
-                            }
-                        }
-                        None => this.resume_github(window, cx),
+                    // The recovery key, shown once (mockup 35i: "shown next").
+                    if let Some(key) = recovery
+                        && let Some(s) = this.session()
+                    {
+                        s.security.dialog =
+                            Some(crate::screens::security::SecDialog::RecoveryKey(key));
                     }
                     if let Some(e) = failed {
                         this.toast_for(crate::trf!("Not joined: {}", e), 8, cx);
@@ -1970,7 +1742,6 @@ impl CleisApp {
             filter: Filter::All,
             selected: None,
             search,
-            search_all: None,
             query: String::new(),
             reveal: false,
             toast: None,
@@ -1983,27 +1754,16 @@ impl CleisApp {
             recording: None,
             keys_focus: cx.focus_handle(),
             main_focus: cx.focus_handle(),
-            editor: None,
             history_tab: false,
             linked_tab: false,
             link_contact_menu: false,
             confirm: None,
-            backup_to_delete: None,
-            place_to_erase: None,
-            vault_move_to: None,
             label_to_delete: None,
-            ax_attention: false,
-            ax_watch: None,
-            ax_state: (false, false),
             win_w: 1440.,
             win_h: 900.,
             background: None,
             nav: Default::default(),
-            marquee: None,
-            marquee_done: None,
-            backups_all: false,
             columns_menu: None,
-            import: Default::default(),
             contacts_ui: Default::default(),
             scrolls: Default::default(),
             side_flip: Default::default(),
@@ -2013,30 +1773,17 @@ impl CleisApp {
             last_activity: std::time::Instant::now(),
             parts_locked: false,
             part_unlock: None,
-            fill_grace: None,
             part_view: None,
             org_card: None,
             part_asking: false,
-            sync: crate::sync::load_config(&self.path),
-            sync_menu: false,
-            place_menu: None,
-            shared: Default::default(),
             mailbox: Default::default(),
             billing: Default::default(),
-            account_menu: false,
-            profile_edit: None,
-            health: Default::default(),
-            leaks: Default::default(),
             pref_menu: None,
             vault_filter: Default::default(),
             filter_menu: false,
             picked_move: false,
             vault_cards: false,
-            org: None,
             folder: None,
-            place: None,
-            other_vault: None,
-            account_pick: None,
             folder_menu: None,
             customize: false,
             resize: None,
@@ -2051,18 +1798,17 @@ impl CleisApp {
             opening: crate::opening::mode(&self.path),
             after_password: None,
             ctx: None,
+            org: None,
             orgs_idle: vec![],
+            device: crate::org::device_id(&self.path),
             essai: false,
             vault_name: None,
             scope: Scope::All,
             join: Default::default(),
             join_subs: vec![],
-            erase: None,
             pin_setup: None,
-            history: Default::default(),
-            rolled_day: 0,
-            agenda: Default::default(),
-            library: Default::default(),
+            travail: Default::default(),
+            pages: Default::default(),
         };
         // 14/12/2026: the contact types retired (their fields kept when a contact fills them),
         // the organizations' label colours, the fields contacts carry.
@@ -2070,11 +1816,8 @@ impl CleisApp {
         crate::screens::contact_fields::load_shared(&mut s);
         match s.prefs.start_in.as_str() {
             "contacts" if s.prefs.tabs.contacts => s.tab = Tab::Contacts,
-            // Mockup 49e: one Vault tab, My vault's section (all its folders).
-            "vault:personal" if !s.vault_tabs() => s.filter = Filter::Personal,
             _ => {}
         }
-        s.refilter();
         window.focus(&s.main_focus.clone(), cx);
         self.phase = Phase::Main(Box::new(s));
         // Opened by the start key of "Tabs" locking: the tabs chosen locked at once.
@@ -2087,89 +1830,20 @@ impl CleisApp {
             }
         }
         self.keep_start_key();
-        self.load_agenda();
+        self.load_work();
         self.load_org(cx);
         // D-176: this computer among the vault's devices.
         self.note_device();
-        self.take_calendar_after(cx);
-        self.roll_renewals(cx);
-        // Mockup 77c (user's request, 13/12/2026): leaks asked at each start.
-        self.check_leaks(true, cx);
-        // Start in a vault tab (mockup 37k): known once the organizations are loaded.
-        let start = self.session().and_then(|s| {
-            let key = s.prefs.start_in.strip_prefix("vault:")?;
-            if !s.vault_tabs() {
-                return None;
-            }
-            if key == "personal" {
-                Some(Scope::Personal)
-            } else {
-                s.org_tabs()
-                    .iter()
-                    .any(|(k, _)| k == key)
-                    .then(|| Scope::Org(key.to_owned()))
-            }
-        });
-        if let Some(scope) = start {
-            self.open_tab(Tab::Vault, Some(scope), cx);
-        }
-        // 04/12/2026: Start in another tab of the navigation (when it is shown).
-        let other = self.session().and_then(|s| {
-            let t = &s.prefs.tabs;
-            match s.prefs.start_in.as_str() {
-                "library" if t.library => Some(Tab::Library),
-                "calendar" if t.calendar => Some(Tab::Calendar),
-                "health" if t.health => Some(Tab::Health),
-                "billing" if t.billing => Some(Tab::Billing),
-                "activity" if t.activity && s.all_orgs().next().is_some() => Some(Tab::Activity),
-                _ => None,
-            }
-        });
-        if let Some(tab) = other {
-            self.open_tab(tab, None, cx);
-        }
         self.start_tab = self.session().map(|s| s.tab);
         self.open_gate(window, cx);
-        self.check_accessibility(cx);
-        if !cfg!(test) && !self.no_shortcuts {
-            self.sync_autofill(cx);
-        }
-        self.sync_open_at_login();
         cx.notify();
     }
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What was typed and not saved yet goes first.
-        self.flush_edits(cx);
-        // Files opened with the computer's apps: their copies erased (D-157).
-        self.erase_opened_copies();
-        // Last changes sent before the keys are wiped.
-        // A remote place, main or copy (mockup 49f): sent off the interface after locking.
-        let remote = matches!(&self.phase, Phase::Main(s)
-            if s.sync.auto && s.sync.place.is_some() && s.gate.is_none()
-                && (s.sync.remote.is_some() || s.sync.copies.iter().any(|c| c.remote.is_some())));
-        if let Phase::Main(s) = &self.phase
-            && s.sync.auto
-            && s.sync.place.is_some()
-            && s.gate.is_none()
-            && !remote
-        {
-            self.sync(true, cx);
-        }
+        self.flush_contact_editor(cx);
         if let Phase::Main(_) = self.phase {
-            let old = self.show_unlock_taking(window, cx);
-            // GitHub / SFTP (audit L-5): the vault lives on in the background until its last
-            // changes are sent, then it is dropped and its keys wiped.
-            if remote && let Some(Phase::Main(s)) = old {
-                let s = *s;
-                let path = self.path.clone();
-                cx.background_spawn(async move {
-                    if let Err(e) = crate::sync::remote_sync_detached(s.vault, s.sync, &path) {
-                        cleis_autofill::log(&crate::trf!("sync on lock: {}", e));
-                    }
-                })
-                .detach();
-            }
+            self.show_unlock_taking(window, cx);
         }
     }
 
@@ -2184,7 +1858,6 @@ impl CleisApp {
             return;
         }
         s.lang_fr = fr;
-        s.editor = None;
         s.contacts_ui.editor = None;
         let mut boxes = vec![(s.search.clone(), "Search")];
         if let Some(i) = &s.contacts_ui.search {
@@ -2208,7 +1881,6 @@ impl CleisApp {
             a.mode = m;
         }
         theme::apply(&a, cx);
-        save_appearance(prefs);
         cx.notify();
     }
 
@@ -2230,19 +1902,6 @@ impl CleisApp {
     /// Plans the removal of a message set directly in `Session::toast` (render calls it): a
     /// confirmation such as "Saved" goes after 1.5 s, anything else after 4 s.
     pub fn watch_toast(&mut self, cx: &mut Context<Self>) {
-        // D-209: a move of the data folder that did not happen, said once the window is open.
-        if let Phase::Main(s) = &mut self.phase
-            && s.toast.is_none()
-            && let Some(n) = crate::folders::take_notice()
-        {
-            s.toast = Some(
-                crate::trf!(
-                    "Cleis' data stays in its old folder: {}",
-                    crate::i18n::tr_dynamic(&n)
-                )
-                .into(),
-            );
-        }
         let Phase::Main(s) = &self.phase else { return };
         let Some(msg) = s.toast.clone() else {
             self.toast_seen = None;
@@ -2348,26 +2007,9 @@ impl CleisApp {
         entry: EntryId,
         text: String,
         what: &str,
-        fg: Option<cleis_autofill::Foreground>,
+        _fg: Option<cleis_autofill::Foreground>,
         cx: &mut Context<Self>,
     ) {
-        // Mockup 63: an item of a locked part asks the unlock method first.
-        if let Some(s) = self.session()
-            && let Some(e) = s.entries.iter().find(|e| e.id == entry)
-            && s.hides("vault", e.space)
-            && !s.fill_free()
-        {
-            self.ask_part(
-                crate::screens::parts::PartWait::Copy {
-                    entry,
-                    text: zeroize::Zeroizing::new(text),
-                    what: what.to_owned(),
-                    fg,
-                },
-                cx,
-            );
-            return;
-        }
         // Audit L-4: the role's "Copy, fill" right.
         if let Some(s) = self.session()
             && s.entries
@@ -2401,44 +2043,6 @@ impl CleisApp {
                     .is_some_and(|p| p.clear_after_paste)
         });
         self.copy_with(text, what, once, cx);
-    }
-
-    /// D-122: passed renewal dates of running subscriptions move to the next cycle, once a
-    /// day, in the items one may edit.
-    pub fn roll_renewals(&mut self, cx: &mut Context<Self>) {
-        let today = cleis_core::entry::today_days();
-        let Some(s) = self.session() else { return };
-        if s.rolled_day == today {
-            return;
-        }
-        s.rolled_day = today;
-        let ids: Vec<EntryId> = s
-            .entries
-            .iter()
-            .filter(|e| e.plans().iter().any(|p| p.rolled_renewal(today).is_some()))
-            .filter(|e| s.may(e.space, cleis_core::org::Perm::Edit))
-            .map(|e| e.id)
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
-        if s.editor.as_ref().is_some_and(|ed| ids.contains(&ed.entry)) {
-            self.flush_editor(cx);
-        }
-        let Some(s) = self.session() else { return };
-        for id in &ids {
-            if let Some(e) = s.entries.iter_mut().find(|e| e.id == *id) {
-                e.roll_renewals(today);
-                e.touch(None);
-                let _ = s.vault.put_entry(e);
-            }
-        }
-        // The open item's boxes are made again with the new date.
-        if s.editor.as_ref().is_some_and(|ed| ids.contains(&ed.entry)) {
-            s.editor = None;
-        }
-        s.refilter();
-        cx.notify();
     }
 
     pub fn touch_activity(&mut self) {
@@ -2486,51 +2090,8 @@ impl Render for CleisApp {
                 };
                 crate::screens::security::gate(g, &self.tokens(cx).clone(), cx).into_any_element()
             }
-            Phase::Main(_) => {
-                let t = self.tokens(cx).clone();
-                let gh = crate::screens::github::dialog(self, &t, cx)
-                    .or_else(|| crate::screens::cloud::dialog(self, &t, cx))
-                    .or_else(|| crate::screens::data_place::dialog(self, &t, cx))
-                    .or_else(|| {
-                        if self.fill_popup.is_some() {
-                            None
-                        } else {
-                            crate::screens::parts::dialog(self, &t, window, cx)
-                        }
-                    });
-                let main = crate::screens::main::render(self, window, cx).into_any_element();
-                // Mockup 48j: the middle click's anchor; the pointer's moves set its speed; any
-                // press stops it (and does nothing else), releasing the held wheel too.
-                let anchor = self
-                    .autoscroll
-                    .as_ref()
-                    .map(|a| crate::scroll::anchor(a, &t));
-                return gpui_kit::div()
-                    .size_full()
-                    .relative()
-                    .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
-                        this.autoscroll_move(e.position)
-                    }))
-                    .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                        if this.stop_autoscroll(cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_mouse_up(
-                        gpui_kit::MouseButton::Middle,
-                        cx.listener(|this, _, _, cx| this.autoscroll_release(cx)),
-                    )
-                    .child(main)
-                    .children(gh)
-                    .children(anchor)
-                    .into_any_element();
-            }
-        };
-        let gh = {
-            let t = self.tokens(cx).clone();
-            crate::screens::github::dialog(self, &t, cx)
-                .or_else(|| crate::screens::cloud::dialog(self, &t, cx))
-                .or_else(|| crate::screens::data_place::dialog(self, &t, cx))
+            // Reelin draws the open organization itself.
+            Phase::Main(_) => return gpui_kit::div().into_any_element(),
         };
         // First launch and unlock: an empty title bar in the frame colour, so the window still
         // moves and keeps its system buttons.
@@ -2545,60 +2106,45 @@ impl Render for CleisApp {
                 d.child(crate::ui::title_bar(&t, window, gpui_kit::div()))
             })
             .child(gpui_kit::div().flex_1().min_h_0().child(screen))
-            .when_some(gh, |d, dlg| d.relative().child(dlg))
             .into_any_element()
     }
 }
 
-/// The appearance kept in clear, removed with the account (mockup 37m).
-pub fn forget_appearance() {
-    if cfg!(test) {
-        return;
+/// Reads everything again from the vault (after the organization's server brought changes).
+pub fn reload(s: &mut Session) -> cleis_store::Result<()> {
+    // The box being typed in stays (and keeps the keyboard) unless the contact itself changed
+    // elsewhere.
+    let contact_at = s
+        .contacts_ui
+        .editor
+        .as_ref()
+        .and_then(|ed| s.contacts.iter().find(|c| c.id == ed.contact))
+        .map(|c| (c.id, c.updated));
+    s.contacts = s.vault.contacts()?;
+    s.spaces = s.vault.spaces()?;
+    s.columns = s.vault.contact_columns()?;
+    crate::screens::contact_fields::retire_types(s);
+    crate::screens::contact_fields::load_shared(s);
+    s.contact_trash = s.vault.trashed_contacts()?;
+    // D-225: the settings changed here and those changed on another computer, both kept.
+    let theirs = s.vault.preferences()?;
+    let merged = cleis_core::settings::Preferences::merged(&s.prefs, &theirs);
+    if merged != theirs {
+        s.vault.put_preferences(&merged)?;
     }
-    if let Some(p) = appearance_path() {
-        let _ = std::fs::remove_file(p);
+    // A profile changed on another computer is sent to the organization again.
+    if merged.profile != s.prefs.profile
+        && let Some(o) = s.org.as_mut()
+    {
+        o.profile_sent = false;
     }
-}
-
-fn appearance_path() -> Option<PathBuf> {
-    crate::folders::appearance_file()
-}
-
-/// Theme and accent are not secret: kept in clear so the unlock screen already looks right.
-fn save_appearance(p: &Preferences) {
-    if cfg!(test) {
-        return;
+    s.prefs = merged;
+    crate::travail::take_calendars(s);
+    crate::travail::reload(s);
+    crate::pages::reload(s);
+    crate::billing::reload(s);
+    if contact_at.is_none_or(|(id, at)| !s.contacts.iter().any(|c| c.id == id && c.updated == at)) {
+        s.contacts_ui.editor = None;
     }
-    let Some(path) = appearance_path() else {
-        return;
-    };
-    let subset = serde_json::json!({
-        "theme": p.theme,
-        "accent": p.accent,
-        "accent_scope": p.accent_scope,
-        "language": p.language,
-        "update_prereleases": p.update_prereleases,
-        "dark_logo": p.dark_logo,
-        "background": p.background,
-    });
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(path, subset.to_string());
-}
-
-/// Appearance remembered from the last session, or the defaults (dark, bronze, extended).
-pub fn load_appearance() -> Appearance {
-    let p = appearance_path()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<Preferences>(&b).ok())
-        .map(Preferences::upgraded)
-        .unwrap_or_else(|| Preferences {
-            // First launch: the system's language (U-9).
-            language: sys_locale::get_locale().unwrap_or_default(),
-            ..Preferences::default()
-        });
-    // The language too, so the unlock screen speaks it (U-9).
-    crate::i18n::set_language(&p.language);
-    Appearance::from_prefs(&p)
+    Ok(())
 }

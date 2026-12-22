@@ -58,7 +58,7 @@ pub fn shown_fields(s: &Session, c: &Contact) -> Vec<ColumnDef> {
         Some((id, v)) if *id == c.id => v,
         _ => &[],
     };
-    crate::editor::editable_custom(&s.columns, Table::Contacts, c.space)
+    crate::contact_editor::editable_custom(&s.columns, Table::Contacts, c.space)
         .into_iter()
         .filter(|col| c.fields.contains_key(&col.id) || added.contains(&col.id))
         .collect()
@@ -68,7 +68,7 @@ pub fn shown_fields(s: &Session, c: &Contact) -> Vec<ColumnDef> {
 fn other_fields(s: &Session, c: &Contact) -> Vec<ColumnDef> {
     let shown: Vec<ColumnId> = shown_fields(s, c).into_iter().map(|f| f.id).collect();
     let mut v: Vec<(usize, ColumnDef)> =
-        crate::editor::editable_custom(&s.columns, Table::Contacts, c.space)
+        crate::contact_editor::editable_custom(&s.columns, Table::Contacts, c.space)
             .into_iter()
             .filter(|col| !shown.contains(&col.id))
             .map(|col| {

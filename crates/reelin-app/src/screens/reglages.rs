@@ -474,7 +474,7 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
     // Exercice et objectifs : administrateurs seulement (D-41).
     let admin = app.facturation_admin(cx);
     let ex = crate::pilotage::Exercice::de(
-        reelin_socle::screens::agenda::today(),
+        reelin_socle::screens::commun::today(),
         app.base.reglages.debut_exercice,
     );
     let ligne = |label: &str,

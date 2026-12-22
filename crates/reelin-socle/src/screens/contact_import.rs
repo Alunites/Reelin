@@ -217,7 +217,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                         .font_weight(W_MEDIUM)
                         .child(tr("Import contacts")),
                 )
-                .child(super::import::steps(t, step)),
+                .child(super::commun::steps(t, step)),
         )
         .child(crate::scroll::area(
             "cimport-body",
@@ -356,7 +356,7 @@ fn file_box(s: &Session, l: &Loaded, info: String, t: &Tokens, cx: &mut Context<
                     .child(
                         div()
                             .id("cimport-folder")
-                            .child(super::import::select_box(t, name, false))
+                            .child(super::commun::select_box(t, name, false))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.session() {
                                     let st = &mut s.contacts_ui.import;
@@ -455,7 +455,7 @@ fn step_columns(
                     .child(
                         div()
                             .id(SharedString::from(format!("cmap-{i}")))
-                            .child(super::import::select_box(
+                            .child(super::commun::select_box(
                                 t,
                                 target_name(s, &m.target),
                                 skip,
@@ -585,12 +585,12 @@ fn step_review(s: &Session, l: &Loaded, t: &Tokens, cx: &mut Context<CleisApp>) 
         div()
             .flex()
             .gap(px(12.))
-            .child(super::import::stat(t, "New contacts", n, false))
+            .child(super::commun::stat(t, "New contacts", n, false))
             .child(
                 div()
                     .flex_1()
                     .id("cimport-new-fields")
-                    .child(super::import::stat(
+                    .child(super::commun::stat(
                         t,
                         "New fields",
                         r.new_fields.len(),
@@ -600,8 +600,8 @@ fn step_review(s: &Session, l: &Loaded, t: &Tokens, cx: &mut Context<CleisApp>) 
                         d.tooltip(tip(r.new_fields.join(", ")))
                     }),
             )
-            .child(super::import::stat(t, "Already in Cleis", existing, false))
-            .child(super::import::stat(t, "Warnings", r.warnings.len(), true)),
+            .child(super::commun::stat(t, "Already in Cleis", existing, false))
+            .child(super::commun::stat(t, "Warnings", r.warnings.len(), true)),
     );
     if existing > 0 {
         summary = summary.child(

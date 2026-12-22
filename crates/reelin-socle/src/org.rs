@@ -122,39 +122,6 @@ pub struct Local {
     pub folder: Option<PathBuf>,
 }
 
-/// This computer's copy of an organization kept in a shared folder (D-78).
-pub fn replica_dir(vault: &Path, key: &str) -> PathBuf {
-    let mut p = vault.as_os_str().to_owned();
-    p.push(format!(".org-{key}.replica"));
-    PathBuf::from(p)
-}
-
-/// An organization in a shared folder: what opens its copy (off the interface thread).
-#[derive(Clone)]
-pub struct FolderSpec {
-    pub key: String,
-    pub folder: Option<PathBuf>,
-    pub replica: PathBuf,
-    pub member: Option<MemberId>,
-    /// SFTP folder: how this vault signs in there (kept sealed in the vault).
-    pub sftp: Option<SftpSecret>,
-}
-
-/// An SFTP shared folder's sign-in and the server's key, sealed in the vault (D-78).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct SftpSecret {
-    pub secret: crate::remote::Secret,
-    pub host_key: String,
-    /// Mockup 69c: a shared sync kept at a place reached by an account (OneDrive, Google
-    /// Drive): its folder there, `secret` its sign-in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<crate::remote::RemotePlace>,
-}
-
-pub fn sftp_setting(key: &str) -> String {
-    format!("org_sftp:{key}")
-}
-
 /// This computer's file for the organization `key` (one per organization, D-69); the first
 /// version kept a single `.org.json`, still read for the first organization.
 pub fn local_path(vault: &Path, key: &str) -> PathBuf {
@@ -196,10 +163,30 @@ pub fn remembered_setting(device: &str, key: &str) -> String {
 pub fn remove_local(vault: &Path, key: &str) {
     let _ = std::fs::remove_file(local_path(vault, key));
     let _ = std::fs::remove_file(legacy_local_path(vault));
-    // Shared folder (D-78): this computer's copy goes too (the folder itself stays).
-    let replica = replica_dir(vault, key);
-    crate::folder_org::forget(&replica.display().to_string());
-    let _ = std::fs::remove_dir_all(replica);
+}
+
+/// This computer's id for the vault (audit L-8), kept beside it in `<vault>.sync.json` as Cleis
+/// did: the "remembered device" token of each organization is filed under it. Made the first
+/// time.
+pub fn device_id(vault: &Path) -> String {
+    let mut p = vault.as_os_str().to_owned();
+    p.push(".sync.json");
+    let path = PathBuf::from(p);
+    let mut v: serde_json::Value = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(d) = v["device"].as_str().filter(|d| !d.is_empty()) {
+        return d.to_owned();
+    }
+    let d = uuid::Uuid::new_v4().to_string();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("device".into(), d.clone().into());
+        if let Ok(b) = serde_json::to_vec_pretty(&v) {
+            let _ = std::fs::write(&path, b);
+        }
+    }
+    d
 }
 
 /// Setting holding every membership of this vault (D-69); `SETTING` keeps the first, as before.
@@ -285,46 +272,12 @@ pub struct Conn {
     pub setup_code: bool,
     /// The organization's PIN typed (D-79), kept for the sign-ins of this job.
     pub pin: Option<Zeroizing<String>>,
-    /// Shared folder (D-78): no server, the API answered in the app.
-    pub folder: Option<FolderSpec>,
     /// Mockup 62 (D-200): where to try when the address in use does not answer.
     pub others: Vec<String>,
 }
 
-/// The shared folder's API, opened if needed (rebuilds the copy: off the interface thread).
-pub fn folder_api(
-    f: &FolderSpec,
-    device: &str,
-    signing: &Zeroizing<[u8; 32]>,
-) -> Result<seamline_net::LocalApi, NetError> {
-    if let Some(api) = crate::folder_org::api_of(&f.key) {
-        return Ok(api);
-    }
-    let folder = f.folder.as_ref().ok_or_else(|| {
-        NetError::Unreachable(tr("Choose the organization's shared folder").into())
-    })?;
-    let store = crate::folder_store::store_of(folder, f.sftp.as_ref(), &f.key)
-        .map_err(NetError::Unreachable)?;
-    let engine = crate::folder_org::Engine::open_store(
-        store,
-        &folder.display().to_string(),
-        &f.replica,
-        f.member,
-        device,
-        SigningKeyPair::from_secret_bytes(**signing),
-    )
-    .map_err(NetError::Unreachable)?;
-    Ok(crate::folder_org::register(&f.key, engine))
-}
-
 impl Conn {
     pub fn sign_in(&mut self) -> Result<(), NetError> {
-        if let Some(f) = self.folder.clone() {
-            self.client.local = Some(folder_api(&f, &self.device, &self.signing)?);
-            self.client.token = Some("local".into());
-            self.setup_code = false;
-            return Ok(());
-        }
         let (ch, cert): (Challenge, [u8; 32]) = self.client.call_cert("/v1/challenge", &())?;
         let key = SigningKeyPair::from_secret_bytes(*self.signing);
         let reply: SessionReply = self.client.call(
@@ -545,7 +498,7 @@ pub fn sync_job(
     // with the same certificate takes over (the session stays: the same server).
     let mut first = run(&mut conn);
     let mut unreached = vec![];
-    if matches!(first, Err(NetError::Unreachable(_))) && conn.folder.is_none() {
+    if matches!(first, Err(NetError::Unreachable(_))) {
         unreached.push(conn.client.address.clone());
         for alt in conn.others.clone() {
             if answers_at(&alt, &conn.client.trust) {
@@ -798,13 +751,6 @@ impl PinPrompt {
 /// The organization PIN's length when nothing says otherwise (`PinRule::default`).
 pub const PIN_DEFAULT_LEN: u8 = 6;
 
-/// Progress of "Server on the NAS", from its background task.
-enum NasEvent {
-    Step(&'static str),
-    Found(crate::nas::Found),
-    Done(Result<Membership, String>),
-}
-
 /// The organization as this session knows it.
 pub struct OrgSession {
     pub m: Membership,
@@ -1012,7 +958,7 @@ impl CleisApp {
                 continue;
             }
             let mut local = load_local(&path, &key);
-            let rk = remembered_setting(&s.sync.device, &key);
+            let rk = remembered_setting(&s.device, &key);
             match local.remembered.take() {
                 // Older versions kept it in the file: moved into the vault.
                 Some(t) => {
@@ -1085,20 +1031,6 @@ impl CleisApp {
         let mut it = sessions.into_iter();
         s.org = it.next();
         s.orgs_idle = it.collect();
-        hide_org_entries(s);
-        // Hosted here: start the server if nothing answers yet.
-        let host = s.org.as_ref().and_then(|o| {
-            let port = crate::host::port_of(&o.m.address);
-            o.local.host_dir.clone().map(|d| (d, port))
-        });
-        if let (Some((dir, port)), Some(exe), false) = (host, crate::host::server_exe(), demo) {
-            cx.background_spawn(async move {
-                if let Err(e) = crate::host::ensure_running(&exe, &dir, port) {
-                    eprintln!("hosted server: {e}");
-                }
-            })
-            .detach();
-        }
         cx.notify();
     }
 
@@ -1158,397 +1090,6 @@ impl CleisApp {
         if let Some(prev) = s.org.replace(o) {
             s.orgs_idle.insert(i, prev);
         }
-    }
-
-    /// Creates an organization whose server runs on this computer, and joins it as its first
-    /// administrator (D-63).
-    pub fn org_create_here(&mut self, name: String, me: String, cx: &mut Context<Self>) {
-        let email = self.creator_email(cx);
-        let Some(exe) = crate::host::server_exe() else {
-            if let Some(s) = self.session() {
-                s.join.error = Some("seamline-server is not beside Cleis".into());
-            }
-            cx.notify();
-            return;
-        };
-        let Some(s) = self.session() else { return };
-        let public = s.vault.account_public().0;
-        let signing = SigningKeyPair::from_secret_bytes(*s.vault.signing_key().secret_bytes());
-        s.join.busy = true;
-        s.join.error = None;
-        let dir = crate::host::default_dir();
-        let task = cx.background_spawn(async move {
-            let port = crate::host::free_port();
-            let code = crate::host::create(&exe, &dir, name.trim(), port)?;
-            crate::host::ensure_running(&exe, &dir, port)?;
-            let addr = format!("127.0.0.1:{port}");
-            let m = join(&addr, &code, &me, &email, public, &signing)?;
-            Ok::<_, String>((m, dir))
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| {
-                let path = app.path.clone();
-                match r {
-                    Ok((m, dir)) => {
-                        let key = m.key();
-                        let mut local = load_local(&path, &key);
-                        local.host_dir = Some(dir);
-                        save_local(&path, &key, &local);
-                        app.org_joined(Ok(m), cx);
-                        if let Some(s) = app.session() {
-                            s.settings_page = "Server";
-                        }
-                    }
-                    Err(e) => app.org_joined(Err(e), cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Shared folder (D-78): the organization's start written in `folder`, this vault its first
-    /// administrator.
-    pub fn org_create_in_folder(
-        &mut self,
-        name: String,
-        me: String,
-        folder: PathBuf,
-        sftp: Option<SftpSecret>,
-        cx: &mut Context<Self>,
-    ) {
-        let path = self.path.clone();
-        let Some(s) = self.session() else { return };
-        let public = s.vault.account_public().0;
-        let signing = SigningKeyPair::from_secret_bytes(*s.vault.signing_key().secret_bytes());
-        s.join.busy = true;
-        s.join.error = None;
-        let task = cx.background_spawn(async move {
-            // The copy is made under a temporary name: the organization's id is not known yet.
-            let tmp = replica_dir(&path, &format!("new-{}", uuid::Uuid::new_v4()));
-            let mut sftp = sftp;
-            let store: Box<dyn crate::folder_store::Store> =
-                match crate::folder_store::SftpPlace::parse(&folder.to_string_lossy()) {
-                    _ if sftp.as_ref().is_some_and(|s| s.place.is_some()) => {
-                        crate::folder_store::store_of(&folder, sftp.as_ref(), "")?
-                    }
-                    Some(place) => {
-                        let sec = sftp.clone().unwrap_or_default();
-                        let mut st =
-                            crate::folder_store::SftpStore::new(place, sec.secret, sec.host_key)?;
-                        // The server's key, kept from this first connection.
-                        use crate::folder_store::Store;
-                        st.list("")?;
-                        if let Some(s) = sftp.as_mut() {
-                            s.host_key = st.host_key.clone();
-                        }
-                        Box::new(st)
-                    }
-                    None => {
-                        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-                        Box::new(crate::folder_store::LocalStore(folder.clone()))
-                    }
-                };
-            let (engine, org, member) = crate::folder_org::Engine::create_in(
-                store,
-                &folder.display().to_string(),
-                &tmp,
-                name.trim(),
-                me.trim(),
-                public,
-                signing,
-                &device_name(),
-            )?;
-            drop(engine);
-            let key = org.to_string();
-            let replica = replica_dir(&path, &key);
-            let _ = std::fs::remove_dir_all(&replica);
-            let _ = std::fs::remove_dir_all(&tmp);
-            let m = Membership {
-                org,
-                name: name.trim().to_owned(),
-                address: FOLDER.into(),
-                pins: vec![],
-                member,
-                addresses: vec![],
-                mine: vec![],
-            };
-            Ok::<_, String>((m, folder, sftp))
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| app.folder_joined(r, cx)).ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// A shared-folder organization created or joined: where its folder is on this computer and,
-    /// for SFTP, how to sign in there (sealed in the vault).
-    fn folder_joined(
-        &mut self,
-        r: Result<(Membership, PathBuf, Option<SftpSecret>), String>,
-        cx: &mut Context<Self>,
-    ) {
-        let path = self.path.clone();
-        match r {
-            Ok((m, folder, sftp)) => {
-                let key = m.key();
-                let mut local = load_local(&path, &key);
-                local.folder = Some(folder);
-                save_local(&path, &key, &local);
-                if let (Some(sec), Some(s)) = (sftp, self.session()) {
-                    let _ = s.vault.set_org_setting(&sftp_setting(&key), &sec);
-                }
-                // Mockup 69c2: what a new shared sync shares.
-                self.shared_made(&key);
-                self.org_joined(Ok(m), cx);
-            }
-            Err(e) => {
-                if self
-                    .session()
-                    .is_some_and(|s| s.shared.pending.take().is_some())
-                {
-                    self.toast(crate::i18n::tr_dynamic(&e).to_string(), cx);
-                }
-                self.org_joined(Err(e), cx)
-            }
-        }
-    }
-
-    /// Shared folder (D-78): joins the organization in `folder` with an invitation code.
-    pub fn org_join_folder(
-        &mut self,
-        folder: PathBuf,
-        sftp: Option<SftpSecret>,
-        code: String,
-        name: String,
-        email: String,
-        cx: &mut Context<Self>,
-    ) {
-        let path = self.path.clone();
-        let Some(s) = self.session() else { return };
-        let public = s.vault.account_public().0;
-        let secret = Zeroizing::new(*s.vault.signing_key().secret_bytes());
-        s.join.busy = true;
-        s.join.error = None;
-        let task = cx.background_spawn(async move {
-            let mut sftp = sftp;
-            let info = {
-                let mut store = crate::folder_store::store_of(&folder, sftp.as_ref(), "")?;
-                crate::folder_org::Engine::org_file_in(store.as_mut())
-                    .ok_or_else(|| crate::trf!("No Cleis organization in {}", folder.display()))?
-            };
-            if let (Some(sec), Some(place)) = (
-                sftp.as_mut().filter(|s| s.place.is_none()),
-                crate::folder_store::SftpPlace::parse(&folder.to_string_lossy()),
-            ) {
-                let mut st =
-                    crate::folder_store::SftpStore::new(place, sec.secret.clone(), String::new())?;
-                use crate::folder_store::Store;
-                st.list("")?;
-                sec.host_key = st.host_key.clone();
-            }
-            let replica = replica_dir(&path, &info.id.to_string());
-            let key = replica.display().to_string();
-            let spec = FolderSpec {
-                key: key.clone(),
-                folder: Some(folder.clone()),
-                replica,
-                member: None,
-                sftp: sftp.clone(),
-            };
-            let device = device_name();
-            let mut client = Client::new(FOLDER, Trust::Pinned(vec![]));
-            client.local = Some(folder_api(&spec, &device, &secret).map_err(|e| e.to_string())?);
-            client.token = Some("local".into());
-            let signing = SigningKeyPair::from_secret_bytes(*secret);
-            let req =
-                crate::folder_org::proven_join(&code, &name, &email, &device, public, &signing)?;
-            let reply: JoinReply = client.call("/v1/join", &req).map_err(|e| e.to_string())?;
-            crate::folder_org::set_member(&key, reply.member);
-            Ok::<_, String>((
-                Membership {
-                    org: reply.org.id,
-                    name: reply.org.name,
-                    address: FOLDER.into(),
-                    pins: vec![],
-                    member: reply.member,
-                    addresses: vec![],
-                    mine: vec![],
-                },
-                folder,
-                sftp,
-            ))
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| app.folder_joined(r, cx)).ok();
-        })
-        .detach();
-    }
-
-    /// Server on the NAS (D-78): signs in over SSH, finds the system, sends Cleis Server, creates
-    /// the organization there and joins it as its first administrator.
-    pub fn org_create_on_nas(&mut self, name: String, me: String, cx: &mut Context<Self>) {
-        let email = self.creator_email(cx);
-        let Some(j) = self.join_form_mut() else {
-            return;
-        };
-        let Some(n) = j.nas.as_ref() else { return };
-        let value = |e: &Entity<InputState>| e.read(cx).value().trim().to_owned();
-        let host = value(&n.address);
-        let port = value(&n.port).parse::<u16>().unwrap_or(22);
-        let user = value(&n.user);
-        let password = n.password.read(cx).value().to_string();
-        // Mockup 61a: the data folder chosen on the machine.
-        let data = n.data.clone();
-        if host.is_empty() || user.is_empty() {
-            j.error = Some(tr("Enter the machine's address and its account").into());
-            cx.notify();
-            return;
-        }
-        j.busy = true;
-        j.error = None;
-        let nas = crate::nas::Nas {
-            host: host.clone(),
-            port,
-            user,
-            secret: crate::remote::Secret {
-                token: password,
-                ..Default::default()
-            },
-        };
-        let Some(s) = self.session() else { return };
-        let public = s.vault.account_public().0;
-        let signing = SigningKeyPair::from_secret_bytes(*s.vault.signing_key().secret_bytes());
-        let (tx, rx) = async_channel::unbounded::<NasEvent>();
-        cx.background_spawn(async move {
-            let run = || -> Result<Membership, String> {
-                let _ = tx.send_blocking(NasEvent::Step("Looking at the machine"));
-                let found = crate::nas::probe(&nas)?;
-                let _ = tx.send_blocking(NasEvent::Found(found.clone()));
-                let _ = tx.send_blocking(NasEvent::Step("Getting Seamline Server"));
-                let file = found.package(seamline_server::VERSION);
-                let bytes = crate::nas::package_bytes(&file)?;
-                let code = crate::nas::install(
-                    &nas,
-                    &found,
-                    name.trim(),
-                    &bytes,
-                    None,
-                    data.as_deref(),
-                    |s| {
-                        let _ = tx.send_blocking(NasEvent::Step(s));
-                    },
-                )?;
-                let _ = tx.send_blocking(NasEvent::Step("Starting the server"));
-                let up = (0..30).any(|_| {
-                    if crate::nas::answers(&nas.host) {
-                        return true;
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    false
-                });
-                if !up {
-                    return Err(crate::trf!(
-                        "The server does not answer on {}:{}",
-                        nas.host,
-                        crate::nas::PORT
-                    ));
-                }
-                let addr = format!("{}:{}", nas.host, crate::nas::PORT);
-                join(&addr, &code, &me, &email, public, &signing)
-            };
-            let r = run();
-            let _ = tx.send_blocking(NasEvent::Done(r));
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            while let Ok(ev) = rx.recv().await {
-                let done = matches!(ev, NasEvent::Done(_));
-                this.update(cx, |app, cx| {
-                    match ev {
-                        NasEvent::Step(s) => {
-                            if let Some(n) = app.join_form_mut().and_then(|j| j.nas.as_mut()) {
-                                n.step = Some(s);
-                            }
-                        }
-                        NasEvent::Found(f) => {
-                            if let Some(n) = app.join_form_mut().and_then(|j| j.nas.as_mut()) {
-                                n.found = Some(f);
-                            }
-                        }
-                        NasEvent::Done(r) => {
-                            if let Some(n) = app.join_form_mut().and_then(|j| j.nas.as_mut()) {
-                                n.step = None;
-                            }
-                            app.org_joined(r, cx);
-                        }
-                    }
-                    cx.notify();
-                })
-                .ok();
-                if done {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let _ = host;
-        cx.notify();
-    }
-
-    /// Makes the hosted server start with the system (administrator rights asked).
-    pub fn org_install_host(&mut self, cx: &mut Context<Self>) {
-        let Some((dir, port)) = self.session().and_then(|s| s.org.as_ref()).and_then(|o| {
-            let port = crate::host::port_of(&o.m.address);
-            o.local.host_dir.clone().map(|d| (d, port))
-        }) else {
-            return;
-        };
-        let Some(exe) = crate::host::server_exe() else {
-            return;
-        };
-        let task = cx.background_spawn(async move {
-            // The service takes the port: the copy started by Cleis gives it up first.
-            crate::host::stop();
-            let r = crate::host::install_service(&exe, &dir);
-            for _ in 0..30 {
-                if crate::host::listening(port) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-            if r.is_err() {
-                let _ = crate::host::ensure_running(&exe, &dir, port);
-            }
-            r
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| {
-                app.toast(
-                    match r {
-                        Ok(()) => tr("The server now starts with the system").to_owned(),
-                        Err(e) => crate::trf!("Not installed: {}", e),
-                    },
-                    cx,
-                )
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// D-184: the e-mail typed with the new organization (its first member's).
-    fn creator_email(&mut self, cx: &Context<Self>) -> String {
-        self.join_form_mut()
-            .and_then(|j| j.email.clone())
-            .map(|e| e.read(cx).value().trim().to_owned())
-            .unwrap_or_default()
     }
 
     /// L-11 (S-13) : les morceaux d'un fichier de l'espace `space` lus sur le serveur de son
@@ -1612,27 +1153,6 @@ impl CleisApp {
         let o = s.org.as_ref()?;
         let mut client = Client::new(&o.m.address, o.m.trust());
         client.token = o.token.clone();
-        // The copy is this vault's: its folder names it (one vault per run, several in tests).
-        let replica = replica_dir(&self.path, &o.m.key());
-        let rkey = replica.display().to_string();
-        let sftp = s
-            .vault
-            .org_setting::<SftpSecret>(&sftp_setting(&o.m.key()))
-            .ok()
-            .flatten();
-        let folder = o.m.in_folder().then(|| FolderSpec {
-            key: rkey.clone(),
-            folder: o.local.folder.clone(),
-            replica: replica.clone(),
-            member: Some(o.m.member),
-            sftp,
-        });
-        if folder.is_some() {
-            client.local = crate::folder_org::api_of(&rkey);
-            if client.local.is_none() {
-                client.token = None;
-            }
-        }
         Some(Conn {
             client,
             member: o.m.member,
@@ -1645,12 +1165,7 @@ impl CleisApp {
             new_remembered: None,
             setup_code: false,
             pin: None,
-            others: if folder.is_some() {
-                vec![]
-            } else {
-                o.m.others()
-            },
-            folder,
+            others: o.m.others(),
         })
     }
 
@@ -1763,9 +1278,6 @@ impl CleisApp {
 
     /// One sync with this connection (sign-in, push, pull, state) off the interface thread.
     fn org_run(&mut self, conn: Conn, cx: &mut Context<Self>) {
-        // Mockup 69c: a shared sync's folders and their copies, carried first.
-        self.shared_follow(cx);
-        self.keep_renewed_sign_in();
         let Some(s) = self.session() else { return };
         let Some(key) = s.org.as_ref().map(|o| o.m.key()) else {
             return;
@@ -1836,7 +1348,7 @@ impl CleisApp {
             } => {
                 o.token = conn.client.token.clone();
                 // Mockup 62 (D-200): the address that answered is kept first; what each said.
-                if conn.client.address != o.m.address && conn.folder.is_none() {
+                if conn.client.address != o.m.address {
                     o.m.address = conn.client.address.clone();
                     keep_members = true;
                 }
@@ -1916,10 +1428,9 @@ impl CleisApp {
                     was
                 };
                 let key = o.m.key();
-                let _ = s.vault.set_org_setting(
-                    &remembered_setting(&s.sync.device, &key),
-                    &o.local.remembered,
-                );
+                let _ = s
+                    .vault
+                    .set_org_setting(&remembered_setting(&s.device, &key), &o.local.remembered);
                 let mut bare = o.local.clone();
                 bare.remembered = None;
                 save_local(&path, &key, &bare);
@@ -1981,9 +1492,7 @@ impl CleisApp {
                     }
                 }
                 if was_asked {
-                    let _ = crate::sync::reload(s);
-                } else {
-                    hide_org_entries(s);
+                    let _ = crate::app::reload(s);
                 }
             }
             Outcome::NeedCode { wrong, message } => {
@@ -2068,9 +1577,6 @@ impl CleisApp {
                     b.clear();
                 }
                 p.focused = false;
-                if let Some(s) = self.session() {
-                    hide_org_entries(s);
-                }
                 self.org_followups(cx);
                 cx.notify();
                 return;
@@ -2091,7 +1597,7 @@ impl CleisApp {
                 s.org = None;
                 save_memberships(s);
                 remove_local(&path, &key);
-                let _ = crate::sync::reload(s);
+                let _ = crate::app::reload(s);
                 s.toast = Some(crate::trf!("{} was deleted", name).into());
             }
             Outcome::Revoked => {
@@ -2101,7 +1607,7 @@ impl CleisApp {
                 s.org = None;
                 save_memberships(s);
                 remove_local(&path, &key);
-                let _ = crate::sync::reload(s);
+                let _ = crate::app::reload(s);
                 s.toast = Some(crate::trf!("Removed from {}", name).into());
             }
             Outcome::Failed(e) => {
@@ -2664,7 +2170,7 @@ impl CleisApp {
             s.org = (!s.orgs_idle.is_empty()).then(|| s.orgs_idle.remove(0));
             save_memberships(s);
             remove_local(&path, &o.m.key());
-            let _ = crate::sync::reload(s);
+            let _ = crate::app::reload(s);
             if s.tab == crate::app::Tab::Settings && s.org.is_none() {
                 s.settings_page = "Organization";
             }
@@ -2690,32 +2196,11 @@ impl CleisApp {
                 }
             }
         }
-        // Shared folder (D-78): the code is made here and never goes to the folder.
-        let folder = self
-            .session()
-            .and_then(|s| s.org.as_ref())
-            .is_some_and(|o| o.m.in_folder());
-        let mut made = None;
-        if folder {
-            match crate::folder_org::new_invite_secret() {
-                Ok((token, secret)) => {
-                    req.secret = Some(secret);
-                    made = Some(seamline_server::code_for(token, &[0; 32]));
-                }
-                Err(e) => {
-                    self.toast(e, cx);
-                    return;
-                }
-            }
-        }
         self.org_request::<_, InviteReply>(
             "/v1/invites",
             req,
             move |app, r, cx| {
-                if let (Ok(mut r), Some(o)) = (r, app.session().and_then(|s| s.org.as_mut())) {
-                    if let Some(c) = made {
-                        r.code = c;
-                    }
+                if let (Ok(r), Some(o)) = (r, app.session().and_then(|s| s.org.as_mut())) {
                     o.ui.invite_code = Some(r.code);
                     o.ui.invite_sent = r.emailed.then_some(to);
                 }
@@ -2914,7 +2399,7 @@ impl CleisApp {
             cx.notify();
             return;
         }
-        let _ = crate::sync::reload(s);
+        let _ = crate::app::reload(s);
         let org = s.org_of(id).map(|o| o.m.key());
         let info = s.spaces.iter().find(|x| x.id == id).cloned();
         let key = s.vault.space_key(id).cloned();
@@ -2943,7 +2428,7 @@ impl CleisApp {
                     && let Some(s) = app.session()
                 {
                     let _ = s.vault.remove_org_space(id);
-                    let _ = crate::sync::reload(s);
+                    let _ = crate::app::reload(s);
                     if s.filter == crate::app::Filter::Space(id) {
                         s.filter = crate::app::Filter::All;
                         s.refilter();
@@ -3118,33 +2603,15 @@ impl CleisApp {
                     (o.m.address.clone(), to)
                 })
                 .unwrap_or_default();
-            // Shared folder (D-78): the new code is made here.
-            let (secret, made) = if address == FOLDER {
-                match crate::folder_org::new_invite_secret() {
-                    Ok((token, secret)) => (
-                        Some(secret),
-                        Some(seamline_server::code_for(token, &[0; 32])),
-                    ),
-                    Err(e) => {
-                        self.toast(e, cx);
-                        return;
-                    }
-                }
-            } else {
-                (None, None)
-            };
             self.org_request::<_, InviteReply>(
                 "/v1/invites/renew",
                 RenewInvite {
                     id,
                     address,
-                    secret,
+                    secret: None,
                 },
                 move |app, r, cx| {
-                    if let (Ok(mut r), Some(o)) = (r, app.session().and_then(|s| s.org.as_mut())) {
-                        if let Some(c) = made {
-                            r.code = c;
-                        }
+                    if let (Ok(r), Some(o)) = (r, app.session().and_then(|s| s.org.as_mut())) {
                         o.ui.invite_code = Some(r.code);
                         o.ui.invite_sent = r.emailed.then_some(to);
                     }
@@ -3252,24 +2719,6 @@ impl CleisApp {
             None,
             cx,
         )
-    }
-
-    /// A shared sync's sign-in renewed by its store (the token of an account lasts an hour):
-    /// kept in the vault, as the next one comes from it.
-    fn keep_renewed_sign_in(&mut self) {
-        let path = self.path.clone();
-        let Some(s) = self.session() else { return };
-        let Some(o) = s.org.as_ref().filter(|o| o.m.in_folder()) else {
-            return;
-        };
-        let key = o.m.key();
-        let rkey = replica_dir(&path, &key).display().to_string();
-        if let Some(next) = crate::folder_store::take_renewed(&rkey)
-            && let Ok(Some(mut sec)) = s.vault.org_setting::<SftpSecret>(&sftp_setting(&key))
-        {
-            sec.secret = next;
-            let _ = s.vault.set_org_setting(&sftp_setting(&key), &sec);
-        }
     }
 
     /// A space made by an import (D-102): usable at once, the list stays where it is.
@@ -3465,7 +2914,7 @@ impl CleisApp {
             o.names.insert(info.id, info.name.clone());
             o.making.insert(info.id);
         }
-        let _ = crate::sync::reload(s);
+        let _ = crate::app::reload(s);
         let id = info.id;
         if for_contacts && show {
             s.contacts_ui.filter = if unfiled {
@@ -3489,7 +2938,7 @@ impl CleisApp {
                     && let Some(s) = app.session()
                 {
                     let _ = s.vault.remove_org_space(id);
-                    let _ = crate::sync::reload(s);
+                    let _ = crate::app::reload(s);
                 } else if let Some(s) = app.session() {
                     if !for_contacts && show {
                         s.filter = crate::app::Filter::Space(id);
@@ -3579,7 +3028,7 @@ impl CleisApp {
                     && let Some(s) = app.session()
                 {
                     let _ = s.vault.org_rekeyed(&key, &r);
-                    let _ = crate::sync::reload(s);
+                    let _ = crate::app::reload(s);
                     let reserve = s.org.as_mut().and_then(|o| {
                         o.ui.rekey = None;
                         o.ui.reserve_after.take()
@@ -4007,220 +3456,6 @@ impl CleisApp {
     }
 
     // ---------- Organization backups (screen 13) ----------
-
-    /// Copies the server's file, sealed with the backup key, into this computer's backups.
-    pub fn org_backup_now(&mut self, cx: &mut Context<Self>) {
-        let vault = self.path.clone();
-        let Some(s) = self.session() else { return };
-        let Some(o) = s.org.as_ref() else { return };
-        let key = match backup_key(&s.vault) {
-            Ok(k) => k,
-            Err(e) => {
-                s.toast = Some(e.into());
-                cx.notify();
-                return;
-            }
-        };
-        let dir = org_backups_dir(&vault, &o.m);
-        let copy: Option<(crate::remote::RemotePlace, crate::remote::Secret)> = s
-            .vault
-            .org_setting(crate::remote::ORG_BACKUP_SETTING)
-            .ok()
-            .flatten()
-            .flatten();
-        let Some(mut conn) = self.org_conn() else {
-            return;
-        };
-        let task = cx.background_spawn(async move {
-            let bytes = conn
-                .send("GET", "/v1/backup", None)
-                .map_err(|e| e.to_string())?;
-            let sealed =
-                seamline_crypto::seal(&key, BACKUP_CONTEXT, &bytes).map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let name = format!(
-                "server-{}.cleisorg",
-                crate::format::stamp(cleis_core::now())
-            );
-            let file = dir.join(&name);
-            std::fs::write(&file, &sealed).map_err(|e| e.to_string())?;
-            // A copy at the place chosen (GitHub, SFTP): sealed, like the local one.
-            if let Some((place, secret)) = copy {
-                crate::remote::upload(&place.file(&name), &secret, &file, None)
-                    .map_err(|e| crate::trf!("kept here, not copied ({})", e))?;
-            }
-            Ok::<usize, String>(bytes.len())
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| {
-                app.toast(
-                    match r {
-                        Ok(n) => {
-                            crate::trf!(
-                                "Organization backed up · {}",
-                                crate::format::size(n as u64)
-                            )
-                        }
-                        Err(e) => crate::trf!("Not backed up: {}", e),
-                    },
-                    cx,
-                );
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Opens a backup with the backup key and checks it is a readable server file.
-    pub fn org_verify_backup(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        let r = backup_key(&s.vault)
-            .and_then(|k| open_backup(&k, &path))
-            .map(|b| b.len());
-        let msg = match r {
-            Ok(n) => crate::trf!("Backup readable · {}", crate::format::size(n as u64)),
-            Err(e) => crate::trf!("Backup unreadable: {}", e),
-        };
-        self.toast(msg, cx);
-    }
-
-    pub fn org_restore_backup(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        let bytes = match backup_key(&s.vault).and_then(|k| open_backup(&k, &path)) {
-            Ok(b) => b,
-            Err(e) => {
-                s.toast = Some(crate::trf!("Backup unreadable: {}", e).into());
-                cx.notify();
-                return;
-            }
-        };
-        let Some(mut conn) = self.org_conn() else {
-            return;
-        };
-        conn.client.timeout = std::time::Duration::from_secs(120);
-        let task = cx.background_spawn(async move {
-            conn.send("POST", "/v1/restore", Some(&bytes))
-                .map_err(|e| e.to_string())
-        });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| {
-                if let Some(o) = app.session().and_then(|s| s.org.as_mut()) {
-                    o.token = None;
-                    o.again = true;
-                }
-                app.toast(
-                    match r {
-                        Ok(_) => tr("Organization restored").to_owned(),
-                        Err(e) => crate::trf!("Not restored: {}", e),
-                    },
-                    cx,
-                );
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Saves the backup key to a file chosen by the admin.
-    pub fn org_download_backup_key(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        let key = match backup_key(&s.vault) {
-            Ok(k) => k,
-            Err(e) => {
-                s.toast = Some(e.into());
-                return;
-            }
-        };
-        let name = s.org.as_ref().map(|o| o.m.name.clone()).unwrap_or_default();
-        let text = format!(
-            "Cleis backup key — {name}\nWithout it, no organization backup can be restored. Keep it outside Cleis.\n\n{}\n",
-            data_encoding::BASE32_NOPAD.encode(key.as_bytes())
-        );
-        let dir = directories::UserDirs::new()
-            .and_then(|u| u.document_dir().map(Path::to_path_buf))
-            .unwrap_or_else(std::env::temp_dir);
-        let rx = cx.prompt_for_new_path(&dir, Some(&crate::trf!("{} backup key.txt", name)));
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(path))) = rx.await {
-                let r = std::fs::write(&path, text);
-                this.update(cx, |app, cx| {
-                    if r.is_ok()
-                        && let Some(s) = app.session()
-                    {
-                        let mut p = s.prefs.clone();
-                        p.org_backup_key_saved = Some(cleis_core::now());
-                        let _ = s.vault.set_preferences(&mut p);
-                        s.prefs = p;
-                    }
-                    app.toast(
-                        if r.is_ok() {
-                            "Backup key saved"
-                        } else {
-                            "Not saved"
-                        },
-                        cx,
-                    );
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-}
-
-const BACKUP_CONTEXT: &[u8] = b"cleis/org-backup/v1";
-
-/// The organization backups' key, made on first use and sealed in this vault's settings.
-fn backup_key(vault: &cleis_store::Vault) -> Result<SymmetricKey, String> {
-    let stored: Option<Vec<u8>> = vault
-        .org_setting("org_backup_key")
-        .map_err(|e| e.to_string())?;
-    if let Some(b) = stored {
-        return SymmetricKey::from_slice(&b).map_err(|e| e.to_string());
-    }
-    let k = SymmetricKey::generate().map_err(|e| e.to_string())?;
-    vault
-        .set_org_setting("org_backup_key", &k.as_bytes().to_vec())
-        .map_err(|e| e.to_string())?;
-    Ok(k)
-}
-
-fn open_backup(key: &SymmetricKey, path: &Path) -> Result<Vec<u8>, String> {
-    let sealed = std::fs::read(path).map_err(|e| e.to_string())?;
-    let bytes = seamline_crypto::open(key, BACKUP_CONTEXT, &sealed)
-        .map_err(|_| tr("wrong backup key").to_owned())?;
-    if !bytes.starts_with(b"SQLite format 3") {
-        return Err(tr("not a server file").into());
-    }
-    Ok(bytes)
-}
-
-pub fn org_backups_dir(vault: &Path, m: &Membership) -> PathBuf {
-    crate::sync::backups_dir(vault).join(format!("org-{}", m.org))
-}
-
-/// Organization backups, most recent first.
-pub fn org_backups(vault: &Path, m: &Membership) -> Vec<(PathBuf, u64, i64)> {
-    let mut v: Vec<(PathBuf, u64, i64)> = std::fs::read_dir(org_backups_dir(vault, m))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "cleisorg"))
-        .filter_map(|e| {
-            let md = e.metadata().ok()?;
-            let t = md
-                .modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_secs() as i64;
-            Some((e.path(), md.len(), t))
-        })
-        .collect();
-    v.sort_by_key(|x| std::cmp::Reverse(x.2));
-    v
 }
 
 /// The recovery key as typed or printed: base32 of the X25519 private key, in groups.
@@ -4282,50 +3517,6 @@ pub fn parse_recovery(text: &str) -> Option<KeyPair> {
         let arr: [u8; 32] = b.try_into().ok()?;
         Some(KeyPair::from_secret_bytes(arr))
     })
-}
-
-/// Hides the organization's entries and contacts: not reached for longer than the policy
-/// allows, or its PIN not given yet (D-79).
-pub fn hide_org_entries(s: &mut Session) {
-    // Only those organizations (D-69: each has its own policy); locked by "Tabs" (mockup
-    // 67a) without its Vault: its items stay, its other tabs filter by `Session::hides`.
-    let org_spaces: Vec<SpaceId> = s
-        .all_orgs()
-        .filter(|o| o.offline_locked || o.pin.is_some() && o.locks("vault"))
-        .flat_map(|o| {
-            s.vault
-                .org_spaces(&o.m.key())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|x| x.0)
-                .chain(o.names.keys().copied())
-        })
-        .collect();
-    if org_spaces.is_empty() {
-        return;
-    }
-    if s.selected_entry()
-        .is_some_and(|e| org_spaces.contains(&e.space))
-    {
-        s.selected = None;
-    }
-    s.entries.retain(|e| !org_spaces.contains(&e.space));
-    s.spaces.retain(|sp| !org_spaces.contains(&sp.id));
-    // Contacts: with the Vault, unless "Tabs" leaves them open.
-    let keep_contacts: Vec<SpaceId> = s
-        .all_orgs()
-        .filter(|o| !o.offline_locked && !o.locks("contacts"))
-        .flat_map(|o| {
-            s.vault
-                .org_spaces(&o.m.key())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|x| x.0)
-        })
-        .collect();
-    s.contacts
-        .retain(|c| !org_spaces.contains(&c.space) || keep_contacts.contains(&c.space));
-    s.refilter();
 }
 
 /// Applies a sync: keys of the spaces given or taken away, rows, the organization key.
@@ -4446,7 +3637,7 @@ fn apply_state(s: &mut Session, st: State, changes: &Changes) {
         save_memberships(s);
     }
     if changed || was_locked {
-        let _ = crate::sync::reload(s);
+        let _ = crate::app::reload(s);
     }
 }
 
@@ -4538,7 +3729,7 @@ impl CleisApp {
                     cleis_core::now() + i64::from(o.local.pin_hours.unwrap_or(8).max(1)) * 3600,
                 );
                 save_local_bare(&path, &key, &o.local);
-                let _ = crate::sync::reload(s);
+                let _ = crate::app::reload(s);
             }
             Ok(false) => {
                 o.local.fails += 1;
@@ -4592,7 +3783,6 @@ impl CleisApp {
             }
         }
         if hid {
-            hide_org_entries(s);
             cx.notify();
         }
     }
@@ -4712,90 +3902,6 @@ impl CleisApp {
             },
             cx,
         );
-    }
-
-    /// Server › Delete (42j, D-98): an export first if asked, then the server erases everything;
-    /// a server on this computer stops and its folder goes, a shared folder keeps only the mark
-    /// that it was deleted. The organization then leaves this vault.
-    pub fn org_delete_server(&mut self, cx: &mut Context<Self>) {
-        let vault = self.path.clone();
-        let Some(mut conn) = self.org_conn() else {
-            return;
-        };
-        let Some(s) = self.session() else { return };
-        let backup = backup_key(&s.vault).ok();
-        let Some(o) = s.org.as_mut() else { return };
-        let Some(f) = o.ui.delete_org.as_mut() else {
-            return;
-        };
-        let name = f.name.read(cx).value().trim().to_string();
-        let export = f.export;
-        f.busy = true;
-        f.error = None;
-        let key = o.m.key();
-        let dir = org_backups_dir(&vault, &o.m);
-        let host_dir = o.local.host_dir.clone();
-        let folder =
-            o.m.in_folder()
-                .then(|| replica_dir(&vault, &key).display().to_string());
-        cx.notify();
-        let task = cx.background_spawn(async move {
-            if export {
-                let k = backup.ok_or_else(|| "No backup key".to_string())?;
-                let bytes = conn
-                    .send("GET", "/v1/backup", None)
-                    .map_err(|e| e.to_string())?;
-                let sealed =
-                    seamline_crypto::seal(&k, BACKUP_CONTEXT, &bytes).map_err(|e| e.to_string())?;
-                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                let file = dir.join(format!(
-                    "server-{}.cleisorg",
-                    crate::format::stamp(cleis_core::now())
-                ));
-                std::fs::write(&file, &sealed).map_err(|e| e.to_string())?;
-            }
-            let _: PushReply = conn
-                .call("/v1/org/delete", &OrgDelete { name })
-                .map_err(|e| e.to_string())?;
-            if let Some(rkey) = folder {
-                crate::folder_org::mark_deleted(&rkey);
-            }
-            if let Some(d) = host_dir {
-                crate::host::stop();
-                let _ = std::fs::remove_dir_all(d);
-            }
-            Ok::<(), String>(())
-        });
-        let key2 = o.m.key();
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |app, cx| {
-                app.in_org(&key2, |app| match r {
-                    Ok(()) => {
-                        let name = app
-                            .session()
-                            .and_then(|s| s.org.as_ref())
-                            .map(|o| o.m.name.clone())
-                            .unwrap_or_default();
-                        app.org_leave(cx);
-                        app.toast(crate::trf!("{} was deleted", name), cx);
-                    }
-                    Err(e) => {
-                        if let Some(f) = app
-                            .session()
-                            .and_then(|s| s.org.as_mut())
-                            .and_then(|o| o.ui.delete_org.as_mut())
-                        {
-                            f.busy = false;
-                            f.error = Some(crate::i18n::tr_dynamic(&e).into());
-                        }
-                        cx.notify();
-                    }
-                });
-            })
-            .ok();
-        })
-        .detach();
     }
 }
 

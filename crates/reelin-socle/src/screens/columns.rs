@@ -456,8 +456,7 @@ impl CleisApp {
             s.columns.iter().filter(|c| c.table == t).cloned().collect()
         };
         let (vault_cols, contact_cols) = (of(Table::Vault), of(Table::Contacts));
-        // The inspectors' boxes follow the custom columns.
-        s.editor = None;
+        // The inspector's boxes follow the custom columns.
         s.contacts_ui.editor = None;
         let r = s
             .vault

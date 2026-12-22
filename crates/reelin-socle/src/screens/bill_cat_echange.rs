@@ -60,7 +60,7 @@ fn nom_fichier(s: &Session, f: Format) -> String {
         .filter(|x| !x.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    let (a, m, j) = reelin_core::jours::ymd(super::agenda::today());
+    let (a, m, j) = reelin_core::jours::ymd(super::commun::today());
     format!("catalogue-{slug}-{a}-{m:02}-{j:02}.{}", f.extension())
 }
 

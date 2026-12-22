@@ -187,7 +187,7 @@ impl CleisApp {
             .map(|col| {
                 let v = c
                     .cell(&col)
-                    .map(|v| crate::editor::field_text(&v, &col.kind))
+                    .map(|v| field_text(&v, &col.kind))
                     .unwrap_or_default();
                 (col, v)
             })
@@ -214,7 +214,7 @@ impl CleisApp {
         for (col, v) in custom_cols {
             let st = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(tr(crate::editor::custom_placeholder(&col.kind)))
+                    .placeholder(tr(custom_placeholder(&col.kind)))
                     .default_value(v)
             });
             let cid = col.id.clone();
@@ -518,7 +518,7 @@ impl CleisApp {
             }
             Err(_) => {
                 ed.custom_errors
-                    .insert(id.clone(), crate::editor::refused(&col.kind).into());
+                    .insert(id.clone(), refused(&col.kind).into());
             }
         }
         cx.notify();
@@ -593,5 +593,63 @@ impl CleisApp {
             },
             cx,
         );
+    }
+}
+
+/// Custom columns that apply to a space and can be typed into (formulas are computed).
+pub fn editable_custom(
+    cols: &[cleis_core::column::ColumnDef],
+    table: cleis_core::column::Table,
+    space: cleis_core::SpaceId,
+) -> Vec<cleis_core::column::ColumnDef> {
+    let mut v: Vec<cleis_core::column::ColumnDef> = cols
+        .iter()
+        .filter(|c| c.table == table && !c.builtin)
+        .filter(|c| match c.scope {
+            cleis_core::column::ColumnScope::AllSpaces => true,
+            cleis_core::column::ColumnScope::Space(sp) => sp == space,
+        })
+        .filter(|c| !matches!(c.kind, cleis_core::column::ColumnKind::Formula { .. }))
+        .cloned()
+        .collect();
+    v.sort_by_key(|c| c.order);
+    v
+}
+
+/// Text put in a custom field's box: dates stay ISO so they read back unchanged.
+pub fn field_text(v: &cleis_core::column::Value, kind: &cleis_core::column::ColumnKind) -> String {
+    match v {
+        cleis_core::column::Value::Date(d) => d.clone(),
+        _ => v.display(kind),
+    }
+}
+
+pub fn custom_placeholder(kind: &cleis_core::column::ColumnKind) -> &'static str {
+    match kind {
+        cleis_core::column::ColumnKind::Date => "YYYY-MM-DD",
+        cleis_core::column::ColumnKind::Number { .. } => "0",
+        cleis_core::column::ColumnKind::Price { .. } => "€15 / month",
+        cleis_core::column::ColumnKind::Url => "example.com",
+        cleis_core::column::ColumnKind::Email => "name@example.com",
+        cleis_core::column::ColumnKind::Checkbox => "Yes or No",
+        cleis_core::column::ColumnKind::Choice { .. } => "One of the options",
+        _ => "",
+    }
+}
+
+pub fn refused(kind: &cleis_core::column::ColumnKind) -> String {
+    match kind {
+        cleis_core::column::ColumnKind::Date => tr("Not a date").into(),
+        cleis_core::column::ColumnKind::Number { .. } => tr("Not a number").into(),
+        cleis_core::column::ColumnKind::Price { .. } => tr("Not a price").into(),
+        cleis_core::column::ColumnKind::Choice { options } => crate::trf!(
+            "One of: {}",
+            options
+                .iter()
+                .map(|o| o.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => tr("Not accepted").into(),
     }
 }

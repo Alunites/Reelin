@@ -422,12 +422,12 @@ impl CleisApp {
         // D-184: the Contacts' folders are ordered too, apart from the Vault's.
         let contacts = s.spaces.iter().any(|x| x.id == moved && x.for_contacts);
         let mut order: Vec<SpaceId> =
-            super::sidebar::ordered(s, s.spaces.iter().filter(|x| x.for_contacts == contacts))
+            super::commun::ordered(s, s.spaces.iter().filter(|x| x.for_contacts == contacts))
                 .iter()
                 .map(|x| x.id)
                 .collect();
         let others: Vec<SpaceId> =
-            super::sidebar::ordered(s, s.spaces.iter().filter(|x| x.for_contacts != contacts))
+            super::commun::ordered(s, s.spaces.iter().filter(|x| x.for_contacts != contacts))
                 .iter()
                 .map(|x| x.id)
                 .collect();

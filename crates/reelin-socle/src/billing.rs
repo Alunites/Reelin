@@ -336,16 +336,16 @@ pub struct Project {
 /// The projects of the organization's project tables (the Library's rows).
 pub fn projects(s: &Session) -> Vec<Project> {
     use cleis_core::library::Cell;
-    crate::screens::page_blocks::projects(s, "")
+    crate::pages::projects(s, "")
         .into_iter()
         .filter_map(|(page, name, _, no)| {
-            let n = s.library.nodes.get(&page)?;
+            let n = s.pages.nodes.get(&page)?;
             // The Library's pages of this organization (or personal, for a vault without one).
             let sp = n.space;
             if s.org.is_some() && !of_shown(s, sp) {
                 return None;
             }
-            let table = n.meta.parent.and_then(|p| s.library.nodes.get(&p));
+            let table = n.meta.parent.and_then(|p| s.pages.nodes.get(&p));
             let done = match (n.cells.get("status"), table) {
                 (Some(c @ Cell::Choice(_)), Some(t)) => t
                     .fields
@@ -386,14 +386,14 @@ pub fn work_of(s: &Session, page: PageId) -> Vec<Work> {
     let done_only = rates(s).visibility.done_only;
     let mad = st.minutes_a_day();
     let mut w: Vec<Work> = s
-        .agenda
+        .travail
         .tasks
         .iter()
         .filter(|t| t.page == Some(page))
         .flat_map(|t| task_work(t, mad, done_only))
         .collect();
     w.extend(
-        s.agenda
+        s.travail
             .events
             .iter()
             .filter(|e| e.page == Some(page) && e.outside.is_none())
@@ -433,7 +433,7 @@ pub fn figures_of(s: &Session, page: PageId) -> Figures {
         settings: &st,
         costs: c.as_ref().filter(|_| is_admin(s)),
         shared: sp.filter(|_| sees),
-        today: crate::screens::agenda::today(),
+        today: crate::screens::commun::today(),
     })
 }
 
@@ -1102,7 +1102,7 @@ pub fn parse_pct(v: &str) -> Option<u32> {
 /// A short date: `8 Jan` (`8 janv.`), with the year when it is not this one.
 pub fn short_day(day: i64) -> String {
     let (y, m, d) = cleis_core::work::ymd(day);
-    let (ty, _, _) = cleis_core::work::ymd(crate::screens::agenda::today());
+    let (ty, _, _) = cleis_core::work::ymd(crate::screens::commun::today());
     const EN: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -1170,13 +1170,13 @@ pub fn contact_name(s: &Session, c: Option<ContactId>) -> String {
 
 /// The name of a project page.
 pub fn project_name(s: &Session, page: Option<PageId>) -> String {
-    page.map(|p| crate::screens::library::title_of(&s.library, p))
+    page.map(|p| crate::pages::title_of(&s.pages, p))
         .unwrap_or_default()
 }
 
 /// Reelin : le numéro de dossier d'un projet (colonne « no » du tableau des projets).
 pub fn project_no(s: &Session, page: PageId) -> Option<u32> {
-    match s.library.nodes.get(&page)?.cells.get("no") {
+    match s.pages.nodes.get(&page)?.cells.get("no") {
         Some(cleis_core::library::Cell::Number(n)) => Some(*n as u32),
         Some(cleis_core::library::Cell::Text(t)) => t.trim().parse().ok(),
         _ => None,

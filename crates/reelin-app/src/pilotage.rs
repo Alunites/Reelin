@@ -37,7 +37,7 @@ pub fn calculer(s: &Session, base: &Base, aujourdhui: i64, p: u8) -> Chiffres {
 /// Objectifs fictifs de l'exercice en cours, pour le jeu d'essai.
 pub fn objectifs_fictifs(b: &mut Base, maintenant: i64) {
     let ex = Exercice::de(
-        reelin_socle::screens::agenda::today(),
+        reelin_socle::screens::commun::today(),
         b.reglages.debut_exercice,
     );
     let mut r = b.reglages.clone();

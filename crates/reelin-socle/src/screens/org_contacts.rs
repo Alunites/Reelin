@@ -99,15 +99,14 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             .flex_col()
             .gap(px(16.))
             .child(head(t, "Mailbox"))
-            .child(card.when_some(ui.error.clone(), |d, e| d.child(error_line(t, &e))))
-            .child(super::outside::subscriptions_card(s, t, cx));
+            .child(card.when_some(ui.error.clone(), |d, e| d.child(error_line(t, &e))));
     };
     let service = match m.service {
         Service::Outlook => "Outlook",
         Service::Google => "Google",
     };
     let login = card.child(mailbox_row(ui, &m, t, cx));
-    // 13/12/2026: the contacts in a card of their own, under the subscriptions for everyone.
+    // 13/12/2026: the contacts in a card of their own.
     let mut card = section(t).child(section_title(t, tr("Contacts")));
     // Mockup 73e: the switch of the contacts (the calendars have theirs below).
     let on = m.contacts_on;
@@ -129,15 +128,15 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     );
     // Read only: the mailbox is the source; Read and write: Cleis' changes go there too.
     let write = m.write;
-    let mut seg = super::agenda::SegBox::new("mbox-write");
+    let mut seg = super::commun::SegBox::new("mbox-write");
     seg = seg.opt(
-        super::agenda::seg_button("mbox-ro", t, "Read only", !write)
+        super::commun::seg_button("mbox-ro", t, "Read only", !write)
             .on_click(cx.listener(|this, _, _, cx| this.mailbox_with(|m| m.write = false, cx)))
             .test_support(),
         !write,
     );
     seg = seg.opt(
-        super::agenda::seg_button("mbox-rw", t, "Read and write", write)
+        super::commun::seg_button("mbox-rw", t, "Read and write", write)
             .on_click(cx.listener(|this, _, _, cx| this.mailbox_with(|m| m.write = true, cx)))
             .test_support(),
         write,
@@ -256,7 +255,6 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .gap(px(16.))
         .child(head(t, "Mailbox"))
         .child(login.when_some(err, |d, e| d.child(error_line(t, &e))))
-        .child(super::outside::subscriptions_card(s, t, cx))
         .child(card)
 }
 
@@ -277,12 +275,12 @@ fn mailbox_row(
     } else if m.last_at == 0 {
         crate::trf!("{} · not synced yet", service)
     } else if m.last_by.is_empty() {
-        crate::trf!("{} · synced {}", service, super::sync::ago(m.last_at))
+        crate::trf!("{} · synced {}", service, super::commun::ago(m.last_at))
     } else {
         crate::trf!(
             "{} · synced {} by {}",
             service,
-            super::sync::ago(m.last_at),
+            super::commun::ago(m.last_at),
             m.last_by
         )
     };

@@ -213,11 +213,10 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
     let p = path.clone();
     let app = cx.new(|cx| {
         let mut app = CleisApp::new(p, forced, window, cx);
-        // Comme la démonstration de Cleis : ni raccourcis du système, ni remplissage, ni mise à jour.
+        // Comme la démonstration de Cleis : ni raccourcis du système, ni mise à jour.
         app.demo = true;
         app.nom_reel = !demo;
         app.no_shortcuts = true;
-        app.autofill.dry_run = Some(vec![]);
         app.update.enabled = false;
         app.enter(vault, window, cx);
         // Cleis prend la langue de ses préférences à l'ouverture : Reelin est en français.
@@ -259,7 +258,7 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
                 }
             }
             if neuf {
-                reelin_socle::demo::library(s);
+                reelin_socle::demo::projects(s);
                 reelin_socle::demo::billing(s);
             } else {
                 reelin_socle::reelin::rattacher_facturation(s);
@@ -267,7 +266,7 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
             }
             s.tab = Tab::Billing;
         }
-        app.load_library();
+        app.load_pages();
         // Le violet de la charte des apps internes tant qu'aucune couleur n'est choisie ; le
         // thème et l'accent des Réglages s'appliquent à tout Reelin.
         app.update_prefs(
@@ -302,7 +301,6 @@ pub fn ouvrir_entreprise<V: 'static>(
         app.embedded = true;
         app.nom_reel = true;
         app.no_shortcuts = true;
-        app.autofill.dry_run = Some(vec![]);
         // Les mises à jour sont celles de Reelin.
         app.update.enabled = false;
         reelin_socle::i18n::set_language("fr");
@@ -310,7 +308,6 @@ pub fn ouvrir_entreprise<V: 'static>(
             app.show_unlock(window, cx);
         } else {
             app.show_welcome(window, cx);
-            app.welcome_choose(reelin_socle::screens::welcome::Start::Org, window, cx);
         }
         app
     });
@@ -325,7 +322,7 @@ pub fn apres_ouverture(app: &mut CleisApp, cx: &mut Context<CleisApp>) {
         s.prefs.language = "fr".into();
         s.tab = Tab::Billing;
     }
-    app.load_library();
+    app.load_pages();
     app.update_prefs(
         |p| {
             if p.accent.is_none() {

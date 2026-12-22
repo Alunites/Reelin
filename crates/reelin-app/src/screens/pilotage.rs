@@ -27,7 +27,7 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
-    let jour = reelin_socle::screens::agenda::today();
+    let jour = reelin_socle::screens::commun::today();
     let p = app.pilotage_periode;
     let (c, droit) = match app.cleis.as_ref().map(|c| &c.read(cx).phase) {
         Some(reelin_socle::app::Phase::Main(s)) => (

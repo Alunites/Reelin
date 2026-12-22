@@ -31,7 +31,6 @@ fn ouvrir(cx: &mut TestAppContext, chemin: &Path) -> (WindowHandle<Root>, Entity
             cx.new(|cx| {
                 let mut a = CleisApp::new(chemin, None, window, cx);
                 a.no_shortcuts = true;
-                a.autofill.dry_run = Some(vec![]);
                 a
             })
         })
@@ -98,7 +97,13 @@ fn sur_disque(chemin: &Path) -> i64 {
     .unwrap()
 }
 
-fn premier_lancement(cx: &mut TestAppContext, h: WindowHandle<Root>, addr: &str, code: &str) {
+fn premier_lancement(
+    cx: &mut TestAppContext,
+    h: WindowHandle<Root>,
+    app: &Entity<CleisApp>,
+    addr: &str,
+    code: &str,
+) {
     agir(cx, h, |w, cx| w.click("org-server", cx));
     agir(cx, h, |w, cx| {
         w.click("org-address", cx);
@@ -123,7 +128,17 @@ fn premier_lancement(cx: &mut TestAppContext, h: WindowHandle<Root>, addr: &str,
         w.input(MOT_DE_PASSE, cx);
         w.click("create", cx);
     });
-    agir(cx, h, |w, cx| w.click("recovery-key-done", cx));
+    // La clé de récupération est proposée une fois ; Reelin dessine ce dialogue, l'essai le ferme.
+    app.update(cx, |a, cx| {
+        let s = a.session().expect("coffre ouvert");
+        assert!(matches!(
+            s.security.dialog,
+            Some(reelin_socle::screens::security::SecDialog::RecoveryKey(_))
+        ));
+        s.security.dialog = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
 }
 
 fn unlock(cx: &mut TestAppContext, h: WindowHandle<Root>, app: &Entity<CleisApp>) {
@@ -172,7 +187,7 @@ fn organisation_hors_du_disque(cx: &mut TestAppContext) {
     let chemin = dir.path().join("reelin.cleis");
     let (h, app) = ouvrir(cx, &chemin);
     cx.run_until_parked();
-    premier_lancement(cx, h, &addr, &code);
+    premier_lancement(cx, h, &app, &addr, &code);
     let cle = session(cx, &app, |s| s.org.as_ref().unwrap().m.key());
 
     // Poste qui rejoint : l'organisation en mémoire dès le premier tour.

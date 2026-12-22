@@ -52,7 +52,6 @@ pub enum ContactMenu {
     AddLabel,
     /// D-252: Trades › +.
     AddTrade,
-    Link,
     /// The type of an email, phone, address or website row (mockup 48e).
     Kind(List, usize),
     /// "Add a field" (D-159; per person since 14/12/2026).
@@ -80,7 +79,7 @@ pub struct ContactsUi {
     pub search: Option<Entity<InputState>>,
     pub query: String,
     pub editor: Option<ContactEditor>,
-    /// 0 Details, 1 Linked, 2 History, 3 Billing (70g).
+    /// 0 Details, 2 History, 3 Billing (70g).
     pub tab: u8,
     pub menu: Option<ContactMenu>,
     pub cards: bool,
@@ -800,7 +799,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
         let active = *f == filter;
         // Its folders fold under it, as in the Vault (D-161).
         let folded = s.prefs.folded_sections.contains(&id);
-        let fold = super::sidebar::fold_icon(&id, ico, folded, active, t, cx);
+        let fold = super::commun::fold_icon(&id, ico, folded, active, t, cx);
         side_item(id.clone(), t, Some(ico), label, Some(n), active)
             .relative()
             .child(fold)
@@ -840,7 +839,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
             .pl(px(24.))
             // D-184 (mockup 55b): customizing, a handle and a cross, as the Vault's folders.
             .when_some(folder.filter(|_| editing), |d, sp| {
-                let ix = super::sidebar::ordered(s, s.spaces.iter().filter(|x| x.for_contacts))
+                let ix = super::commun::ordered(s, s.spaces.iter().filter(|x| x.for_contacts))
                     .iter()
                     .position(|x| x.id == sp)
                     .unwrap_or(0);
@@ -852,7 +851,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
                     .unwrap_or_default();
                 d.child(crate::ui::grip_pulse(format!("cgrip-{sp}"), t, 14.))
                     .when(personal, |d| {
-                        d.child(super::sidebar::remove_badge(
+                        d.child(super::commun::remove_badge(
                             &format!("rm-cfolder-{sp}"),
                             t,
                             tr("Delete folder"),
@@ -940,7 +939,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
     // The section's folders and types, unfolding under it (D-161).
     let mut sec = div().flex().flex_col().gap(px(2.));
     // D-184: in the order dragged while customizing.
-    for sp in super::sidebar::ordered(
+    for sp in super::commun::ordered(
         s,
         s.spaces.iter().filter(|sp| {
             sp.for_contacts && sp.kind == SpaceKind::Personal && Some(sp.id) != default
@@ -993,7 +992,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
             cx,
         ));
         let mut sec = div().flex().flex_col().gap(px(2.));
-        for sp in super::sidebar::ordered(
+        for sp in super::commun::ordered(
             s,
             s.spaces
                 .iter()
@@ -1373,7 +1372,7 @@ fn contact_cell(
             .when(editing, |d| {
                 // D-184 (mockup 55b): a handle (the row drags to a folder), then the cross.
                 d.child(crate::ui::grip_pulse(format!("cgrip-row-{id}"), t, 14.))
-                    .child(super::sidebar::remove_badge(
+                    .child(super::commun::remove_badge(
                         &format!("c-trash-{id}"),
                         t,
                         tr("Move to trash"),
@@ -2079,7 +2078,6 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
                     s.picked_contacts
                         .iter()
                         .all(|id| s.contacts.iter().any(|c| c.id == *id && c.favorite)),
-                    true,
                     t,
                     cx,
                 ))
@@ -2422,14 +2420,6 @@ fn inspector(
                 .on_click(cx.listener(move |this, _, _, cx| this.export_vcard(vec![id], cx)))
                 .test_support(),
         )
-        // Mockup 71d: an item linked from here (the Linked tab then shows).
-        .child(
-            menu_item("cm-link-item", t, Some("link"), tr("Link an item…"), false)
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.open_link_item(id, window, cx)),
-                )
-                .test_support(),
-        )
         .child(
             menu_item("cm-merge", t, Some("users"), tr("Merge & fix"), false)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -2607,12 +2597,9 @@ fn inspector(
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(card.clone(), "Contact", cx)))
                 .test_support(),
         );
-    // Mockup 71d (D-239): Linked only when the contact is linked somewhere (or an item is
-    // being chosen for it).
-    let show_linked = linked_count(s, c) > 0 || ui.menu == Some(ContactMenu::Link);
     // Lot 70 (mockup 70g): what an invoice needs of the contact, with Billing on.
     let show_billing = super::bill_rates::contact_tab_shown(s, c);
-    let shown_tab = if ui.tab == 1 && !show_linked || ui.tab == 3 && !show_billing {
+    let shown_tab = if ui.tab == 1 || ui.tab == 3 && !show_billing {
         0
     } else {
         ui.tab
@@ -2624,42 +2611,36 @@ fn inspector(
         .border_b_1()
         .border_color(t.line)
         .children(
-            [
-                (0usize, "Details"),
-                (3, "Billing"),
-                (1, "Linked"),
-                (2, "History"),
-            ]
-            .iter()
-            .copied()
-            .filter(|(i, _)| (*i != 1 || show_linked) && (*i != 3 || show_billing))
-            .map(|(i, name)| {
-                let on = shown_tab as usize == i;
-                div()
-                    .id(SharedString::from(format!("ctab-{name}")))
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .border_b_2()
-                    .border_color(if on {
-                        t.primary
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .text_color(if on { t.text } else { t.text_muted })
-                    .child(tr(name))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(s) = this.session() {
-                            s.contacts_ui.tab = i as u8;
-                        }
-                        cx.notify();
-                    }))
-                    .test_support()
-            }),
+            [(0usize, "Details"), (3, "Billing"), (2, "History")]
+                .iter()
+                .copied()
+                .filter(|(i, _)| *i != 3 || show_billing)
+                .map(|(i, name)| {
+                    let on = shown_tab as usize == i;
+                    div()
+                        .id(SharedString::from(format!("ctab-{name}")))
+                        .h(px(30.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .border_b_2()
+                        .border_color(if on {
+                            t.primary
+                        } else {
+                            gpui_kit::transparent_black()
+                        })
+                        .text_color(if on { t.text } else { t.text_muted })
+                        .child(tr(name))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(s) = this.session() {
+                                s.contacts_ui.tab = i as u8;
+                            }
+                            cx.notify();
+                        }))
+                        .test_support()
+                }),
         );
     let body = match shown_tab {
-        1 => linked(s, c, t, cx),
         2 => history(c, t, cx),
         3 => super::bill_rates::contact_tab(s, c, t, cx),
         _ => details(s, c, ed, t, cx),
@@ -2979,9 +2960,6 @@ fn details(
         )
         .child(super::contact_fields::add_field(s, c, t, cx))
         .child(field(t, tr("Notes"), Textarea::new(&ed.notes)))
-        .when(!c.linked_entries.is_empty(), |d| {
-            d.child(field(t, tr("Linked items"), linked_list(s, c, t, cx)))
-        })
         .child(div().h(px(1.)).bg(t.line))
         .child(tag_box(s, c, ed, true, t, cx))
         .child(tag_box(s, c, ed, false, t, cx))
@@ -3557,310 +3535,6 @@ impl CleisApp {
         }
         cx.notify();
     }
-}
-
-fn linked_list(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
-    let id = c.id;
-    let mut d = div().flex().flex_col().gap(px(4.));
-    for e in s
-        .entries
-        .iter()
-        .filter(|e| c.linked_entries.contains(&e.id))
-    {
-        let eid = e.id;
-        let pw = e.password.clone();
-        d = d.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(32.))
-                .px(px(8.))
-                .bg(t.bg)
-                .border_1()
-                .border_color(t.line)
-                .rounded(RADIUS_MD)
-                .child(site_icon(t, e.name.chars().next().unwrap_or('?'), 20.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(e.name.clone()),
-                )
-                .when(!pw.is_empty(), |d| {
-                    d.child(
-                        icon_button(SharedString::from(format!("lk-pw-{eid}")), t, "key", true)
-                            .tooltip(tip(tr("Copy password")))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy(pw.clone(), "Password", cx)
-                            })),
-                    )
-                })
-                .child(
-                    icon_button(SharedString::from(format!("unlink-{eid}")), t, "x", true)
-                        .tooltip(tip(tr("Unlink")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.update_contact(
-                                id,
-                                move |c| {
-                                    c.linked_entries.retain(|x| *x != eid);
-                                    None
-                                },
-                                cx,
-                            )
-                        }))
-                        .test_support(),
-                ),
-        );
-    }
-    d
-}
-
-fn linked(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
-    let id = c.id;
-    let open = s.contacts_ui.menu == Some(ContactMenu::Link);
-    let mut pick = menu_box(t)
-        .top(px(32.))
-        .left_0()
-        .w(px(260.))
-        .max_h(px(320.))
-        .overflow_hidden();
-    let mut entries: Vec<_> = s
-        .entries
-        .iter()
-        .filter(|e| !c.linked_entries.contains(&e.id))
-        .collect();
-    entries.sort_by_key(|e| fold(&e.name));
-    for e in entries {
-        let eid = e.id;
-        pick = pick.child(
-            menu_item(format!("link-{eid}"), t, None, e.name.clone(), false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(s) = this.session() {
-                        s.contacts_ui.menu = None;
-                    }
-                    this.update_contact(
-                        id,
-                        move |c| {
-                            c.linked_entries.push(eid);
-                            None
-                        },
-                        cx,
-                    )
-                }))
-                .test_support(),
-        );
-    }
-    div()
-        .p(px(12.))
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(field_head(t, "Vault items for this contact", None::<Div>))
-        .child(linked_list(s, c, t, cx))
-        .child(
-            div()
-                .relative()
-                .child(
-                    button("link-item", t, BtnKind::Default, true)
-                        .child(icon("link", 14., t.text))
-                        .child(tr("Link an item"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_contact_menu(ContactMenu::Link, cx)
-                        }))
-                        .test_support(),
-                )
-                .when(open, |d| d.child(deferred(crate::ui::drop_in(pick)))),
-        )
-        .children(uses(s, c, t, cx))
-}
-
-/// How many things the contact is linked to: its items, the events and tasks it takes part in,
-/// the pages that mention it or whose rows name it (mockup 71d: none, no Linked tab).
-pub fn linked_count(s: &Session, c: &Contact) -> usize {
-    use cleis_core::library::Cell;
-    use cleis_core::work::Person;
-    let who = Person::Contact(c.id);
-    let key = format!("contact:{}", c.id);
-    c.linked_entries.len()
-        + s.agenda
-            .events
-            .iter()
-            .filter(|e| e.people.contains(&who))
-            .count()
-        + s.agenda
-            .tasks
-            .iter()
-            .filter(|k| k.assignees.contains(&who))
-            .count()
-        + s.library
-            .nodes
-            .values()
-            .filter(|n| n.meta.trashed.is_none())
-            .filter(|n| {
-                n.cells
-                    .values()
-                    .any(|v| matches!(v, Cell::Contact(x) if *x == c.id))
-                    || n.blocks
-                        .iter()
-                        .any(|b| b.text.contains(&key) || b.target.as_deref() == Some(key.as_str()))
-            })
-            .count()
-}
-
-impl CleisApp {
-    /// "Link an item…" (the contact's menu, its right-click): its Linked tab, the picker open.
-    pub fn open_link_item(&mut self, id: ContactId, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_contact(id, window, cx);
-        if let Some(s) = self.session() {
-            s.contacts_ui.tab = 1;
-            s.contacts_ui.menu = Some(ContactMenu::Link);
-        }
-        cx.notify();
-    }
-}
-
-/// Where else the contact is (audit 01/12/2026): the events and tasks of the calendar it takes
-/// part in, the Library's pages that mention it or whose rows name it. A click opens them.
-fn uses(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div> {
-    use cleis_core::library::Cell;
-    use cleis_core::work::Person;
-    let who = Person::Contact(c.id);
-    let key = format!("contact:{}", c.id);
-    let line = |id: SharedString, icon_name: &'static str, title: String, when: String| {
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(32.))
-            .px(px(8.))
-            .bg(t.bg)
-            .border_1()
-            .border_color(t.line)
-            .rounded(RADIUS_MD)
-            .cursor_pointer()
-            .hover(|d| d.bg(t.surface_hover))
-            .child(icon(icon_name, 14., t.text_muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(TEXT_SM)
-                    .text_color(t.text_muted)
-                    .child(when),
-            )
-    };
-    let mut out = vec![];
-    // The calendar: the latest first.
-    let mut work: Vec<(
-        i64,
-        Option<cleis_core::EventId>,
-        Option<cleis_core::TaskId>,
-        String,
-    )> = s
-        .agenda
-        .events
-        .iter()
-        .filter(|e| e.people.contains(&who))
-        .map(|e| (e.day, Some(e.id), None, e.title.clone()))
-        .chain(
-            s.agenda
-                .tasks
-                .iter()
-                .filter(|k| k.assignees.contains(&who))
-                .map(|k| (k.day.unwrap_or(i64::MAX), None, Some(k.id), k.title.clone())),
-        )
-        .collect();
-    if !work.is_empty() {
-        work.sort_by_key(|w| std::cmp::Reverse(w.0));
-        let mut list = div().flex().flex_col().gap(px(4.));
-        for (day, ev, task, title) in work.into_iter().take(20) {
-            let id = ev
-                .map(|e| format!("cuse-ev-{e}"))
-                .or(task.map(|k| format!("cuse-task-{k}")))
-                .unwrap_or_default();
-            let when = if day == i64::MAX {
-                tr("No date").to_owned()
-            } else {
-                crate::format::date(day * 86_400)
-            };
-            let icon_name = if ev.is_some() { "calendar" } else { "check" };
-            list = list.child(
-                line(id.into(), icon_name, title, when)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_tab(crate::app::Tab::Calendar, None, cx);
-                        this.open_found(day, ev, task, window, cx);
-                    }))
-                    .test_support(),
-            );
-        }
-        out.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(field_head(t, "Calendar", None::<Div>))
-                .child(list),
-        );
-    }
-    // The Library: pages that mention the contact, rows that name it.
-    let mut pages: Vec<(i64, cleis_core::PageId, String)> = s
-        .library
-        .nodes
-        .iter()
-        .filter(|(_, n)| n.meta.trashed.is_none())
-        .filter(|(_, n)| {
-            n.cells
-                .values()
-                .any(|v| matches!(v, Cell::Contact(x) if *x == c.id))
-                || n.blocks
-                    .iter()
-                    .any(|b| b.text.contains(&key) || b.target.as_deref() == Some(key.as_str()))
-        })
-        .map(|(id, n)| (n.meta.updated, *id, n.meta.title.clone()))
-        .collect();
-    if !pages.is_empty() {
-        pages.sort_by_key(|p| std::cmp::Reverse(p.0));
-        let mut list = div().flex().flex_col().gap(px(4.));
-        for (updated, page, title) in pages.into_iter().take(20) {
-            let title = if title.is_empty() {
-                tr("Untitled").to_owned()
-            } else {
-                title
-            };
-            list = list.child(
-                line(
-                    format!("cuse-page-{page}").into(),
-                    "file",
-                    title,
-                    crate::format::date(updated),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.load_library();
-                    this.open_page(page, window, cx);
-                }))
-                .test_support(),
-            );
-        }
-        out.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(field_head(t, "Library", None::<Div>))
-                .child(list),
-        );
-    }
-    out
 }
 
 fn history(c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
@@ -5104,7 +4778,7 @@ impl CleisApp {
         match r.and_then(|id| Ok((id, s.vault.spaces()?))) {
             Ok((id, spaces)) => {
                 s.spaces = spaces;
-                super::agenda_org::take_calendars(s);
+                crate::travail::take_calendars(s);
                 s.contacts_ui.filter = ContactFilter::Folder(id);
                 s.remember_folder(crate::app::FolderStep::Made(id));
             }

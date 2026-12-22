@@ -56,14 +56,6 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
-[profile.dev.package.craft-video]
-opt-level = 3
-[profile.dev.package.craft-audio]
-opt-level = 3
-[profile.dev.package.craft-media]
-opt-level = 3
-[profile.dev.package.cleis-media]
-opt-level = 3
 
 [profile.release]
 lto = "thin"

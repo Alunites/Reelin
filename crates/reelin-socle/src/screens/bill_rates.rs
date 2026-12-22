@@ -548,7 +548,7 @@ impl CleisApp {
                 self.billing_do(cx, |s| {
                     let Some(sp) = b::space(s) else { return Ok(()) };
                     let st = b::settings(s);
-                    let today = super::agenda::today();
+                    let today = super::commun::today();
                     let inv = Invoice {
                         id: doc_id(),
                         space: sp.r(),
@@ -568,25 +568,9 @@ impl CleisApp {
                 cx.notify();
             }
             "bill-new-purchase" => self.bill_new_purchase(None, cx),
-            _ => self.bill_new_project(window, cx),
+            _ => {}
         }
-    }
-
-    /// A new project: a row of the Library's project table, opened there to be named.
-    pub fn bill_new_project(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
-        let Some(table) = self.session().and_then(|s| super::agenda::project_table(s)) else {
-            self.toast(tr("Make a Project Table in the Library first"), cx);
-            return;
-        };
-        let Some(row) = self.new_row(table, vec![], cx) else {
-            return;
-        };
-        let name = tr("New project").to_owned();
-        self.lib_change(row, |d| d.set_title(&name), cx);
-        if let Some(s) = self.session() {
-            s.tab = crate::app::Tab::Library;
-        }
-        self.open_page(row, window, cx);
+        let _ = window;
     }
 }
 
@@ -797,7 +781,7 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div
                 .child(tr("Into Billing › Purchases, to check"))
                 .into_any_element(),
         ));
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let preview = |p: &str| {
         let y = b::year_of(today);
         number(p, y, 1)
@@ -1046,7 +1030,7 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisA
             .filter(|i| i.counts())
             .map(|i| i.totals().excl)
             .sum();
-        let today = super::agenda::today();
+        let today = super::commun::today();
         let late = inv.iter().filter(|i| i.late(today).is_some()).count();
         let bought: i64 = b::purchases(s)
             .iter()

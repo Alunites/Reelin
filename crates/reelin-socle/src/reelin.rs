@@ -94,15 +94,15 @@ impl CleisApp {
             .unwrap_or(premier)
             .max(premier);
         let s = self.session()?;
-        let space = s.library.nodes.get(&table)?.space;
-        let moi = crate::screens::library::me(s, space);
+        let space = s.pages.nodes.get(&table)?.space;
+        let moi = crate::pages::me(s, space);
         let mut values = vec![("client".to_owned(), Cell::Contact(client))];
         if let Some(m) = moi {
             values.push(("people".to_owned(), Cell::People(vec![m])));
         }
         let row = self.new_row(table, values, cx)?;
         let titre = titre.trim().to_owned();
-        self.lib_edit(row, false, |d| d.set_title(&titre), cx);
+        self.page_change(row, |d| d.set_title(&titre), cx);
         // Numéro donné par le compteur du serveur (D-55), sinon le suivant calculé ici : il
         // remplace celui que la table a mis, qui ne voit que ses propres lignes.
         let n = numero.unwrap_or(plancher);
@@ -116,7 +116,7 @@ pub fn plus_haut_numero(app: &mut CleisApp) -> Option<u32> {
     let s = app.session()?;
     crate::billing::projects(s)
         .iter()
-        .filter_map(|p| match s.library.nodes.get(&p.page)?.cells.get("no") {
+        .filter_map(|p| match s.pages.nodes.get(&p.page)?.cells.get("no") {
             Some(Cell::Number(n)) => Some(*n as u32),
             // Un numéro saisi en texte dans Cleis (« 05738 ») : comparé comme le dit Seamline (S-05).
             Some(Cell::Text(t)) => seamline_proto::project::value(t),
@@ -179,9 +179,9 @@ impl CleisApp {
         let s = self.session()?;
         crate::billing::projects(s)
             .iter()
-            .find_map(|p| s.library.nodes.get(&p.page)?.meta.parent)
+            .find_map(|p| s.pages.nodes.get(&p.page)?.meta.parent)
             .or_else(|| {
-                s.library
+                s.pages
                     .nodes
                     .iter()
                     .find(|(_, n)| {
@@ -233,14 +233,8 @@ impl CleisApp {
                 None => return false,
             },
         };
-        self.create_from_template(
-            espace,
-            None,
-            cleis_core::templates::Template::ProjectTable,
-            window,
-            cx,
-        );
-        true
+        let _ = window;
+        self.new_project_table(espace, cx).is_some()
     }
 
     /// Où écrire les fiches de Reelin : l'espace « Reelin » de l'organisation, sinon l'espace

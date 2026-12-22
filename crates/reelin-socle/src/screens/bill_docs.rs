@@ -99,7 +99,7 @@ pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Opti
     let st = b::settings(s);
     let f = b::figures_of(s, page);
     let quote = f.quote.and_then(|q| b::quote(s, q)).cloned();
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let client = quote.as_ref().map(|q| q.client.clone()).unwrap_or_else(|| {
         let c = b::projects(s)
             .into_iter()
@@ -222,7 +222,7 @@ impl CleisApp {
         let Some(s) = self.session() else {
             return;
         };
-        let today = super::agenda::today();
+        let today = super::commun::today();
         let st = b::settings(s);
         let tirage = reelin_core::numerotation::Tirage::de(
             reelin_core::numerotation::Piece::Devis,
@@ -316,7 +316,7 @@ impl CleisApp {
                 return Ok(());
             };
             q.status = st;
-            q.signed = (st == QuoteStatus::Signed).then(super::agenda::today);
+            q.signed = (st == QuoteStatus::Signed).then(super::commun::today);
             if st == QuoteStatus::Sent && q.sent.is_none() {
                 q.sent = Some(cleis_core::now());
             }
@@ -340,7 +340,7 @@ impl CleisApp {
                 s,
                 |s, ws| {
                     let st = b::settings(s);
-                    let today = super::agenda::today();
+                    let today = super::commun::today();
                     let base = Invoice {
                         space: q.space,
                         title: q.title.clone(),
@@ -419,7 +419,7 @@ impl CleisApp {
             self.bill_issue_local(id, cx);
             return;
         }
-        let today = super::agenda::today();
+        let today = super::commun::today();
         let mut suite = None;
         self.billing_do(cx, |s| {
             let Some(inv) = b::invoice(s, id).cloned() else {
@@ -602,7 +602,7 @@ impl CleisApp {
                 return Err(tr("The invoice has no amount").to_owned());
             }
             let st = b::settings(s);
-            let today = super::agenda::today();
+            let today = super::commun::today();
             // The client as it is now, kept with the invoice.
             if let Some(c) = inv.client.contact {
                 let keep = (
@@ -659,7 +659,7 @@ impl CleisApp {
             let Some(inv) = b::invoice(s, id).cloned() else {
                 return Ok(());
             };
-            let today = super::agenda::today();
+            let today = super::commun::today();
             let c = Invoice {
                 id: doc_id(),
                 space: inv.space,
@@ -808,7 +808,7 @@ impl CleisApp {
             let p = Purchase {
                 id: doc_id(),
                 space: sp.r(),
-                date: super::agenda::today(),
+                date: super::commun::today(),
                 project: project.r(),
                 category: "Freelance".into(),
                 status: PurchaseStatus::Received,
@@ -870,7 +870,7 @@ impl CleisApp {
                 .and_then(|x| purchase_from_cii(&x))
                 .unwrap_or_else(|| Purchase {
                     id: doc_id(),
-                    date: super::agenda::today(),
+                    date: super::commun::today(),
                     ..Default::default()
                 });
             p.space = sp.r();
@@ -3609,7 +3609,7 @@ fn quote_more(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<CleisApp>) ->
 
 pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let cur = b::settings(s).currency;
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let q = query(s, "invoices", cx);
     let liste = s.billing.ui.liste;
     let mut list: Vec<&Invoice> = b::invoices(s)
@@ -3745,7 +3745,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
-    let today = super::agenda::today();
+    let today = super::commun::today();
     let id = i.id;
     let more_open = s.billing.ui.menu == Some(Menu::More(id));
     let state_open = s.billing.ui.menu == Some(Menu::Pick(Field::InvoiceState(id)));

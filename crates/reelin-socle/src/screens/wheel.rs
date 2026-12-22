@@ -28,21 +28,11 @@ const WIDTH: f32 = 248.;
 pub enum WheelFor {
     /// Preferences › Appearance: the accent, shown live.
     Accent,
-    /// The inspector's sign-in labels (D-113): the label being made…
-    NewLabel,
-    /// …or an existing one, by name.
-    Label(String),
-    /// The "Subscribe to a calendar" dialog (D-165)…
-    Subscribe,
-    /// …or a calendar already added (Settings › Calendar), by key.
-    Calendar(String),
-    /// A label of a table's column (mockup 68c): table, field, option.
-    TableLabel(cleis_core::PageId, String, String),
     /// Mockup 73b: the hue of the background, shown live.
     Background,
 }
 
-/// The wheel open in Preferences › Appearance, or for a sign-in label.
+/// The wheel open in Preferences › Appearance.
 pub struct Wheel {
     pub target: WheelFor,
     /// Hue in degrees, 0 = red at the top, clockwise.
@@ -494,25 +484,6 @@ impl CleisApp {
         match w.target {
             WheelFor::Accent => self.update_prefs(move |p| p.accent = Some(hex), cx),
             WheelFor::Background => self.update_prefs(move |p| p.background = Some(hex), cx),
-            WheelFor::NewLabel => {
-                if let Some(ed) = self.session().and_then(|s| s.editor.as_mut()) {
-                    ed.sign.color = hex;
-                }
-            }
-            WheelFor::Label(name) => self.recolor_sign_label(&name, &hex, cx),
-            WheelFor::Subscribe => {
-                if let Some(f) = self.session().and_then(|s| s.agenda.subscribe.as_mut()) {
-                    f.own = Some(hex);
-                }
-            }
-            WheelFor::Calendar(key) => {
-                let colour = cleis_core::work::Colour::None;
-                self.set_outside_colour(&key, colour, Some(hex), cx)
-            }
-            WheelFor::TableLabel(table, field, option) => {
-                self.tone_option(table, &field, &option, Some(&hex), cx);
-                self.close_ctx(cx);
-            }
         }
         cx.notify();
     }
