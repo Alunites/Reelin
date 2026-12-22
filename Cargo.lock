@@ -9549,6 +9549,7 @@ dependencies = [
  "seamline-server",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]
