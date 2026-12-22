@@ -489,7 +489,7 @@ pub fn reelin_dialogs(
     }
     if let Some(dlg) = s.security.dialog.as_ref() {
         out.push(
-            crate::ui::dialog_in("dlg-security", super::security::dialog(s, dlg, t, cx))
+            crate::ui::dialog_in("dlg-security", super::security::dialog(dlg, t, cx))
                 .into_any_element(),
         );
     }

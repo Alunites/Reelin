@@ -844,17 +844,6 @@ impl OrgSession {
             .unwrap_or_else(|| tr("Space").into())
     }
 
-    /// Opens an activity detail: with the organization key, or the Super Admin key for reserved
-    /// spaces.
-    pub fn open_detail(&self, e: &Event) -> Option<EventDetail> {
-        let d = e.detail.as_ref()?;
-        let plain = [self.org_key.as_ref(), self.super_key.as_ref()]
-            .into_iter()
-            .flatten()
-            .find_map(|k| seamline_crypto::open_from(k, DETAIL_CONTEXT, d).ok())?;
-        serde_json::from_slice(&plain).ok()
-    }
-
     pub fn is_reserved(&self, space: SpaceId) -> bool {
         self.state
             .as_ref()
@@ -3197,28 +3186,6 @@ impl SocleApp {
         .detach();
     }
 
-    pub fn org_query_log(&mut self, cx: &mut Context<Self>) {
-        let Some(o) = self.session().and_then(|s| s.org.as_mut()) else {
-            return;
-        };
-        let q = o.ui.log_query();
-        o.ui.log_busy = true;
-        self.org_request::<_, LogPage>(
-            "/v1/log/query",
-            q,
-            |app, r, cx| {
-                if let Some(o) = app.session().and_then(|s| s.org.as_mut()) {
-                    o.ui.log_busy = false;
-                    if let Ok(p) = r {
-                        o.ui.log = Some(p);
-                    }
-                }
-                cx.notify();
-            },
-            cx,
-        );
-    }
-
     pub fn org_verify_log(&mut self, cx: &mut Context<Self>) {
         self.org_request::<_, Integrity>(
             "/v1/log/verify",
@@ -3245,71 +3212,6 @@ impl SocleApp {
             },
             cx,
         );
-    }
-
-    /// Opens an event's sealed detail (admins).
-    pub fn org_detail(&self, e: &Event) -> Option<EventDetail> {
-        let Phase::Main(s) = &self.phase else {
-            return None;
-        };
-        s.org.as_ref()?.open_detail(e)
-    }
-
-    /// Writes the events shown to a CSV file.
-    pub fn org_export_log(&mut self, cx: &mut Context<Self>) {
-        let Phase::Main(s) = &self.phase else { return };
-        let Some(o) = s.org.as_ref() else { return };
-        let Some(page) = o.ui.log.as_ref() else {
-            return;
-        };
-        let mut csv = String::from("Date,Member,Action,Item,Space,Device\n");
-        for e in &page.events {
-            let item = self
-                .org_detail(e)
-                .map(|d| {
-                    if d.field.is_empty() {
-                        d.item
-                    } else {
-                        format!("{} · {}", d.item, crate::i18n::tr_owned(&d.field))
-                    }
-                })
-                .unwrap_or_else(|| e.note.clone());
-            let row = [
-                crate::format::date_time(e.at),
-                e.member.map(|m| o.member_name(m)).unwrap_or_default(),
-                e.action.label().into(),
-                item,
-                e.space.map(|x| o.space_name(x)).unwrap_or_default(),
-                e.device.clone(),
-            ];
-            let cells: Vec<String> = row
-                .iter()
-                .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
-                .collect();
-            csv.push_str(&cells.join(","));
-            csv.push('\n');
-        }
-        let dir = directories::UserDirs::new()
-            .and_then(|u| u.document_dir().map(Path::to_path_buf))
-            .unwrap_or_else(std::env::temp_dir);
-        let name = crate::trf!("{} activity.csv", o.m.name);
-        let rx = cx.prompt_for_new_path(&dir, Some(&name));
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(path))) = rx.await {
-                let r = std::fs::write(&path, csv);
-                this.update(cx, |app, cx| {
-                    app.toast(
-                        match r {
-                            Ok(_) => tr("Exported").to_owned(),
-                            Err(e) => crate::trf!("Not exported: {}", e),
-                        },
-                        cx,
-                    )
-                })
-                .ok();
-            }
-        })
-        .detach();
     }
 
     // ---------- Organization backups (screen 13) ----------

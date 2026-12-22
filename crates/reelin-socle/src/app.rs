@@ -257,8 +257,6 @@ pub struct Session {
     pub scrolls: crate::scroll::Scrolls,
     /// Folders and spaces of the sidebars, gliding to their new place (D-183).
     pub side_flip: crate::ui::Flip,
-    /// The language the boxes were made in; a change remakes their placeholders (U-9).
-    pub lang_fr: bool,
     /// Settings › Security dialogs and menus.
     pub security: crate::screens::security::SecurityUi,
     /// Verification code still to type before the vault is shown (screen 05).
@@ -1402,7 +1400,6 @@ impl SocleApp {
             contacts_ui: Default::default(),
             scrolls: Default::default(),
             side_flip: Default::default(),
-            lang_fr: crate::i18n::is_french(),
             security: Default::default(),
             gate: None,
             last_activity: std::time::Instant::now(),
@@ -1474,31 +1471,6 @@ impl SocleApp {
         self.flush_contact_editor(cx);
         if let Phase::Main(_) = self.phase {
             self.show_unlock_taking(window, cx);
-        }
-    }
-
-    /// After a language change: the placeholders of the boxes that stay, and the inspector
-    /// boxes made again (U-9).
-    pub fn refresh_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let fr = crate::i18n::is_french();
-        let Phase::Main(s) = &mut self.phase else {
-            return;
-        };
-        if s.lang_fr == fr {
-            return;
-        }
-        s.lang_fr = fr;
-        s.contacts_ui.editor = None;
-        let mut boxes = vec![];
-        if let Some(i) = &s.contacts_ui.search {
-            boxes.push((i.clone(), "Search"));
-        }
-        for o in s.org.iter().chain(s.orgs_idle.iter()) {
-            boxes.extend(o.ui.search.iter().map(|i| (i.clone(), "Search")));
-            boxes.extend(o.ui.log_search.iter().map(|i| (i.clone(), "Search")));
-        }
-        for (i, ph) in boxes {
-            i.update(cx, |i, cx| i.set_placeholder(tr(ph), window, cx));
         }
     }
 

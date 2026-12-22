@@ -5,7 +5,7 @@ use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
-use cleis_core::open_code::{Check, OpenCode};
+use cleis_core::open_code::Check;
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -21,13 +21,6 @@ pub enum SecDialog {
         error: Option<SharedString>,
         busy: bool,
     },
-    /// Turning the opening code on: key to add to an authenticator app, then a code to check.
-    SetupCode {
-        code: OpenCode,
-        input: Entity<InputState>,
-        error: Option<SharedString>,
-    },
-    RecoveryCodes,
     /// A new recovery key, shown once (D-76).
     RecoveryKey(zeroize::Zeroizing<String>),
 }
@@ -554,24 +547,6 @@ fn card(t: &Tokens, title: &str) -> Div {
     )
 }
 
-/// A dialog whose title carries its ⓘ (D-183: the mark stood alone on a line).
-fn card_hint(t: &Tokens, title: &str, mark: impl IntoElement) -> Div {
-    dialog_box(t).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .text_size(TEXT_LG)
-                    .line_height(px(20.))
-                    .font_weight(W_MEDIUM)
-                    .child(crate::i18n::tr_owned(title)),
-            )
-            .child(mark),
-    )
-}
-
 fn actions(
     t: &Tokens,
     ok: &'static str,
@@ -594,7 +569,6 @@ fn actions(
                 .child(ok_label)
                 .on_click(cx.listener(move |this, _, window, cx| match ok {
                     "chpw-ok" => this.change_password(window, cx),
-                    "code-ok" => this.confirm_open_code(cx),
                     _ => {
                         if let Some(s) = this.session() {
                             s.security.dialog = None;
@@ -632,7 +606,7 @@ pub fn qr(t: &Tokens, text: &str) -> Div {
     grid
 }
 
-pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
+pub fn dialog(d: &SecDialog, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let body = match d {
         SecDialog::ChangePassword {
             has_current,
@@ -683,44 +657,6 @@ pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<SocleApp>
                 cx,
             ))
         }
-        SecDialog::SetupCode { code, input, error } => card_hint(
-            t,
-            tr("Verification code on open"),
-            hint(
-                "hint-open-code",
-                t,
-                "Scan with an authenticator app, then type its code.",
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_center()
-                .child(qr(t, &code.totp("My vault").to_uri())),
-        )
-        .child(
-            value_box(t)
-                .child(
-                    div()
-                        .flex_1()
-                        .font_family(FONT_MONO)
-                        .text_size(TEXT_SM)
-                        .child(code.grouped()),
-                )
-                .child(
-                    icon_button("copy-key", t, "copy", true)
-                        .tooltip(tip(tr("Copy the key")))
-                        .on_click({
-                            let k = code.secret.clone();
-                            cx.listener(move |this, _, _, cx| this.copy(k.clone(), "Key", cx))
-                        }),
-                ),
-        )
-        .child(field(t, tr("Code"), Input::new(input).id("code-check")))
-        .when_some(error.clone(), |d, e| {
-            d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e))
-        })
-        .child(actions(t, "code-ok", tr("Turn on").into(), cx)),
         SecDialog::RecoveryKey(key) => {
             let text = key.to_string();
             dialog_box(t)
@@ -777,55 +713,6 @@ pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<SocleApp>
                                 .test_support(),
                         ),
                 )
-        }
-        SecDialog::RecoveryCodes => {
-            let codes = s
-                .prefs
-                .open_code
-                .as_ref()
-                .map(|c| c.recovery.clone())
-                .unwrap_or_default();
-            let all = codes.join("\n");
-            let mut grid = div().flex().flex_wrap().gap(px(8.));
-            for c in &codes {
-                grid = grid.child(div().w(px(180.)).font_family(FONT_MONO).child(c.clone()));
-            }
-            card_hint(
-                t,
-                tr("Recovery codes"),
-                hint(
-                    "hint-recovery",
-                    t,
-                    "Each opens Cleis once. Keep them outside Cleis.",
-                ),
-            )
-            .child(grid)
-            .child(
-                div()
-                    .pt(px(8.))
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        button("copy-recovery", t, BtnKind::Default, false)
-                            .child(icon("copy", 14., t.text))
-                            .child(tr("Copy"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy(all.clone(), "Recovery codes", cx)
-                            }))
-                            .test_support(),
-                    )
-                    .child(
-                        button("recovery-done", t, BtnKind::Primary, false)
-                            .child(tr("Done"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.close_sec_dialog(window, cx)
-                                }),
-                            )
-                            .test_support(),
-                    ),
-            )
         }
     };
     div()
@@ -1043,59 +930,6 @@ impl SocleApp {
             };
         }
         cx.notify();
-    }
-
-    pub fn toggle_open_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        if s.prefs.open_code.is_some() {
-            self.update_prefs(|p| p.open_code = None, cx);
-            self.toast(tr("Verification code turned off"), cx);
-            return;
-        }
-        let code = match OpenCode::generate() {
-            Ok(c) => c,
-            Err(e) => {
-                s.toast = Some(crate::trf!("No key: {}", e).into());
-                cx.notify();
-                return;
-            }
-        };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("123 456"));
-        input.update(cx, |st, cx| st.focus(window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                this.confirm_open_code(cx);
-            }
-        });
-        if let Some(s) = self.session() {
-            s.security.dialog = Some(SecDialog::SetupCode {
-                code,
-                input,
-                error: None,
-            });
-            s.security.subs.push(sub);
-        }
-        cx.notify();
-    }
-
-    /// Turns the opening code on once the app shows a matching code.
-    pub fn confirm_open_code(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        let Some(SecDialog::SetupCode { code, input, error }) = s.security.dialog.as_mut() else {
-            return;
-        };
-        let typed = input.read(cx).value().to_string();
-        let mut probe = code.clone();
-        probe.recovery.clear();
-        if probe.check(&typed, cleis_core::now()) != Check::Code {
-            *error =
-                Some(tr("Wrong code: check the time of this computer and of the phone").into());
-            cx.notify();
-            return;
-        }
-        let code = code.clone();
-        s.security.dialog = Some(SecDialog::RecoveryCodes);
-        self.update_prefs(move |p| p.open_code = Some(code), cx);
     }
 
     pub fn start_change_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {

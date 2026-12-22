@@ -2402,59 +2402,6 @@ impl crate::app::SocleApp {
     }
 }
 
-/// Health and Activity (D-184, mockup 55d): Settings' frame, a list on the left (what to show)
-/// and the page in the middle.
-pub fn tool_frame(
-    id: &'static str,
-    s: &crate::app::Session,
-    t: &Tokens,
-    nav: Div,
-    body: impl IntoElement,
-    cx: &mut gpui_kit::Context<crate::app::SocleApp>,
-) -> Div {
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-nav")))
-                .w(px(220.))
-                .flex_none()
-                .h_full()
-                .overflow_y_scroll()
-                .bg(t.surface)
-                .border_r_1()
-                .border_color(t.line)
-                .p(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(nav),
-        )
-        .child(crate::scroll::area(
-            id,
-            &s.scrolls,
-            div()
-                .id(id)
-                .flex_1()
-                .overflow_y_scroll()
-                .px(px(32.))
-                .py(px(24.))
-                .child(
-                    div()
-                        .max_w(px(1100.))
-                        .mx_auto()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .child(body),
-                ),
-            t,
-            cx,
-        ))
-}
-
 /// A scrolling area inside a page that scrolls too (07/12/2026): put on a parent of the area
 /// (`handle` tracks it), the wheel scrolls the area first and reaches the page only once the
 /// area is at its end. The area's own listener runs before this one (children first), so its
