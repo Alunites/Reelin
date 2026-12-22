@@ -739,7 +739,7 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
                 v == View::CatEchange,
             )
             .tooltip(tip(
-                "Passer le catalogue d'une entreprise à l'autre, ou retoucher les prix dans Excel",
+                "Passer le catalogue d'une organisation à l'autre, ou retoucher les prix dans Excel",
             ))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.bill_focus(window, cx);

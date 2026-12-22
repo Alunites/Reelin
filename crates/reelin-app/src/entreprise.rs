@@ -63,8 +63,8 @@ fn id_valide(id: &str) -> bool {
 }
 
 /// Une entreprise connue de ce poste (registre `entreprises.json`) : son nom et son serveur,
-/// notés à chaque ouverture, et la marque « essai » posée dans Réglages › Entreprises et
-/// connexions.
+/// notés à chaque ouverture, et la marque « essai » posée dans Réglages › Organisations
+/// et connexions.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fiche {
     /// Le coffre (vide : le premier).
@@ -89,6 +89,100 @@ fn fichier() -> Option<PathBuf> {
 
 fn fichier_registre() -> Option<PathBuf> {
     dossiers().map(|d| d.config_dir().join("entreprises.json"))
+}
+
+/// Une organisation ajoutée depuis les Réglages, pas encore ouverte : son invitation, gardée
+/// jusqu'au redémarrage qui la rejoint, puis effacée (`effacer_attente`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attente {
+    /// Le coffre à créer.
+    pub id: String,
+    /// Le coffre de ce poste dont le mot de passe ouvrira aussi celui-ci.
+    pub habituel: Option<String>,
+    pub organisation: String,
+    pub adresse: String,
+    pub code: String,
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+fn fichier_attentes() -> Option<PathBuf> {
+    dossiers().map(|d| d.config_dir().join("organisations-a-rejoindre.json"))
+}
+
+fn lire_attentes(f: &Path) -> Vec<Attente> {
+    std::fs::read_to_string(f)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Écrit les invitations en attente, lisibles par la personne seule (un code vaut une entrée) ;
+/// sans invitation, pas de fichier.
+fn ecrire_attentes(f: &Path, l: &[Attente]) -> anyhow::Result<()> {
+    use std::io::Write;
+    if l.is_empty() {
+        return match std::fs::remove_file(f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
+    }
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(f)?.write_all(&serde_json::to_vec_pretty(l)?)?;
+    Ok(())
+}
+
+/// L'invitation en attente du coffre `id`.
+pub fn attente(id: &str) -> Option<Attente> {
+    lire_attentes(&fichier_attentes()?)
+        .into_iter()
+        .find(|a| a.id == id)
+}
+
+/// Garde l'invitation jusqu'au redémarrage ; l'organisation apparaît dans la liste du poste.
+pub fn noter_attente(a: Attente) -> anyhow::Result<()> {
+    let f = fichier_attentes().ok_or_else(|| anyhow::anyhow!("dossier de réglages introuvable"))?;
+    let mut l = lire_attentes(&f);
+    l.retain(|x| x.id != a.id);
+    let (id, nom, adresse) = (a.id.clone(), a.organisation.clone(), a.adresse.clone());
+    l.push(a);
+    ecrire_attentes(&f, &l)?;
+    noter(&id, &nom, &adresse);
+    Ok(())
+}
+
+/// Oublie l'invitation du coffre `id`, rejointe ou abandonnée.
+pub fn effacer_attente(id: &str) {
+    let Some(f) = fichier_attentes() else { return };
+    let mut l = lire_attentes(&f);
+    let n = l.len();
+    l.retain(|a| a.id != id);
+    if l.len() != n
+        && let Err(e) = ecrire_attentes(&f, &l)
+    {
+        eprintln!("reelin: invitation à effacer : {e}");
+    }
+}
+
+/// Abandonne une organisation pas encore rejointe : son invitation et sa ligne de la liste.
+pub fn abandonner(id: &str) {
+    effacer_attente(id);
+    if !chemin_coffre(id).exists() {
+        let mut r = lire_registre();
+        r.retain(|f| f.id != id);
+        ecrire_registre(&r);
+    }
 }
 
 fn dossier_donnees() -> PathBuf {
@@ -196,11 +290,11 @@ fn ecrire_registre(r: &[Fiche]) {
     }
 }
 
-/// Les vraies entreprises de ce poste : celles dont le coffre existe, et celle choisie (son
-/// coffre peut être en cours de création). Le premier coffre d'abord, puis par ordre d'ajout.
+/// Les vraies entreprises de ce poste : celles dont le coffre existe, celles qui attendent d'être
+/// rejointes, et celle choisie (son coffre peut être en cours de création). Le premier coffre d'abord, puis par ordre d'ajout.
 pub fn entreprises() -> Vec<Fiche> {
     liste(lire_registre(), &coffre_actif(), |id| {
-        chemin_coffre(id).exists()
+        chemin_coffre(id).exists() || attente(id).is_some()
     })
 }
 
@@ -229,6 +323,22 @@ fn liste(registre: Vec<Fiche>, actif: &str, existe: impl Fn(&str) -> bool) -> Ve
     }
     out.sort_by_key(|f| !f.id.is_empty());
     out
+}
+
+/// Le serveur à proposer pour une organisation de plus : celui de l'organisation choisie, sinon
+/// le premier connu ; sans le chemin d'une organisation hébergée (`/o/<nom>`).
+pub fn serveur_connu() -> Option<String> {
+    serveur_de(&entreprises(), &coffre_actif())
+}
+
+fn serveur_de(l: &[Fiche], actif: &str) -> Option<String> {
+    l.iter()
+        .filter(|f| !f.adresse.is_empty())
+        .min_by_key(|f| f.id != actif)
+        .map(|f| match f.adresse.split_once("/o/") {
+            Some((hote, _)) => hote.to_owned(),
+            None => f.adresse.clone(),
+        })
 }
 
 /// La fiche du coffre `id` (vide si inconnue).
@@ -277,6 +387,47 @@ fn modifier(id: &str, change: impl FnOnce(&mut Fiche)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invitations_en_attente() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("reglages").join("attente.json");
+        assert!(lire_attentes(&f).is_empty());
+        let a = Attente {
+            id: "2".into(),
+            habituel: Some(String::new()),
+            organisation: "Exemple Studio".into(),
+            adresse: "127.0.0.1:8443".into(),
+            code: "QJ7B".into(),
+            nom: "Léa Martin".into(),
+            email: "lea@example-studio.com".into(),
+        };
+        ecrire_attentes(&f, std::slice::from_ref(&a)).unwrap();
+        assert_eq!(lire_attentes(&f), vec![a]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&f).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Plus rien à rejoindre : le code ne reste pas sur le poste.
+        ecrire_attentes(&f, &[]).unwrap();
+        assert!(!f.exists());
+        ecrire_attentes(&f, &[]).unwrap();
+    }
+
+    #[test]
+    fn serveur_propose() {
+        let f = |id: &str, adresse: &str| Fiche {
+            id: id.into(),
+            adresse: adresse.into(),
+            ..Default::default()
+        };
+        let l = [f("", "a.lan:8443"), f("2", "b.lan:8443/o/essai")];
+        assert_eq!(serveur_de(&l, "2").as_deref(), Some("b.lan:8443"));
+        assert_eq!(serveur_de(&l, "").as_deref(), Some("a.lan:8443"));
+        assert_eq!(serveur_de(&[f("", "")], ""), None);
+    }
 
     #[test]
     fn mots_relus() {

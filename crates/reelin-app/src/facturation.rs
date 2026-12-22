@@ -139,14 +139,18 @@ pub fn reglages(
             return div().into_any_element();
         };
         let extra = reelin_socle::screens::settings::ReelinExtra {
+            // Maquette « Réglages » du 22/12.
+            account: vec![("user", crate::screens::reglages::PROFIL)],
             group: "Reelin".into(),
             pages: vec![
-                ("user", crate::screens::reglages::PROFIL),
                 ("target", crate::screens::reglages::PAGE),
                 ("palette", crate::screens::reglages::MARQUES),
                 ("image", crate::screens::reglages::HABILLAGE),
                 ("calendar", crate::screens::reglages::EXERCICE),
-                ("building", crate::screens::reglages::ENTREPRISES),
+            ],
+            bottom: vec![
+                ("building", crate::screens::reglages::ORGANISATIONS),
+                ("plus", crate::screens::reglages::AJOUTER),
             ],
             body: corps,
         };

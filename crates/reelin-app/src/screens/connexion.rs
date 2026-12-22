@@ -79,7 +79,7 @@ pub fn scene(app: &ReelinApp, etat: &Etat, t: &Tokens, cx: &mut Context<ReelinAp
                 )
                 .child(texte(
                     t,
-                    "Reelin lit l'entreprise sur le serveur, rien n'est gardé sur ce poste. \
+                    "Reelin lit l'organisation sur le serveur, rien n'est gardé sur ce poste. \
                      Branche le réseau du bureau ou le VPN Alunites.",
                 ))
                 .child(
@@ -134,7 +134,7 @@ pub fn scene(app: &ReelinApp, etat: &Etat, t: &Tokens, cx: &mut Context<ReelinAp
             .id("connexion-en-cours")
             .items_center()
             .child(ui::icon("sync", 18., t.text_faint))
-            .child(texte(t, "Lecture de l'entreprise sur le serveur…")),
+            .child(texte(t, "Lecture de l'organisation sur le serveur…")),
         Etat::Bloquee => carte(t, 380.)
             .id("acces-bloque")
             .child(
@@ -181,7 +181,7 @@ pub fn verrou(
         _ => String::new(),
     };
     let titre = if fermes.len() == Onglet::TOUS.len() {
-        "Entreprise verrouillée".to_owned()
+        "Organisation verrouillée".to_owned()
     } else if fermes.len() == 1 {
         format!("{} verrouillé", noms(&fermes))
     } else {
@@ -283,12 +283,12 @@ pub fn passage(h: &HorsDisque, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     } else if fini {
         (
             format!("{} est sur le serveur", h.nom),
-            "Plus rien de l'entreprise ne reste sur ce poste.".to_owned(),
+            "Plus rien de l'organisation ne reste sur ce poste.".to_owned(),
         )
     } else {
         (
             format!("{} passe sur le serveur", h.nom),
-            "Une seule fois : ensuite rien de l'entreprise ne reste sur ce poste.".to_owned(),
+            "Une seule fois : ensuite rien de l'organisation ne reste sur ce poste.".to_owned(),
         )
     };
     let etapes = [

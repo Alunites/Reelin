@@ -284,8 +284,8 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
 
 /// Le vrai coffre de ce poste (D-55) : à mot de passe, il rejoint l'organisation sur le serveur
 /// Seamline. Premier lancement : l'écran d'accueil de Cleis, l'option « organisation » choisie
-/// (mot de passe du coffre, adresse du serveur et code d'invitation) ; ensuite : l'écran
-/// d'ouverture. Ni données fictives, ni raccourcis du système, ni remplissage.
+/// (mot de passe du coffre, adresse du serveur et code d'invitation) ; organisation ajoutée
+/// depuis les Réglages : le mot de passe habituel seulement ; ensuite : l'écran d'ouverture. Ni données fictives, ni raccourcis du système, ni remplissage.
 pub fn ouvrir_entreprise<V: 'static>(
     forced: Option<reelin_socle::theme::Mode>,
     window: &mut Window,
@@ -306,6 +306,19 @@ pub fn ouvrir_entreprise<V: 'static>(
         reelin_socle::i18n::set_language("fr");
         if existe {
             app.show_unlock(window, cx);
+        } else if let Some(a) = crate::entreprise::attente(&crate::entreprise::coffre_actif()) {
+            app.show_welcome_for(
+                reelin_socle::screens::org::JoinAsk {
+                    org: a.organisation,
+                    address: a.adresse,
+                    code: a.code,
+                    name: a.nom,
+                    email: a.email,
+                },
+                a.habituel.as_deref().map(crate::entreprise::chemin_coffre),
+                window,
+                cx,
+            );
         } else {
             app.show_welcome(window, cx);
         }

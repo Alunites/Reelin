@@ -602,19 +602,16 @@ pub fn lookup(address: &str, code: &str) -> Result<InviteInfo, String> {
 
 /// Joins with the vault's account keys; returns the membership to keep.
 pub fn join(
-    address: &str,
-    code: &str,
-    name: &str,
-    email: &str,
+    ask: &crate::screens::org::JoinAsk,
     account_public: [u8; 32],
     signing: &SigningKeyPair,
 ) -> Result<Membership, String> {
-    let addr = adresse(address)?;
-    let inv = Invitation::parse(code).ok_or("Invitation code incomplete")?;
+    let addr = adresse(&ask.address)?;
+    let inv = Invitation::parse(&ask.code).ok_or("Invitation code incomplete")?;
     let mut req = JoinRequest {
         token: inv.token.to_vec(),
-        name: name.trim().into(),
-        email: email.trim().into(),
+        name: ask.name.trim().into(),
+        email: ask.email.trim().into(),
         device: device_name(),
         account_public,
         verify_key: signing.verifying_key().0,
@@ -2073,21 +2070,11 @@ impl CleisApp {
     }
 
     /// Joins an organization from an open vault (Settings › Organization).
-    pub fn org_join(
-        &mut self,
-        address: String,
-        code: String,
-        name: String,
-        email: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn org_join(&mut self, ask: crate::screens::org::JoinAsk, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let public = s.vault.account_public().0;
         let signing = SigningKeyPair::from_secret_bytes(*s.vault.signing_key().secret_bytes());
-        let task =
-            cx.background_spawn(
-                async move { join(&address, &code, &name, &email, public, &signing) },
-            );
+        let task = cx.background_spawn(async move { join(&ask, public, &signing) });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |app, cx| app.org_joined(r, cx)).ok();
@@ -2109,11 +2096,6 @@ impl CleisApp {
                     s.join = Default::default();
                 }
                 self.load_orgs(Some(key), cx);
-                if let Some(s) = self.session()
-                    && s.settings_page == "Add an organization"
-                {
-                    s.settings_page = "Server";
-                }
                 self.toast(crate::trf!("Joined {}", name), cx);
             }
             Err(e) => {

@@ -34,7 +34,6 @@ pub enum SecDialog {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecMenu {
-    Clipboard,
     Lock,
     /// The PIN's wrong tries allowed (mockup 37e).
     PinTries,
@@ -53,16 +52,7 @@ pub struct Gate {
     pub error: Option<SharedString>,
 }
 
-const CLIPBOARD: [u32; 4] = [10, 30, 60, 120];
 const LOCK: [Option<u32>; 6] = [None, Some(1), Some(5), Some(15), Some(30), Some(60)];
-
-fn secs_label(s: u32) -> String {
-    if s < 60 {
-        format!("{s} s")
-    } else {
-        crate::trf!("{} min", s / 60)
-    }
-}
 
 fn lock_label(m: Option<u32>) -> String {
     match m {
@@ -91,63 +81,10 @@ fn select_button(id: &'static str, t: &Tokens, label: String, w: f32) -> gpui_ki
 }
 
 /// What was Settings › Security, in Settings › Account since 27/11/2026 (mockups 39a, 39b):
-/// opening Cleis, two-factor authentication, locking, clipboard.
+/// how this computer opens Reelin (the recovery key, the password), and locking.
 pub fn sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div> {
     let p = &s.prefs;
     let ui = &s.security;
-    let code_on = p.open_code.is_some();
-    let left = p.open_code.as_ref().map_or(0, |c| c.recovery.len());
-    let opening = section(t)
-        .child(
-            div()
-                .id("sec-opening")
-                .child(section_title(t, tr("Two-factor authentication")))
-                .tooltip(tip(
-                    "A code from your authenticator app, asked each time Cleis opens, on top of the password or PIN. This computer only: an organization's two-step verification is below.",
-                )),
-        )
-        .child(
-            row(t, true)
-                .child(div().flex_1().min_w_0().child(tr("2FA when Cleis opens")))
-                .child(
-                    switch("open-code", t, code_on)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.toggle_open_code(window, cx)),
-                        )
-                        .test_support(),
-                ),
-        )
-        .when(code_on, |d| {
-            d.child(
-                row(t, false).child(div().flex_1().min_w_0().child(tr("Method"))).child(
-                    div()
-                        .id("code-method")
-                        .child(segmented("method", t, &[tr("App"), tr("Email"), "SMS"], 0))
-                        .tooltip(tip(tr("Email and SMS need a mail server or a paid service"))),
-                ),
-            )
-            .child(
-                row(t, false)
-                    .child(div().flex_1().min_w_0().child(tr("Recovery codes")))
-                    .child(
-                        div()
-                            .text_size(TEXT_SM)
-                            .text_color(t.text_muted)
-                            .child(crate::trf!("{} left", left)),
-                    )
-                    .child(
-                        button("show-recovery", t, BtnKind::Default, false)
-                            .child(tr("Show"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(s) = this.session() {
-                                    s.security.dialog = Some(SecDialog::RecoveryCodes);
-                                }
-                                cx.notify();
-                            }))
-                            .test_support(),
-                    ),
-            )
-        });
     let lock_menu = {
         let mut m = menu_box(t).top(px(32.)).right_0().w(px(220.));
         for (i, v) in LOCK.into_iter().enumerate() {
@@ -309,88 +246,8 @@ pub fn sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div>
                     )),
             );
     }
-    let secs = p.clipboard_clear_secs;
-    let clip_menu = {
-        let mut m = menu_box(t).top(px(32.)).right_0().w(px(220.));
-        for v in CLIPBOARD {
-            m = m.child(
-                menu_item(format!("clip-{v}"), t, None, secs_label(v), false)
-                    .when(secs == Some(v), |d| d.text_color(t.accent_text))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(s) = this.session() {
-                            s.security.menu = None;
-                        }
-                        this.update_prefs(|p| p.clipboard_clear_secs = Some(v), cx);
-                    }))
-                    .test_support(),
-            );
-        }
-        m
-    };
-    let clipboard = section(t).child(section_title(t, tr("Clipboard"))).child(
-        row(t, true)
-            .child(div().flex_1().min_w_0().child(tr("Clear after copying")))
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        select_button("clip-after", t, secs_label(secs.unwrap_or(30)), 120.)
-                            .when(secs.is_none(), |d| d.opacity(0.45))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_sec_menu(SecMenu::Clipboard, cx)
-                            }))
-                            .test_support(),
-                    )
-                    .when(ui.menu == Some(SecMenu::Clipboard), |d| {
-                        d.child(deferred(crate::ui::drop_in(clip_menu)))
-                    }),
-            )
-            .child(
-                switch("clip", t, secs.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.update_prefs(
-                            |p| {
-                                p.clipboard_clear_secs = match p.clipboard_clear_secs {
-                                    Some(_) => None,
-                                    None => Some(30),
-                                }
-                            },
-                            cx,
-                        )
-                    }))
-                    .test_support(),
-            ),
-    )
-    // D-177: gone just after the first paste (Windows, macOS).
-    .child(
-        row(t, false)
-            .child(
-                div()
-                    .id("clip-paste-label")
-                    .flex_1()
-                    .child(tr("Clear after the first paste"))
-                    .tooltip(tip(tr(
-                        "Windows and macOS: what you copy is given to one paste, then the clipboard is emptied",
-                    ))),
-            )
-            .child(
-                switch("clip-paste", t, p.clipboard_after_paste)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.update_prefs(
-                            |p| p.clipboard_after_paste = !p.clipboard_after_paste,
-                            cx,
-                        )
-                    }))
-                    .test_support(),
-            ),
-    );
-    let changed = match p.password_changed {
-        Some(ts) => crate::trf!("Changed {}", crate::format::date(ts)),
-        None => tr("Never changed").into(),
-    };
-    let _ = changed;
     let unlock = opening_section(s, t, cx);
-    vec![unlock, opening, locking, clipboard]
+    vec![unlock, locking]
 }
 
 /// Mockup 35h (D-76): how this computer opens the vault, the recovery key, the password. An

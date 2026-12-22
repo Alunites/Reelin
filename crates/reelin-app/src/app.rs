@@ -222,6 +222,14 @@ pub enum Dialogue {
         /// Confirmation de la réinitialisation des données de test affichée.
         reinit: bool,
     },
+    /// Une organisation ajoutée (maquette « OrganisationRejointe ») : l'ouvrir maintenant ou plus
+    /// tard.
+    Rejointe {
+        id: String,
+        nom: String,
+        /// Le mot de passe de ce poste l'ouvrira ; sinon il se choisit au redémarrage.
+        habituel: bool,
+    },
 }
 
 pub struct ReelinApp {
@@ -286,11 +294,11 @@ pub struct ReelinApp {
     pub _subs: Vec<Subscription>,
 }
 
-/// Le nom d'une entreprise du registre ; « Nouvelle entreprise » tant qu'elle n'a pas été
+/// Le nom d'une organisation du registre ; « Nouvelle organisation » tant qu'elle n'a pas été
 /// ouverte.
 pub fn nom_fiche(f: &crate::entreprise::Fiche) -> String {
     if f.nom.trim().is_empty() {
-        "Nouvelle entreprise".into()
+        "Nouvelle organisation".into()
     } else {
         f.nom.clone()
     }
@@ -465,7 +473,10 @@ impl ReelinApp {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_coller(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
-            Some("entreprises") => app.ouvrir_entreprises(window, cx),
+            Some("entreprises") => {
+                app.ouvrir_page_reglages(crate::screens::reglages::ORGANISATIONS, window, cx)
+            }
+            Some("ajouter-organisation") => app.ajouter_organisation(window, cx),
             Some("habillage") => {
                 app.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx)
             }
@@ -902,19 +913,6 @@ impl ReelinApp {
         }
     }
 
-    /// Le nom de l'entreprise, en haut à gauche : Réglages › Entreprises et connexions.
-    pub fn ouvrir_entreprises(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialogue_reglages(window, cx);
-        if let Some(c) = self.cleis.clone() {
-            c.update(cx, |a, cx| {
-                if let Some(s) = a.session() {
-                    s.settings_page = crate::screens::reglages::ENTREPRISES;
-                }
-                cx.notify();
-            });
-        }
-    }
-
     /// Menu « À propos de Reelin » : Réglages › Général, où sont la version et les mises à jour.
     pub fn a_propos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialogue_reglages(window, cx);
@@ -1097,11 +1095,84 @@ impl ReelinApp {
         }
     }
 
-    /// Ajoute une entreprise : un nouveau coffre, ouvert par l'accueil (mot de passe, adresse du
-    /// serveur, code d'invitation).
-    pub fn ajouter_entreprise(&mut self, cx: &mut Context<Self>) {
-        let id = crate::entreprise::nouvel_id();
-        self.ouvrir_coffre(&id, cx);
+    /// Ajouter une organisation : la page des Réglages ; poste verrouillé, l'accueil d'un nouveau
+    /// coffre (mot de passe, adresse du serveur, code d'invitation).
+    pub fn ajouter_organisation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.coffre_ferme(cx) {
+            let id = crate::entreprise::nouvel_id();
+            self.ouvrir_coffre(&id, cx);
+        } else {
+            self.ouvrir_page_reglages(crate::screens::reglages::AJOUTER, window, cx);
+        }
+    }
+
+    /// Réglages › Ajouter une organisation, « Rejoindre » : l'invitation lue sur le serveur est
+    /// gardée jusqu'au redémarrage, qui crée le coffre avec le mot de passe habituel.
+    pub fn rejoindre(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.cleis.clone() else { return };
+        let lu = c.update(cx, |a, cx| {
+            let s = a.session()?;
+            let r = s.join.read(cx);
+            s.join.error = r.as_ref().err().cloned();
+            cx.notify();
+            r.ok()
+        });
+        let Some(ask) = lu else { return };
+        let adresse = reelin_socle::org::adresse(&ask.address).unwrap_or(ask.address);
+        let erreur = if crate::entreprise::entreprises()
+            .iter()
+            .any(|f| f.adresse == adresse && f.nom == ask.org)
+        {
+            Some(format!("{} est déjà sur ce poste", ask.org))
+        } else {
+            let id = crate::entreprise::nouvel_id();
+            // Le mot de passe habituel : celui de l'organisation ouverte ; du bac à sable, celui
+            // de la première organisation de ce poste.
+            let habituel = match self.lieu {
+                crate::entreprise::Lieu::Reel => Some(self.coffre.clone()),
+                crate::entreprise::Lieu::Essai => crate::entreprise::entreprises()
+                    .into_iter()
+                    .map(|f| f.id)
+                    .find(|id| crate::entreprise::chemin_coffre(id).exists()),
+            }
+            .filter(|id| {
+                reelin_socle::app::opens_with_password(&crate::entreprise::chemin_coffre(id))
+            });
+            let connu = habituel.is_some();
+            match crate::entreprise::noter_attente(crate::entreprise::Attente {
+                id: id.clone(),
+                habituel,
+                organisation: ask.org.clone(),
+                adresse,
+                code: ask.code,
+                nom: ask.name,
+                email: ask.email,
+            }) {
+                Ok(()) => {
+                    self.dialogue = Some(Dialogue::Rejointe {
+                        id,
+                        nom: ask.org,
+                        habituel: connu,
+                    });
+                    None
+                }
+                Err(e) => Some(format!("Ajout impossible : {e}")),
+            }
+        };
+        c.update(cx, |a, cx| {
+            if let Some(s) = a.session() {
+                match erreur {
+                    Some(e) => s.join.error = Some(e.into()),
+                    // Le code ne reste pas affiché une fois gardé.
+                    None => {
+                        s.join = Default::default();
+                        s.settings_page = crate::screens::reglages::ORGANISATIONS;
+                    }
+                }
+            }
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// Lit les fiches de Reelin et les contacts du coffre ouvert. Bac à sable : jeu fictif au
@@ -1128,6 +1199,10 @@ impl ReelinApp {
                 .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
             // Entreprise d'essai (D-60) : PDF marqués « ESSAI », aucun envoi.
             s.essai = en_essai;
+            // Le coffre ajouté est créé : son invitation ne sert plus.
+            if !essai {
+                crate::entreprise::effacer_attente(&coffre);
+            }
             // Vrai coffre : son organisation notée pour le menu d'entreprise (D-60).
             if !essai && let Some(o) = s.org.as_ref() {
                 crate::entreprise::noter(&coffre, &o.m.name, &o.m.address);
@@ -2288,7 +2363,7 @@ impl Render for ReelinApp {
 
 /// L'entreprise ouverte et son menu (D-60, retour du 18/12/2026 : on ne voyait pas si c'était un
 /// menu ou une session). Un bouton bordé, avec ▾ : les entreprises de ce poste, le bac à sable,
-/// « Ajouter une entreprise… ». Badge TEST pour une entreprise d'essai.
+/// « Ajouter une organisation… ». Badge TEST pour une entreprise d'essai.
 fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
     let essai = app.en_essai();
     let nom = app.nom_entreprise(cx);
@@ -2323,9 +2398,9 @@ fn entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> impl 
         )
         .child(ui::icon("chevron", 12., t.text_muted))
         .tooltip(ui::tip(if essai {
-            "Entreprise d'essai : changer d'entreprise"
+            "Organisation d'essai : changer d'organisation"
         } else {
-            "Changer d'entreprise"
+            "Changer d'organisation"
         }))
         .on_click(cx.listener(|this, _, _, cx| {
             let vient_de_fermer = this
@@ -2400,12 +2475,12 @@ fn menu_entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> 
                 .pb(px(2.))
                 .text_size(TEXT_XS)
                 .text_color(t.text_faint)
-                .child("Entreprises"),
+                .child("Organisations"),
         );
     for f in crate::entreprise::entreprises() {
         let active = reel && f.id == app.coffre;
         let aide = if f.adresse.is_empty() {
-            "Vos données sur le serveur de l'entreprise".to_owned()
+            "Vos données sur le serveur de l'organisation".to_owned()
         } else {
             format!("Serveur {}", f.adresse)
         };
@@ -2447,31 +2522,35 @@ fn menu_entreprise(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> 
             cx.notify();
         })),
     );
-    m = m
-        .child(div().my(px(4.)).h(px(1.)).bg(t.line))
-        .child(
-            ui::menu_item("ent-menu-ajout", t, Some("plus"), "Ajouter une entreprise…", false)
-                .tooltip(ui::tip(
-                    "Reelin redémarre : mot de passe du nouveau coffre, adresse du serveur et code d'invitation",
-                ))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu_entreprise = false;
-                    this.ajouter_entreprise(cx);
-                    cx.notify();
-                })),
-        );
+    m = m.child(div().my(px(4.)).h(px(1.)).bg(t.line)).child(
+        ui::menu_item(
+            "ent-menu-ajout",
+            t,
+            Some("plus"),
+            "Ajouter une organisation…",
+            false,
+        )
+        .tooltip(ui::tip(
+            "Avec l'adresse de son serveur et un code d'invitation",
+        ))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.menu_entreprise = false;
+            this.ajouter_organisation(window, cx);
+            cx.notify();
+        })),
+    );
     if !ferme {
         m = m.child(
             ui::menu_item(
                 "ent-menu-reglages",
                 t,
                 Some("building"),
-                "Entreprises et connexions",
+                crate::screens::reglages::ORGANISATIONS,
                 false,
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.menu_entreprise = false;
-                this.ouvrir_entreprises(window, cx);
+                this.ouvrir_page_reglages(crate::screens::reglages::ORGANISATIONS, window, cx);
                 cx.notify();
             })),
         );

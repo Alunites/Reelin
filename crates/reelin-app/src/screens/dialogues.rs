@@ -404,6 +404,53 @@ pub fn render(
             }
             ("Propositions à valider", c, 620.)
         }
+        Dialogue::Rejointe { id, nom, habituel } => {
+            let id = id.clone();
+            let c = div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(ui::icon("check", 16., t.success_text))
+                        .child(div().font_weight(ui::W_STRONG).child(nom.clone())),
+                )
+                .child(div().text_color(t.text_muted).child(if *habituel {
+                    "Reelin redémarre pour l'ouvrir, avec votre mot de passe habituel. Rien de cette organisation ne reste sur ce poste."
+                } else {
+                    "Reelin redémarre pour l'ouvrir : vous choisirez alors un mot de passe. Rien de cette organisation ne reste sur ce poste."
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(div().flex_1())
+                        .child(
+                            clic(
+                                crate::app::bouton("rejointe-tard", t, BtnKind::Ghost, "Plus tard"),
+                                cx,
+                                |this, _, _| this.dialogue = None,
+                            )
+                            .tooltip(ui::tip(
+                                "Elle attend dans Organisations et connexions ; le code d'invitation expire",
+                            )),
+                        )
+                        .child(clic(
+                            crate::app::bouton(
+                                "rejointe-ouvrir",
+                                t,
+                                BtnKind::Primary,
+                                "Ouvrir maintenant",
+                            ),
+                            cx,
+                            move |this, _, cx| this.ouvrir_coffre(&id, cx),
+                        )),
+                );
+            ("Invitation acceptée", c, 420.)
+        }
         Dialogue::Reglages { .. } => return None,
     };
     Some(

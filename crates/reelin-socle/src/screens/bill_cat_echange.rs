@@ -352,7 +352,7 @@ fn page_export(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                     "JSON, complet",
                     "Tout le catalogue, fidèle : dossiers et sous-dossiers, activités, codes, prix \
                      et coûts objectifs, textes FR et EN, marques, archivées.",
-                    "Pour passer d'une entreprise à l'autre (bac à sable vers la vraie), puis les \
+                    "Pour passer d'une organisation à l'autre (bac à sable vers la vraie), puis les \
                      mises à jour.",
                     cx,
                 ))

@@ -9,9 +9,9 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, div, px};
 
-// Mon compte (maquette « Réglages » du 22/12) : Sécurité (l'ouverture du coffre et les
-// appareils) et Général (apparence, navigation, raccourcis) ; Mon profil est une page de Reelin.
-const ACCOUNT: [(&str, &str); 2] = [("shield", "Account"), ("gear", "Preferences")];
+// Mon compte (maquette « Réglages » du 22/12) : Général (apparence, langue), Sécurité
+// (l'ouverture de ce poste, le verrouillage, les appareils) ; Mon profil est une page de Reelin.
+const ACCOUNT: [(&str, &str); 2] = [("gear", "Preferences"), ("shield", "Account")];
 
 /// The page shown is `name` (its old ids included, `canonical`).
 pub fn on_page(s: &Session, name: &str) -> bool {
@@ -39,21 +39,25 @@ pub const ORG_PROFILE: &str = "Profile";
 /// Reelin : ses propres pages dans les Réglages repris de Cleis (D-38). Posé le temps d'un
 /// dessin par `reelin_page`.
 pub struct ReelinExtra {
+    /// Les pages de Reelin sous Mon compte, après Général et Sécurité (icône, nom de la page).
+    pub account: Vec<(&'static str, &'static str)>,
     pub group: String,
-    /// (icône, nom de la page)
+    /// Le groupe de Reelin, avant les organisations.
     pub pages: Vec<(&'static str, &'static str)>,
+    /// Sans titre, sous les organisations : Organisations et connexions, Ajouter une
+    /// organisation.
+    pub bottom: Vec<(&'static str, &'static str)>,
     /// Le contenu de la page Reelin montrée, dessiné par Reelin.
     pub body: Option<gpui_kit::AnyElement>,
 }
+
+/// Reelin's page that joins another organization: it uses the join form of the session.
+pub const ADD_ORG: &str = "Ajouter une organisation";
 
 thread_local! {
     static REELIN: std::cell::RefCell<Option<ReelinExtra>> = const { std::cell::RefCell::new(None) };
     /// Général dans Reelin : la carte des versions, à côté de la langue.
     static REELIN_SIDE: std::cell::RefCell<Option<Div>> = const { std::cell::RefCell::new(None) };
-}
-
-fn reelin_mode() -> bool {
-    REELIN.with(|r| r.borrow().is_some())
 }
 
 /// Les Réglages de Cleis dans Reelin : sans ce qui ne lui sert pas, avec ses pages à lui.
@@ -74,24 +78,28 @@ pub fn reelin_page(
     d
 }
 
+/// Maquette « Réglages » du 22/12 : Mon compte, Reelin, l'organisation, puis sans titre
+/// Organisations et connexions et Ajouter une organisation.
 pub(crate) fn groups(s: &Session) -> Vec<Group> {
-    let mut out = cleis_groups(s);
-    if let Some((group, pages)) = REELIN.with(|r| {
+    let (extra_account, group, pages, bottom) = REELIN.with(|r| {
         r.borrow()
             .as_ref()
-            .map(|e| (e.group.clone(), e.pages.clone()))
-    }) {
-        out.insert(0, (group, None, pages));
-    }
-    out
-}
-
-fn cleis_groups(s: &Session) -> Vec<Group> {
-    let account = ACCOUNT.to_vec();
-    if s.org.is_none() {
-        return vec![(tr("My account").into(), None, account)];
-    }
+            .map(|e| {
+                (
+                    e.account.clone(),
+                    e.group.clone(),
+                    e.pages.clone(),
+                    e.bottom.clone(),
+                )
+            })
+            .unwrap_or_default()
+    });
+    let mut account = ACCOUNT.to_vec();
+    account.extend(extra_account);
     let mut out = vec![(tr("My account").into(), None, account)];
+    if !pages.is_empty() {
+        out.push((group, None, pages));
+    }
     for o in s.all_orgs() {
         // Lot 74 (D-249, mockup 74i): Organization (the profile, the server), People (members,
         // spaces), Security (policy, encryption), Mailbox, Billing.
@@ -107,6 +115,9 @@ fn cleis_groups(s: &Session) -> Vec<Group> {
         }
         out.push((o.m.name.clone(), Some(o.m.key()), org));
     }
+    if !bottom.is_empty() {
+        out.push((String::new(), None, bottom));
+    }
     out
 }
 
@@ -119,7 +130,6 @@ pub(crate) fn shown_name(name: &str) -> &str {
         "Account" => "Security",
         "Server" => "Organization",
         "Members" => "People",
-        "Security policy" => "Security",
         n => n,
     }
 }
@@ -161,7 +171,12 @@ pub fn page(
     let reelin_body = REELIN.with(|r| {
         let mut r = r.borrow_mut();
         let e = r.as_mut()?;
-        if e.pages.iter().any(|(_, n)| *n == current_page) {
+        if e.account
+            .iter()
+            .chain(&e.pages)
+            .chain(&e.bottom)
+            .any(|(_, n)| *n == current_page)
+        {
             e.body.take()
         } else {
             None
@@ -169,7 +184,7 @@ pub fn page(
     });
     let body = match current_page {
         _ if reelin_body.is_some() => div().children(reelin_body),
-        _ if reelin_mode() && current_page == "Preferences" => {
+        "Preferences" => {
             REELIN_SIDE.with(|r| *r.borrow_mut() = updates);
             let d = preferences(s, &s.prefs, s.pref_menu, t, cx);
             REELIN_SIDE.with(|r| *r.borrow_mut() = None);
@@ -187,7 +202,14 @@ pub fn page(
                 ))
                 .test_support(),
         ),
-        "Account" => super::devices::page(s, path, t, cx),
+        // Maquette « Réglages · Sécurité » : l'ouverture de ce poste, le verrouillage, les
+        // appareils.
+        "Account" => merged(
+            [crate::ui::page_heading("Security")]
+                .into_iter()
+                .chain(super::security::sections(s, t, cx))
+                .chain([super::devices::page(s, path, t, cx)]),
+        ),
         "Members" => merged([super::org::members(s, t, cx), super::org::spaces(s, t, cx)]),
         p if p == super::org_contacts::ORG_CONTACTS => super::org_contacts::page(s, t, cx),
         "Security policy" => merged([
@@ -200,7 +222,6 @@ pub fn page(
         ]),
         "Server" | "Organization" => super::org::server(s, t, cx),
         "Billing" => super::bill_rates::settings_page(s, t, cx),
-        "Add an organization" => super::org::join_page(s, t, cx),
         _ => preferences(s, &s.prefs, s.pref_menu, t, cx).children(updates),
     };
     let subs = crate::ui::subs::end();
@@ -225,6 +246,7 @@ pub fn page(
     for (gi, (group, key, pages)) in groups(s).into_iter().enumerate() {
         // The organization shown keeps the plain ids; the others' pages carry their key.
         let shown = key.is_none() || key == shown_key;
+        // Un groupe sans titre (Organisations et connexions) : l'espace seul.
         nav = nav.child(
             div()
                 .px(px(8.))
@@ -233,7 +255,7 @@ pub fn page(
                 .text_size(TEXT_XS)
                 .font_weight(W_MEDIUM)
                 .text_color(t.text_muted)
-                .child(group),
+                .when(!group.is_empty(), |d| d.child(group)),
         );
         for (ico, name) in pages {
             let active = shown && current_page == name;
@@ -304,41 +326,6 @@ pub fn page(
                 ));
             }
         }
-    }
-    // Mockup 32c: another organization, joined or created from here. Not in Reelin (D-60): one
-    // vault per company there, added from the company menu, so that two organizations' records
-    // never mix in one vault.
-    if s.org.is_some() && !reelin_mode() {
-        let active = s.settings_page == "Add an organization";
-        nav = nav.child(div().h(px(12.))).child(
-            div()
-                .id("set-add-org")
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(CONTROL_MD)
-                .px(px(8.))
-                .rounded(RADIUS_MD)
-                .cursor_pointer()
-                .text_color(if active { t.accent_text } else { t.text_muted })
-                .when(active, |d| d.bg(t.accent_soft))
-                .hover(|d| d.bg(t.surface_hover))
-                .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(
-                        "Join or create another organization",
-                    )
-                    .build(window, cx)
-                })
-                .child(icon("plus", 16., t.text_muted))
-                .child(tr("Add an organization"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(s) = this.session() {
-                        s.settings_page = "Add an organization";
-                    }
-                    cx.notify();
-                }))
-                .test_support(),
-        );
     }
     div()
         .flex_1()
@@ -525,20 +512,16 @@ fn preferences(
             section(t)
                 .child(section_title(t, tr("Language & region")))
                 .child(
-                    // Audit U-9: English or French, applied at once.
+                    // Reelin n'existe qu'en français pour l'instant : la langue se lit, sans choix.
                     row(t, true)
                         .child(div().flex_1().min_w_0().child(tr("Language")))
-                        .child(pref_select(
-                            "lang",
-                            t,
-                            menu_open == Some("lang"),
-                            crate::i18n::LANGUAGES
-                                .iter()
-                                .map(|(tag, name)| (*tag, *name, p.language.starts_with(tag)))
-                                .collect(),
-                            |p, v| p.language = v.to_owned(),
-                            cx,
-                        )),
+                        .child(
+                            div()
+                                .id("lang")
+                                .text_color(t.text_muted)
+                                .child("Français")
+                                .tooltip(crate::ui::tip("Reelin est en français pour l'instant")),
+                        ),
                 )
                 .child(
                     row(t, false)

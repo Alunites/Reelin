@@ -738,7 +738,7 @@ impl CleisApp {
         let Some(s) = self.session() else { return };
         // Reelin, entreprise d'essai (D-60) : rien ne part vers l'extérieur.
         if s.essai {
-            self.toast("Entreprise d'essai : aucun envoi", cx);
+            self.toast("Organisation d'essai : aucun envoi", cx);
             return;
         }
         let Some(m) = crate::mailbox::of_shown(s) else {

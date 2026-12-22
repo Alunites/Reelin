@@ -97,6 +97,54 @@ pub struct JoinForm {
     pub busy: bool,
 }
 
+/// What the join form asks for, once its code is checked.
+#[derive(Clone, Debug)]
+pub struct JoinAsk {
+    /// The organization the invitation is for.
+    pub org: String,
+    pub address: String,
+    pub code: String,
+    pub name: String,
+    pub email: String,
+}
+
+impl JoinForm {
+    /// The form, checked: an invitation read on the server and, when it brings no name, a name
+    /// and an e-mail typed (D-184: no organization without an e-mail).
+    pub fn read(&self, cx: &gpui_kit::App) -> Result<JoinAsk, SharedString> {
+        let read = |e: &Option<Entity<InputState>>| {
+            e.as_ref()
+                .map(|i| i.read(cx).value().to_string())
+                .unwrap_or_default()
+        };
+        let Some(info) = self.info.as_ref() else {
+            return Err(if self.checking {
+                tr("Checking the invitation…").into()
+            } else {
+                self.error
+                    .clone()
+                    .unwrap_or(tr("Enter the server address and invitation code").into())
+            });
+        };
+        let (name, email) = (read(&self.name), read(&self.email));
+        if info.name.trim().is_empty() {
+            if name.trim().is_empty() {
+                return Err(tr("Enter your name").into());
+            }
+            if !email.contains('@') {
+                return Err(tr("Enter your e-mail address").into());
+            }
+        }
+        Ok(JoinAsk {
+            org: info.org.clone(),
+            address: read(&self.address),
+            code: read(&self.code),
+            name,
+            email,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct OrgUi {
     pub subs: Vec<Subscription>,
@@ -2411,11 +2459,18 @@ pub fn join_fields(j: &JoinForm, t: &Tokens, _cx: &mut Context<CleisApp>) -> Div
                         .when_some(chip_el, |d, c| d.child(c)),
                 )),
         )
-        .child(field(
-            t,
-            tr("Invitation code"),
-            Input::new(code).id("org-code"),
-        ))
+        .child(
+            div()
+                .id("code-field")
+                .tooltip(tip(
+                    "Invite, by an administrator; or Add a device, by yourself, when you are already a member in Cleis",
+                ))
+                .child(field(
+                    t,
+                    tr("Invitation or device code"),
+                    Input::new(code).id("org-code"),
+                )),
+        )
         .when(need_name, |d| {
             d.when_some(j.name.as_ref(), |d, n| {
                 d.child(field(t, tr("Your name"), Input::new(n).id("org-name")))
@@ -3910,8 +3965,7 @@ impl CleisApp {
             }
         }
         let Some(s) = self.session() else { return };
-        // D-181: moving the organization chooses its new place with the same boxes.
-        let joining = s.org.is_none() || s.settings_page == "Add an organization";
+        let joining = s.org.is_none() || s.settings_page == super::settings::ADD_ORG;
         if joining && s.join.address.is_none() {
             // D-101: you, as your profile says (name, e-mail), when joining or creating.
             let me = super::profile::effective(s);
@@ -4012,9 +4066,6 @@ impl CleisApp {
     }
 
     pub fn check_join_code(&mut self, cx: &mut Context<Self>) {
-        if self.demo {
-            return;
-        }
         let Some(j) = self.join_form_mut() else {
             return;
         };
@@ -4074,36 +4125,17 @@ impl CleisApp {
         if s.join.busy {
             return;
         }
-        let read = |e: &Option<Entity<InputState>>, cx: &Context<Self>| {
-            e.as_ref()
-                .map(|i| i.read(cx).value().to_string())
-                .unwrap_or_default()
+        let ask = match s.join.read(cx) {
+            Ok(a) => a,
+            Err(e) => {
+                s.join.error = Some(e);
+                cx.notify();
+                return;
+            }
         };
-        let (address, code, name, email) = (
-            read(&s.join.address, cx),
-            read(&s.join.code, cx),
-            read(&s.join.name, cx),
-            read(&s.join.email, cx),
-        );
-        let need_name = s
-            .join
-            .info
-            .as_ref()
-            .is_some_and(|i| i.name.trim().is_empty());
-        if need_name && name.trim().is_empty() {
-            s.join.error = Some(tr("Enter your name").into());
-            cx.notify();
-            return;
-        }
-        // D-184: no organization without an e-mail (codes, invitations).
-        if need_name && !email.contains('@') {
-            s.join.error = Some(tr("Enter your e-mail address").into());
-            cx.notify();
-            return;
-        }
         s.join.busy = true;
         s.join.error = None;
-        self.org_join(address, code, name, email, cx);
+        self.org_join(ask, cx);
         cx.notify();
     }
 

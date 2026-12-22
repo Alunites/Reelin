@@ -16,8 +16,10 @@ pub const MARQUES: &str = "Marques";
 pub const HABILLAGE: &str = "Habillage des marques";
 /// Exercice comptable, objectifs, numérotation des dossiers : la vie comptable de l'entreprise.
 pub const EXERCICE: &str = "Exercice et numérotation";
-/// La page des entreprises (D-45, D-47, D-48, maquette « Réglages · entreprises et connexions »).
-pub const ENTREPRISES: &str = "Entreprises et connexions";
+/// La page des organisations du poste (D-45, D-47, D-48, maquette « OrganisationReglages »).
+pub const ORGANISATIONS: &str = "Organisations et connexions";
+/// L'ajout d'une organisation (maquette « AjouterOrganisation »).
+pub const AJOUTER: &str = reelin_socle::screens::settings::ADD_ORG;
 
 pub fn render(
     app: &mut ReelinApp,
@@ -32,8 +34,10 @@ pub fn render(
         reelin_socle::app::Phase::Main(s) => s.settings_page,
         _ => PAGE,
     };
-    let corps = if page == ENTREPRISES {
-        Some(entreprises(app, t, cx).into_any_element())
+    let corps = if page == ORGANISATIONS {
+        Some(organisations(app, t, cx).into_any_element())
+    } else if page == AJOUTER {
+        Some(ajouter(app, t, window, cx).into_any_element())
     } else if page == HABILLAGE {
         if app.habillage_ui.is_none() {
             app.habillage_choisir(None, window, cx);
@@ -66,9 +70,79 @@ pub fn render(
     crate::facturation::reglages(&cleis, corps, maj, window, cx)
 }
 
-/// Entreprises et connexions : le bac à sable (données, numérotation, connexions et leur mode),
-/// l'ajout d'une entreprise (prévu : serveur commun) et le circuit des versions.
-fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+/// Ajouter une organisation : l'adresse de son serveur et le code, comme dans Cleis. Le serveur
+/// déjà connu de ce poste est proposé.
+fn ajouter(
+    app: &mut ReelinApp,
+    t: &Tokens,
+    window: &mut Window,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let Some(cleis) = app.cleis.clone() else {
+        return div();
+    };
+    let essai = app.lieu == crate::entreprise::Lieu::Essai;
+    let champs = cleis.update(cx, |a, cx| {
+        let neuf = a.session().is_some_and(|s| s.join.address.is_none());
+        a.ensure_org_inputs(window, cx);
+        let s = a.session()?;
+        if neuf
+            && let Some(champ) = s.join.address.clone()
+            && let Some(serveur) = crate::entreprise::serveur_connu()
+        {
+            champ.update(cx, |i, cx| i.set_value(serveur, window, cx));
+        }
+        // Le bac à sable a un profil fictif : il ne se présente pas à une vraie organisation.
+        if neuf && essai {
+            let s = a.session()?;
+            let champs = [s.join.name.clone(), s.join.email.clone()];
+            for champ in champs.into_iter().flatten() {
+                champ.update(cx, |i, cx| i.set_value("", window, cx));
+            }
+        }
+        let s = a.session()?;
+        Some((
+            reelin_socle::screens::org::join_fields(&s.join, t, cx),
+            s.join.info.is_some(),
+        ))
+    });
+    let Some((champs, pret)) = champs else {
+        return div();
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(ui::page_heading("Organisation"))
+        .child(
+            ui::section(t)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(ui::section_title(t, "Rejoindre une organisation"))
+                        .child(kit::faint(
+                            t,
+                            "Une organisation ouverte à la fois dans Reelin",
+                        )),
+                )
+                .child(champs)
+                .child(
+                    div().flex().justify_end().child(
+                        clic(
+                            crate::app::bouton("org-rejoindre", t, BtnKind::Primary, "Rejoindre"),
+                            cx,
+                            |this, _, cx| this.rejoindre(cx),
+                        )
+                        .when(!pret, |b| b.opacity(0.6)),
+                    ),
+                ),
+        )
+}
+
+/// Organisations et connexions : le bac à sable (données, numérotation, connexions et leur mode),
+/// les organisations de ce poste et le circuit des versions.
+fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let reinit = matches!(app.reglages, Some(Dialogue::Reglages { reinit: true, .. }));
     let b = &app.base;
     let ouvertes = b.pistes.values().filter(|p| p.statut.ouverte()).count();
@@ -165,7 +239,7 @@ fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
             "ent-numeros",
             "Numérotation",
             div().child(format!("à part, à partir de {}", b.reglages.premier_dossier)),
-            "Jamais mêlée à celle d'une vraie entreprise",
+            "Jamais mêlée à celle d'une vraie organisation",
         ))
         .child(connexion("ent-pa", "Plateforme agréée", "Simulé", "rien n'est transmis à l'administration"))
         .child(connexion("ent-mail", "E-mails", "Simulé", "aucun envoi"))
@@ -229,17 +303,17 @@ fn entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(ui::page_heading(ENTREPRISES))
+        .child(ui::page_heading(ORGANISATIONS))
         .when(!reel, |d| d.child(essai))
         .child(ajout)
         .child(versions)
 }
 
 /// Les vraies entreprises de ce poste : nom, serveur, marque « essai » (badge TEST), « Ouvrir » ;
-/// puis « Ajouter une entreprise » et le bac à sable.
+/// puis « Ajouter une organisation » et le bac à sable.
 fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let reel = app.lieu == crate::entreprise::Lieu::Reel;
-    let mut sec = ui::section(t).child(ui::section_title(t, "Entreprises"));
+    let mut sec = ui::section(t).child(ui::section_title(t, "Organisations"));
     for f in crate::entreprise::entreprises() {
         let active = reel && f.id == app.coffre;
         let nom = if active {
@@ -247,7 +321,9 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
         } else {
             crate::app::nom_fiche(&f)
         };
+        let attend = crate::entreprise::attente(&f.id).is_some();
         let detail = match (f.adresse.is_empty(), active) {
+            _ if attend => format!("{} · pas encore ouverte", f.adresse),
             (true, true) => "Ouverte".to_owned(),
             (true, false) => "Pas encore rejointe".to_owned(),
             (false, true) => format!("{} · ouverte", f.adresse),
@@ -255,6 +331,7 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
         };
         let id = f.id.clone();
         let id_essai = f.id.clone();
+        let id_attente = f.id.clone();
         let essai = f.essai;
         sec = sec.child(
             div()
@@ -307,9 +384,24 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
                             move |this, _, cx| this.marquer_essai(&id_essai, !essai, cx),
                         ))
                         .tooltip(ui::tip(
-                            "Entreprise d'essai : badge TEST, pour tester sans toucher aux vraies données",
+                            "Organisation d'essai : badge TEST, pour tester sans toucher aux vraies données",
                         )),
                 )
+                .when(attend && !active, |d| {
+                    d.child(
+                        clic(
+                            crate::app::bouton(
+                                &format!("ent-retirer-{}", f.id),
+                                t,
+                                BtnKind::Ghost,
+                                "Retirer",
+                            ),
+                            cx,
+                            move |_, _, _| crate::entreprise::abandonner(&id_attente),
+                        )
+                        .tooltip(ui::tip("Oublie cette invitation ; il faudra un nouveau code")),
+                    )
+                })
                 .when(!active, |d| {
                     d.child(
                         clic(
@@ -322,7 +414,7 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
                             cx,
                             move |this, _, cx| this.ouvrir_coffre(&id, cx),
                         )
-                        .tooltip(ui::tip("Reelin redémarre sur cette entreprise")),
+                        .tooltip(ui::tip("Reelin redémarre sur cette organisation")),
                     )
                 }),
         );
@@ -335,12 +427,12 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
             .gap(px(8.))
             .child(
                 clic(
-                    crate::app::bouton("ent-ajouter", t, BtnKind::Primary, "Ajouter une entreprise"),
+                    crate::app::bouton("ent-ajouter", t, BtnKind::Primary, "Ajouter une organisation"),
                     cx,
-                    |this, _, cx| this.ajouter_entreprise(cx),
+                    |this, window, cx| this.ajouter_organisation(window, cx),
                 )
                 .tooltip(ui::tip(
-                    "Reelin redémarre : mot de passe du nouveau coffre, puis l'adresse du serveur et le code d'invitation donnés par un administrateur",
+                    "Avec l'adresse de son serveur et un code d'invitation donné par un administrateur",
                 )),
             )
             .when(reel, |d| {

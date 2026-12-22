@@ -215,6 +215,89 @@ fn connexion_a_l_entreprise(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| connexion::passage(&app2, cx)).is_none());
 }
 
+/// Une deuxième organisation, ajoutée depuis les Réglages : son serveur et son code déjà connus,
+/// seul le mot de passe habituel est demandé, et il ouvre aussi le nouveau coffre.
+#[gpui_kit::test]
+fn organisation_ajoutee(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, code, _stop) = serveur(dir.path().join("srv"));
+    let habituel = dir.path().join("reelin.cleis");
+    let (h, app) = ouvrir(cx, &habituel);
+    cx.run_until_parked();
+    premier_lancement(cx, h, &app, &addr, &code);
+
+    let (addr2, code2, _stop2) = serveur(dir.path().join("srv2"));
+    let ajoute = dir.path().join("reelin-2.cleis");
+    let (h2, app2) = ouvrir(cx, &ajoute);
+    cx.run_until_parked();
+    agir(cx, h2, |w, cx| {
+        app2.update(cx, |a, cx| {
+            a.show_welcome_for(
+                reelin_socle::screens::org::JoinAsk {
+                    org: "Exemple Studio".into(),
+                    address: addr2.clone(),
+                    code: code2,
+                    name: "Léa Martin".into(),
+                    email: "lea@example-studio.com".into(),
+                },
+                Some(habituel.clone()),
+                w,
+                cx,
+            )
+        });
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+
+    // Un autre mot de passe que celui du poste : refusé, aucun coffre créé.
+    let essayer = |cx: &mut TestAppContext, mot: &str| {
+        app2.update(cx, |a, _| {
+            if let Phase::Welcome(w) = &mut a.phase {
+                w.error = None;
+            }
+        });
+        agir(cx, h2, |w, cx| {
+            app2.update(cx, |a, cx| {
+                if let Phase::Welcome(p) = &mut a.phase {
+                    p.password.update(cx, |i, cx| i.set_value("", w, cx));
+                }
+            });
+            w.click("usual-password", cx);
+            w.input(mot, cx);
+            w.click("open-added", cx);
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            let attend = app2.read_with(
+                cx,
+                |a, _| matches!(&a.phase, Phase::Welcome(w) if w.busy || w.error.is_none()),
+            );
+            if !attend {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("ouverture sans réponse");
+    };
+    essayer(cx, "un autre mot de passe");
+    app2.read_with(cx, |a, _| match &a.phase {
+        Phase::Welcome(w) => assert!(w.error.is_some()),
+        _ => panic!("ouvert avec un mauvais mot de passe"),
+    });
+    assert!(!ajoute.exists());
+
+    essayer(cx, MOT_DE_PASSE);
+    app2.update(cx, |a, _| {
+        let s = a.session().expect("coffre ouvert");
+        let o = s.org.as_ref().expect("organisation rejointe");
+        assert_eq!(o.m.address, addr2);
+    });
+    let (h3, app3) = ouvrir(cx, &ajoute);
+    cx.run_until_parked();
+    unlock(cx, h3, &app3);
+}
+
 #[test]
 fn parties_des_onglets() {
     assert_eq!(connexion::partie(Onglet::Dossiers), "billing");

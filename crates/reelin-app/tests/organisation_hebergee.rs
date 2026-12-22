@@ -3,10 +3,21 @@
 //! le parcours de Cleis (`org::lookup`, `org::join`) avec l'adresse saisie telle quelle. Données
 //! fictives, serveur sur 127.0.0.1, jamais le NAS.
 
+use reelin_socle::screens::org::JoinAsk;
 use seamline_crypto::{KeyPair, SigningKeyPair};
 use seamline_net::Trust;
 use seamline_server::App;
 use std::sync::Arc;
+
+fn demande(adresse: &str, code: &str, nom: &str, email: &str) -> JoinAsk {
+    JoinAsk {
+        org: String::new(),
+        address: adresse.into(),
+        code: code.into(),
+        name: nom.into(),
+        email: email.into(),
+    }
+}
 
 #[test]
 fn rejoindre_une_entreprise_hebergee() {
@@ -37,10 +48,7 @@ fn rejoindre_une_entreprise_hebergee() {
     let compte = KeyPair::generate().unwrap();
     let signature = SigningKeyPair::generate().unwrap();
     let m = reelin_socle::org::join(
-        &saisie,
-        &essai,
-        "Léa",
-        "lea@example-studio.com",
+        &demande(&saisie, &essai, "Léa", "lea@example-studio.com"),
         compte.public().0,
         &signature,
     )
@@ -62,20 +70,14 @@ fn rejoindre_une_entreprise_hebergee() {
     let signe = SigningKeyPair::generate().unwrap();
     assert!(
         reelin_socle::org::join(
-            &addr,
-            &essai,
-            "Sam",
-            "sam@example-studio.com",
+            &demande(&addr, &essai, "Sam", "sam@example-studio.com"),
             autre.public().0,
             &signe,
         )
         .is_err()
     );
     let vraie = reelin_socle::org::join(
-        &addr,
-        &racine,
-        "Sam",
-        "sam@example-studio.com",
+        &demande(&addr, &racine, "Sam", "sam@example-studio.com"),
         autre.public().0,
         &signe,
     )

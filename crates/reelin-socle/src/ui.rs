@@ -337,7 +337,7 @@ pub fn section_title(t: &Tokens, title: &str) -> Div {
 pub fn sub_icon(title: &str) -> &'static str {
     let title = crate::i18n::english_of(title);
     // Titles made of a name (request of 15/12/2026, 11:40: no card without its icon).
-    if title.starts_with("Signed in to") {
+    if title.starts_with("Signed in to") || title.starts_with("Connecté à ") {
         return "user";
     }
     if title.starts_with("Locking ") {
@@ -406,6 +406,7 @@ pub fn sub_icon(title: &str) -> &'static str {
         "Members" | "People" => "users",
         "Spaces" => "folder",
         "Server" | "Organization" => "server",
+        "Join an organization" | "Organizations" => "building",
         "Profile" => "user",
         "Import" => "upload",
         "Library" | "Library files" => "book",

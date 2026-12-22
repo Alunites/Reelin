@@ -112,7 +112,7 @@ pub fn page(s: &Session, path: &Path, t: &Tokens, cx: &mut Context<CleisApp>) ->
             .child(div().flex_1().min_w_0().child(tr("Device")))
             // D-183: the same columns as the table below (Cleis there, Two-step verification
             // in the organization's).
-            .child(div().w(px(DEV_SECOND)).child("Cleis"))
+            .child(div().w(px(DEV_SECOND)).child("Reelin"))
             .child(div().w(px(DEV_ACTIVE)).child(tr("Last active")))
             .child(div().w(px(DEV_ACTION))),
     );

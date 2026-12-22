@@ -75,6 +75,9 @@ pub struct Welcome {
     /// Mockup 37h: the PIN, typed twice, when the vault opens with one.
     pub pin: crate::screens::pin::PinBoxes,
     pub pin_confirm: crate::screens::pin::PinBoxes,
+    /// Another organization added from Settings: the vault of this computer whose password
+    /// the new one takes. Its password is asked once and checked there.
+    pub usual: Option<PathBuf>,
 }
 
 pub struct Unlock {
@@ -95,6 +98,14 @@ pub struct Unlock {
     /// Windows Hello / Touch ID already asked by itself since the window came in front
     /// (28/11/2026: asked when Cleis is shown, without a click on Unlock).
     pub hello_asked: bool,
+}
+
+/// Whether the vault at `path` exists and opens with a password.
+pub fn opens_with_password(path: &std::path::Path) -> bool {
+    path.exists()
+        && LockedVault::open(path)
+            .and_then(|l| l.has_password())
+            .unwrap_or(false)
 }
 
 impl Unlock {
@@ -805,14 +816,20 @@ impl CleisApp {
         let password = password_input(window, cx, "");
         let confirm = password_input(window, cx, "");
         let (join, subs) = crate::screens::org::join_form(window, cx);
-        self._subs =
-            vec![
-                cx.subscribe_in(&confirm, window, |this, _, ev: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = ev {
-                        this.create_vault(window, cx);
-                    }
-                }),
-            ];
+        self._subs = vec![
+            cx.subscribe_in(&confirm, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.create_vault(window, cx);
+                }
+            }),
+            cx.subscribe_in(&password, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev
+                    && matches!(&this.phase, Phase::Welcome(w) if w.usual.is_some())
+                {
+                    this.create_vault(window, cx);
+                }
+            }),
+        ];
         self._subs.extend(subs);
         self.phase = Phase::Welcome(Box::new(Welcome {
             step: 0,
@@ -824,8 +841,41 @@ impl CleisApp {
             opening: crate::opening::Mode::Password,
             pin: crate::screens::pin::PinBoxes::new(crate::opening::DEFAULT_PIN_LEN, cx),
             pin_confirm: crate::screens::pin::PinBoxes::new(crate::opening::DEFAULT_PIN_LEN, cx),
+            usual: None,
         }));
         cx.notify();
+    }
+
+    /// The first screen of an organization added from Settings: its server and code already
+    /// typed. `usual`: the vault whose password opens the new one too; without it (a vault
+    /// without a password, the sandbox), the choice of the first launch.
+    pub fn show_welcome_for(
+        &mut self,
+        ask: crate::screens::org::JoinAsk,
+        usual: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_welcome(window, cx);
+        let Phase::Welcome(w) = &mut self.phase else {
+            return;
+        };
+        w.usual = usual.filter(|p| opens_with_password(p));
+        let j = &w.join;
+        for (field, v) in [
+            (j.address.clone(), ask.address),
+            (j.code.clone(), ask.code),
+            (j.name.clone(), ask.name),
+            (j.email.clone(), ask.email),
+        ] {
+            if let Some(f) = field {
+                f.update(cx, |i, cx| i.set_value(v, window, cx));
+            }
+        }
+        if w.usual.is_some() {
+            w.password.update(cx, |s, cx| s.focus(window, cx));
+        }
+        self.check_join_code(cx);
     }
 
     pub fn show_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -891,7 +941,7 @@ impl CleisApp {
             cx.notify();
             return;
         }
-        if with_password && pw != confirm {
+        if with_password && w.usual.is_none() && pw != confirm {
             w.error = Some(tr("The passwords differ").into());
             cx.notify();
             return;
@@ -913,40 +963,15 @@ impl CleisApp {
         } else {
             None
         };
-        // Joining: the code must be checked and, without a name in the invitation, one typed.
-        let join = {
-            let read = |e: &Option<Entity<InputState>>| {
-                e.as_ref()
-                    .map(|i| i.read(cx).value().to_string())
-                    .unwrap_or_default()
-            };
-            let j = &w.join;
-            let Some(info) = j.info.as_ref() else {
-                w.error = Some(if j.checking {
-                    tr("Checking the invitation…").into()
-                } else {
-                    j.error
-                        .clone()
-                        .unwrap_or(tr("Enter the server address and invitation code").into())
-                });
-                cx.notify();
-                return;
-            };
-            let name = read(&j.name);
-            if info.name.trim().is_empty() && name.trim().is_empty() {
-                w.error = Some(tr("Enter your name").into());
+        let ask = match w.join.read(cx) {
+            Ok(a) => a,
+            Err(e) => {
+                w.error = Some(e);
                 cx.notify();
                 return;
             }
-            // D-184: no organization without an e-mail (codes, invitations): asked when the
-            // invitation does not bring one.
-            if info.name.trim().is_empty() && !read(&j.email).contains('@') {
-                w.error = Some(tr("Enter your e-mail address").into());
-                cx.notify();
-                return;
-            }
-            Some((read(&j.address), read(&j.code), name, read(&j.email)))
         };
+        let usual = w.usual.clone();
         // Reelin chose where the vault goes (`entreprise.rs`).
         if self.path.exists() {
             w.error = Some(crate::trf!("A vault is already there: {}", self.path.display()).into());
@@ -957,11 +982,23 @@ impl CleisApp {
         w.error = None;
         cx.notify();
         let path = self.path.clone();
+        let (created, added) = (path.clone(), usual.is_some());
         let challenge = crate::opening::new_challenge();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
                 .background_executor()
                 .spawn(async move {
+                    // The password of this computer, checked where it already opens.
+                    if let Some(usual) = usual {
+                        LockedVault::open(&usual)
+                            .and_then(|l| l.unlock(&pw))
+                            .map_err(|e| match e {
+                                cleis_store::StoreError::WrongPassword => {
+                                    tr("Wrong password").to_owned()
+                                }
+                                e => e.to_string(),
+                            })?;
+                    }
                     // Windows Hello first: nothing is created if the prompt is turned down.
                     let hello = match opening {
                         crate::opening::Mode::Hello => Some(crate::opening::hello_key(&challenge)?),
@@ -1021,31 +1058,38 @@ impl CleisApp {
                 Ok((v, key)) => (Ok(v), key),
                 Err(e) => (Err(e), None),
             };
-            let res = match (res, join) {
-                (Ok(v), Some((address, code, name, email))) => {
+            let res = match res {
+                Ok(v) => {
                     let public = v.account_public().0;
                     let signing = seamline_crypto::SigningKeyPair::from_secret_bytes(
                         *v.signing_key().secret_bytes(),
                     );
                     let joined = cx
                         .background_executor()
-                        .spawn(async move {
-                            crate::org::join(&address, &code, &name, &email, public, &signing)
-                        })
+                        .spawn(async move { crate::org::join(&ask, public, &signing) })
                         .await;
-                    Ok((v, Some(joined)))
+                    match joined {
+                        // Added from Settings: no vault without its organization is left
+                        // behind; the screen stays, to try again.
+                        Err(e) if added => {
+                            drop(v);
+                            let _ = std::fs::remove_file(&created);
+                            crate::opening::forget(&created);
+                            Err(crate::trf!("Not joined: {}", crate::i18n::tr_dynamic(&e)))
+                        }
+                        joined => Ok((v, joined)),
+                    }
                 }
-                (r, _) => r.map(|v| (v, None)),
+                Err(e) => Err(e),
             };
             this.update_in(cx, |this, window, cx| match res {
                 Ok((v, joined)) => {
                     let failed = match joined {
-                        Some(Ok(m)) => {
+                        Ok(m) => {
                             let _ = v.set_org_setting(crate::org::SETTING, &Some(m));
                             None
                         }
-                        Some(Err(e)) => Some(e),
-                        None => None,
+                        Err(e) => Some(e),
                     };
                     this.enter(v, window, cx);
                     // The recovery key, shown once (mockup 35i: "shown next").

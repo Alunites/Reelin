@@ -190,6 +190,9 @@ pub fn render(
     let Phase::Welcome(w) = &app.phase else {
         unreachable!()
     };
+    if w.usual.is_some() && w.join.error.is_none() {
+        return stage(&t, usual_password(w, &t, cx));
+    }
     let options = div().flex().flex_col().gap(px(12.)).child(option(
         "org-server",
         &t,
@@ -231,6 +234,60 @@ pub fn render(
         .child(options)
         .when_some(below, |d, b| d.child(b));
     stage(&t, card)
+}
+
+/// An organization added from Settings: like the unlock screen, the usual password alone.
+fn usual_password(w: &crate::app::Welcome, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+    let ready = w.join.info.is_some() && !w.busy;
+    let title = match w.join.info.as_ref() {
+        Some(i) => crate::trf!("Open {}", i.org),
+        None => tr("Checking the invitation…").into(),
+    };
+    div()
+        .w(px(320.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .child(logo(t, 40.))
+                .child(
+                    div()
+                        .text_size(TEXT_XL)
+                        .line_height(px(26.))
+                        .font_weight(W_STRONG)
+                        .child(title),
+                ),
+        )
+        .child(
+            div()
+                .id("usual-password-field")
+                .tooltip(tip(
+                    "The password you already open Reelin with on this computer",
+                ))
+                .child(field(
+                    t,
+                    "Your usual password",
+                    Input::new(&w.password).id("usual-password").mask_toggle(),
+                )),
+        )
+        .when_some(
+            w.error.clone().map(|e| crate::i18n::tr_dynamic(&e)),
+            |d, e| d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e)),
+        )
+        .child(
+            button("open-added", t, BtnKind::Primary, false)
+                .h(px(32.))
+                .w_full()
+                .when(!ready, |b| b.opacity(0.6))
+                .child(if w.busy { tr("Joining…") } else { tr("Open") })
+                .on_click(cx.listener(|this, _, window, cx| this.create_vault(window, cx)))
+                .test_support(),
+        )
 }
 
 /// Under the options once one is chosen (mockups 40, 40b): how this computer opens the vault,
