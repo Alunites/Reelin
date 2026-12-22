@@ -1,7 +1,7 @@
 //! Drag and drop (mockups 35c to 35f, 26/11/2026): an item onto a folder, folders and items into
 //! the user's order, and the width of a column from the edge of its heading.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::ColumnId;
@@ -209,7 +209,7 @@ pub fn col_grip(
     id: &ColumnId,
     bar: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement + use<> {
     let drag = ColResize {
         table,
@@ -267,7 +267,7 @@ pub fn col_grip(
 pub fn on_resize_move(
     table: Table,
     id: &ColumnId,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl Fn(&gpui_kit::DragMoveEvent<ColResize>, &mut Window, &mut gpui_kit::App) + 'static {
     let id = id.clone();
     cx.listener(move |this, e: &gpui_kit::DragMoveEvent<ColResize>, _, cx| {
@@ -293,7 +293,7 @@ fn text_width(text: &str, bold: bool) -> f32 {
     text.chars().count() as f32 * per
 }
 
-impl CleisApp {
+impl SocleApp {
     /// The drag ended over the window: the width is kept with the column.
     pub fn end_resize(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };

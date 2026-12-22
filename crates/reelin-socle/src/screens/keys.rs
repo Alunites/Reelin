@@ -3,7 +3,7 @@
 //! pressing the new keys; Esc cancels, Backspace leaves it without keys. Keys used twice are
 //! marked "In use" on both rows; the shortcut that comes first in the list is the one that runs.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -126,7 +126,7 @@ struct Row {
     first: bool,
 }
 
-fn shortcut_row(s: &Session, r: Row, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn shortcut_row(s: &Session, r: Row, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let p = &s.prefs;
     let id = r.id;
     let recording = s.recording == Some(id);
@@ -235,7 +235,7 @@ fn shortcut_row(s: &Session, r: Row, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         .child(div().w(px(26.)).flex_none())
 }
 
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let head = div()
         .flex()
         .items_center()
@@ -254,7 +254,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                 }))
                 .test_support(),
         );
-    let group = |title: &'static str, ids: &[&'static str], cx: &mut Context<CleisApp>| {
+    let group = |title: &'static str, ids: &[&'static str], cx: &mut Context<SocleApp>| {
         let mut sec = section(t).child(section_title(t, tr(title)));
         for (i, id) in ids.iter().enumerate() {
             let (_, label, _) = APP_KEYS

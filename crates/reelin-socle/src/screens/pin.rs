@@ -2,7 +2,7 @@
 //! a dot for each digit typed, the next box outlined while it has the keyboard. Digits typed or
 //! pasted, Backspace removes the last one, Enter (or the last digit) goes on.
 
-use crate::app::CleisApp;
+use crate::app::SocleApp;
 use crate::theme::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
@@ -43,9 +43,9 @@ impl PinBoxes {
 }
 
 /// Where the boxes live (the unlock screen, a dialog, the first launch).
-pub type Get = fn(&mut CleisApp) -> Option<&mut PinBoxes>;
+pub type Get = fn(&mut SocleApp) -> Option<&mut PinBoxes>;
 /// What happens once every box is filled, or on Enter.
-pub type Done = fn(&mut CleisApp, &mut Window, &mut Context<CleisApp>);
+pub type Done = fn(&mut SocleApp, &mut Window, &mut Context<SocleApp>);
 
 pub fn boxes(
     id: &'static str,
@@ -54,7 +54,7 @@ pub fn boxes(
     window: &Window,
     get: Get,
     done: Done,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let focused = p.focus.is_focused(window);
     let n = p.value.len();
@@ -151,7 +151,7 @@ pub fn setup_dialog(
     s: &crate::app::Session,
     t: &Tokens,
     window: &Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<gpui_kit::Div> {
     use crate::i18n::tr;
     use crate::ui::*;
@@ -249,7 +249,7 @@ pub fn setup_dialog(
     )
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Opens 37f for a PIN of `len` digits (Security › Opening Cleis: PIN, its length, Change).
     pub fn open_pin_setup(&mut self, len: usize, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();

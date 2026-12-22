@@ -3,7 +3,7 @@
 //! d'écran d'agenda : il lit ces fiches, sans les montrer ni les changer. Avec elles, les groupes
 //! de personnes de l'organisation (Réglages › Personnes, invitations), rangés au même endroit.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use cleis_core::SpaceId;
 use cleis_core::org::Perm;
 use cleis_core::work::{Event, Group, Task};
@@ -55,7 +55,7 @@ pub fn calendar_of(s: &Session, key: &str) -> Option<SpaceId> {
         .map(|sp| sp.id)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Reads the calendars once the vault is open.
     pub fn load_work(&mut self) {
         let Some(s) = self.session() else { return };

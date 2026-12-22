@@ -4,7 +4,7 @@
 //! qui en découle ; les métiers et leur coût de référence ; les coefficients employeur.
 
 use super::billing::*;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::catalogue as k;
 use crate::couts::{self as c, Statut};
@@ -37,7 +37,7 @@ fn carte(t: &Tokens) -> Div {
         .gap(px(8.))
 }
 
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let r = b::rates(s);
     let cat = k::catalogue(s);

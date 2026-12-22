@@ -1,7 +1,7 @@
 //! The contacts' trash (its lines, restorable) and the questions asked before what cannot be
 //! undone (the file erases for real, `secure_delete`).
 
-use crate::app::{CleisApp, Confirm, ConfirmAction, Session};
+use crate::app::{Confirm, ConfirmAction, Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -25,7 +25,7 @@ pub struct TrashLine {
     pub purge: Act,
 }
 
-pub type Act = std::rc::Rc<dyn Fn(&mut CleisApp, &mut Context<CleisApp>)>;
+pub type Act = std::rc::Rc<dyn Fn(&mut SocleApp, &mut Context<SocleApp>)>;
 
 /// A trash: its heading (Trash, how many, Empty trash), its columns, its lines with Restore
 /// and Delete under the pointer, the same empty state.
@@ -38,7 +38,7 @@ pub fn common(
     lines: Vec<TrashLine>,
     count: String,
     on_empty: Act,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let n = lines.len();
     let col = |w: f32| div().w(px(w)).flex_none().truncate();
@@ -192,7 +192,7 @@ pub fn common(
         ))
 }
 /// Confirmation over the window (charter: the destructive button only appears here).
-pub fn dialog(c: &Confirm, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn dialog(c: &Confirm, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     div()
         .absolute()
         .inset_0()
@@ -264,7 +264,7 @@ pub fn dialog(c: &Confirm, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         )
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn ask(&mut self, c: Confirm, cx: &mut Context<Self>) {
         if let Some(s) = self.session() {
             s.confirm = Some(c);

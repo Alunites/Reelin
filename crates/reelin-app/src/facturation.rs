@@ -6,14 +6,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Entity, Window, div};
-use reelin_socle::app::{CleisApp, Tab};
+use reelin_socle::app::{SocleApp, Tab};
 use reelin_socle::screens::billing::View;
 
 /// Ce que la fenêtre de Cleis fait autour de ses écrans et que Reelin, qui dessine sa propre
 /// fenêtre, refait autour de chaque écran du socle : le bord d'un panneau lâché garde sa
 /// largeur, celui d'une colonne aussi (lâché n'importe où), et le défilement au clic du milieu
 /// suit la souris, s'arrête au premier clic et se relâche avec le bouton.
-fn cadre(app: &mut CleisApp, cx: &mut gpui_kit::Context<CleisApp>) -> gpui_kit::Div {
+fn cadre(app: &mut SocleApp, cx: &mut gpui_kit::Context<SocleApp>) -> gpui_kit::Div {
     if !cx.has_active_drag()
         && matches!(&app.phase, reelin_socle::app::Phase::Main(s) if s.panel_drag.is_some())
     {
@@ -51,7 +51,7 @@ fn cadre(app: &mut CleisApp, cx: &mut gpui_kit::Context<CleisApp>) -> gpui_kit::
 }
 
 /// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
-pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
+pub fn vue(cleis: &Entity<SocleApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
     cleis.update(cx, |app, cx| {
         if let Some(s) = app.session() {
             s.tab = Tab::Billing;
@@ -81,7 +81,7 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
 /// L'écran Contacts de Cleis dans Reelin (D-38) : dossiers de contacts (Prospection compris),
 /// étiquettes, types, colonnes, import, doublons.
 pub fn contacts(
-    cleis: &Entity<CleisApp>,
+    cleis: &Entity<SocleApp>,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> AnyElement {
@@ -114,7 +114,7 @@ pub fn contacts(
 /// Les Réglages de Cleis dans Reelin (D-38) : sa navigation et ses pages, sans ce qui ne sert
 /// pas à Reelin, avec la page Prospection (`corps`) et la carte des versions de Reelin.
 pub fn reglages(
-    cleis: &Entity<CleisApp>,
+    cleis: &Entity<SocleApp>,
     corps: Option<AnyElement>,
     versions: gpui_kit::Div,
     window: &mut Window,
@@ -175,7 +175,7 @@ pub fn reglages(
 }
 
 /// Change de vue de la facturation (onglet de Reelin choisi).
-pub fn aller(cleis: &Entity<CleisApp>, view: View, cx: &mut gpui_kit::App) {
+pub fn aller(cleis: &Entity<SocleApp>, view: View, cx: &mut gpui_kit::App) {
     cleis.update(cx, |app, cx| {
         if let Some(s) = app.session() {
             s.tab = Tab::Billing;

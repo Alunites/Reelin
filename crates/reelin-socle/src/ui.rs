@@ -1790,7 +1790,7 @@ pub fn resizable(
     el: Stateful<Div>,
     drag: PanelDrag,
     t: &Tokens,
-    cx: &mut gpui_kit::Context<crate::app::CleisApp>,
+    cx: &mut gpui_kit::Context<crate::app::SocleApp>,
 ) -> Stateful<Div> {
     let line = t.primary;
     let d2 = drag.clone();
@@ -1853,7 +1853,7 @@ pub fn resizable(
         ))
 }
 
-impl crate::app::CleisApp {
+impl crate::app::SocleApp {
     /// A panel back to its first width (a click on its edge).
     pub fn reset_panel(&mut self, key: &'static str, cx: &mut gpui_kit::Context<Self>) {
         if let Some(s) = self.session() {
@@ -1896,7 +1896,7 @@ pub fn fold_head(
     label: &str,
     folded: bool,
     t: &Tokens,
-    cx: &mut gpui_kit::Context<crate::app::CleisApp>,
+    cx: &mut gpui_kit::Context<crate::app::SocleApp>,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let group: SharedString = format!("{id}-g").into();
@@ -2302,7 +2302,7 @@ pub fn tick_box(t: &Tokens, on: bool) -> Div {
 
 /// What Enter does on a line of a picker.
 pub type NavAct = std::rc::Rc<
-    dyn Fn(&mut crate::app::CleisApp, &mut Window, &mut gpui_kit::Context<crate::app::CleisApp>),
+    dyn Fn(&mut crate::app::SocleApp, &mut Window, &mut gpui_kit::Context<crate::app::SocleApp>),
 >;
 
 /// The lines of the open picker (a search box over a list) that the keyboard reaches (D-184):
@@ -2369,7 +2369,7 @@ impl KeyNav {
 /// A picker's box that Up and Down reach (the search box inside it keeps the keyboard).
 pub fn key_nav<E: gpui_kit::InteractiveElement>(
     el: E,
-    cx: &mut gpui_kit::Context<crate::app::CleisApp>,
+    cx: &mut gpui_kit::Context<crate::app::SocleApp>,
 ) -> E {
     el.capture_action(
         cx.listener(|this, _: &gpui_kit::component::input::MoveUp, _, cx| {
@@ -2391,7 +2391,7 @@ pub fn key_nav<E: gpui_kit::InteractiveElement>(
     )
 }
 
-impl crate::app::CleisApp {
+impl crate::app::SocleApp {
     /// Enter in a picker's search box: what a click on the line chosen does.
     pub fn nav_enter(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
         let act = self.session().and_then(|s| s.nav.chosen());
@@ -2410,7 +2410,7 @@ pub fn tool_frame(
     t: &Tokens,
     nav: Div,
     body: impl IntoElement,
-    cx: &mut gpui_kit::Context<crate::app::CleisApp>,
+    cx: &mut gpui_kit::Context<crate::app::SocleApp>,
 ) -> Div {
     div()
         .flex_1()

@@ -2,7 +2,7 @@
 //! member), and the members' groups kept by admins in Settings › Members.
 
 use super::org::{DeviceForm, GroupForm, InviteForm, OrgMenu, VALIDITY, org_mut, segment};
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::org::OrgSession;
 use crate::theme::*;
@@ -36,7 +36,7 @@ pub fn invite_groups(
     o: &OrgSession,
     f: &InviteForm,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<gpui_kit::Div> {
     let groups = org_groups(s, o);
     if groups.is_empty() {
@@ -136,7 +136,7 @@ pub fn may_add_device(o: &OrgSession, who: MemberId) -> bool {
 pub fn device_dialog(
     o: &OrgSession,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<gpui_kit::Div> {
     let f = o.ui.device.as_ref()?;
     let st = o.state.as_ref()?;
@@ -289,7 +289,7 @@ pub fn device_dialog(
 pub fn groups_section(
     s: &Session,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<gpui_kit::Div> {
     let o = s.org.as_ref()?;
     if !o.can(Perm::Manage) || o.state.is_none() {
@@ -390,7 +390,7 @@ pub fn groups_section(
 pub fn group_dialog(
     o: &OrgSession,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<gpui_kit::Div> {
     let f = o.ui.group.as_ref()?;
     let st = o.state.as_ref()?;
@@ -511,7 +511,7 @@ pub fn group_dialog(
     Some(body)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Member menu › Add a device…, or the member's own Profile (mockup 58c).
     pub fn open_device(&mut self, member: MemberId, cx: &mut Context<Self>) {
         if let Some(o) = org_mut(self) {

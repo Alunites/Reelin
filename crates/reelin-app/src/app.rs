@@ -270,7 +270,7 @@ pub struct ReelinApp {
     pub mise_a_jour: Option<reelin_socle::update::Release>,
     pub maj_en_cours: bool,
     /// La facturation (socle repris de Cleis).
-    pub cleis: Option<Entity<reelin_socle::app::CleisApp>>,
+    pub cleis: Option<Entity<reelin_socle::app::SocleApp>>,
     /// Fenêtre déplacée à la souris (D-41) : décalage depuis le centre, et point de départ du
     /// geste en cours.
     pub dlg_decalage: (f32, f32),
@@ -678,13 +678,13 @@ impl ReelinApp {
                             .project?;
                         // Le chemin de l'interface (`reelin_nouvelle_commande`) : dans le bac à
                         // sable, le numéro est calculé sur le poste et la commande écrite aussitôt.
-                        let ajouter = |a: &mut reelin_socle::app::CleisApp,
+                        let ajouter = |a: &mut reelin_socle::app::SocleApp,
                                        f: &'static str,
                                        o: &'static str,
                                        ht: &'static str,
                                        etapes: usize,
                                        rapprocher: bool,
-                                       cx: &mut gpui_kit::Context<reelin_socle::app::CleisApp>| {
+                                       cx: &mut gpui_kit::Context<reelin_socle::app::SocleApp>| {
                             a.reelin_nouvelle_commande(page.c(), cx, move |a, id, _| {
                                 if let Some(s) = a.session() {
                                     for (k, v) in [("fournisseur", f), ("objet", o), ("ht", ht)] {

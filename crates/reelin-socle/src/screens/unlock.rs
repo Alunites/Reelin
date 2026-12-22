@@ -1,6 +1,6 @@
 //! Screen 04 — Unlock.
 
-use crate::app::{CleisApp, Phase, Unlock};
+use crate::app::{Phase, SocleApp, Unlock};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -64,7 +64,7 @@ pub fn logo_version(dark: bool, size: f32) -> Div {
 
 /// The ways into the vault (D-76): Windows Hello or "Open" on this computer, the master password,
 /// or the recovery key.
-fn ways_in(u: &Unlock, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) -> Div {
+fn ways_in(u: &Unlock, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>) -> Div {
     use crate::opening::Mode;
     let busy = u.busy;
     let error = u
@@ -72,7 +72,7 @@ fn ways_in(u: &Unlock, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) 
         .clone()
         .map(|e| crate::i18n::tr_dynamic(&e))
         .map(|e| div().text_size(TEXT_SM).text_color(t.danger_text).child(e));
-    let link = |id: &'static str, label: &'static str, cx: &mut Context<CleisApp>| {
+    let link = |id: &'static str, label: &'static str, cx: &mut Context<SocleApp>| {
         div()
             .id(id)
             .text_size(TEXT_SM)
@@ -255,9 +255,9 @@ fn ways_in(u: &Unlock, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) 
 }
 
 pub fn render(
-    app: &mut CleisApp,
+    app: &mut SocleApp,
     window: &mut Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let t = app.tokens(cx).clone();
     let Phase::Unlock(u) = &app.phase else {

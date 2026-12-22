@@ -2,7 +2,7 @@
 //! quote, its purchases and the time the Calendar counts on it.
 
 use super::billing::*;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
@@ -51,7 +51,7 @@ fn in_period(s: &Session, p: &b::Project, f: &Figures) -> bool {
     days.is_empty() || days.iter().any(|d| *d >= from && *d <= to)
 }
 
-pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
     let mad = st.minutes_a_day();
@@ -487,7 +487,7 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<CleisApp>) -> 
                     ico: &'static str,
                     label: String,
                     m: Menu,
-                    cx: &mut Context<CleisApp>| {
+                    cx: &mut Context<SocleApp>| {
         let open = s.billing.ui.menu == Some(m);
         div()
             .relative()
@@ -582,7 +582,7 @@ fn dash_or(t: &Tokens, v: i64, cur: &str) -> AnyElement {
     }
 }
 
-fn columns_menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+fn columns_menu(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let mut m = menu_box(t)
         .id("bill-columns-menu")
         .min_w(px(220.))
@@ -611,7 +611,7 @@ fn columns_menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyEleme
 
 // ------------------------------------------------------------------ the cockpit (70b)
 
-pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
     let mad = st.minutes_a_day();
@@ -793,7 +793,7 @@ fn pieces_a_creer(
     page: PageId,
     new_invoice_open: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let carte = |id: &'static str, ico: &'static str, nom: &str, aide: &str, actif: bool| {
         div()
@@ -896,7 +896,7 @@ fn pieces_a_creer(
         )
 }
 
-fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let mut row = div()
         .flex()
         .items_end()
@@ -936,7 +936,7 @@ fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 
 /// Reelin (19/12/2026) : la marque d'un dossier, si l'on s'est trompé à sa création. Les pièces
 /// suivent la nouvelle marque (habillage, Pilotage).
-fn menu_marque(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+fn menu_marque(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let actuelle = s
         .billing
         .ui
@@ -993,7 +993,7 @@ fn menu_marque(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
     popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
 }
 
-fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let avec_marques = !s.billing.ui.marques.is_empty();
     let m = menu_box(t)
         .id("bill-project-menu")
@@ -1038,7 +1038,7 @@ fn overview(
     f: &Figures,
     sees: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
@@ -1444,7 +1444,7 @@ fn overview(
                 ),
         );
     }
-    let seg = |k: Carried, label: &str, cx: &mut Context<CleisApp>| {
+    let seg = |k: Carried, label: &str, cx: &mut Context<SocleApp>| {
         crate::ui::seg_option(
             SharedString::from(format!("pj-carried-{label}")),
             t,
@@ -1626,7 +1626,7 @@ pub fn invoice_label(i: &Invoice) -> String {
     }
 }
 
-fn quotes_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn quotes_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let cols = [col(140.), FILL, col(110.), col(110.), num(120.)];
     let mut list = div().flex().flex_col().child(head_row(
@@ -1680,7 +1680,7 @@ pub fn quote_chip(t: &Tokens, st: QuoteStatus) -> Div {
     chip(t, tone, crate::i18n::tr_owned(st.label()), false)
 }
 
-fn time_of(s: &Session, work: &[Work], t: &Tokens, _cx: &mut Context<CleisApp>) -> Div {
+fn time_of(s: &Session, work: &[Work], t: &Tokens, _cx: &mut Context<SocleApp>) -> Div {
     let mad = b::settings(s).minutes_a_day();
     let r = b::rates(s);
     let cols = [col(110.), col(200.), col(180.), FILL, num(80.)];
@@ -1750,7 +1750,7 @@ fn time_of(s: &Session, work: &[Work], t: &Tokens, _cx: &mut Context<CleisApp>) 
     div().child(list)
 }
 
-fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let r = b::rates(s);
     let cols = [FILL, col(130.), col(90.), num(100.), col(160.), col(110.)];
@@ -1821,7 +1821,7 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp
 }
 
 /// Reelin (D-41) : les commandes passées et pas encore facturées, tous dossiers confondus.
-pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let cols = [col(120.), col(240.), col(200.), FILL, num(110.), col(110.)];
     let mut list = div().flex().flex_col().child(head_row(
@@ -1918,7 +1918,7 @@ pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -
 
 /// Reelin (D-38) : les commandes fournisseurs du dossier, puis leur rapprochement avec la
 /// facture d'achat.
-fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     use crate::commandes::Statut;
     let cur = b::settings(s).currency;
     let cols = [col(120.), col(200.), FILL, num(110.), col(110.), col(150.)];
@@ -2084,7 +2084,7 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) 
     )
 }
 
-fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let today = super::commun::today();
     let cols = [col(140.), FILL, col(100.), num(120.), col(140.)];
@@ -2149,7 +2149,7 @@ fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>
 }
 
 /// The project's documents: its quotes' and invoices' PDFs, its purchases' files.
-fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let mut list = div().flex().flex_col();
     let mut n = 0;
     for q in b::quotes(s)
@@ -2220,7 +2220,7 @@ fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<CleisApp>) -
     div().child(list)
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn bill_carried(&mut self, page: PageId, k: Carried, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| {
             let sp = b::space(s).unwrap_or_default();

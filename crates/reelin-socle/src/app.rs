@@ -109,7 +109,7 @@ pub fn opens_with_password(path: &std::path::Path) -> bool {
 }
 
 impl Unlock {
-    pub fn new(path: &std::path::Path, window: &mut Window, cx: &mut Context<CleisApp>) -> Self {
+    pub fn new(path: &std::path::Path, window: &mut Window, cx: &mut Context<SocleApp>) -> Self {
         Self {
             password: password_input(window, cx, ""),
             error: None,
@@ -605,7 +605,7 @@ pub enum Phase {
     Main(Box<Session>),
 }
 
-pub struct CleisApp {
+pub struct SocleApp {
     pub path: PathBuf,
     pub phase: Phase,
     /// Reelin (D-55) : dessinée dans la fenêtre de Reelin, qui a sa barre de titre ; l'accueil et
@@ -655,14 +655,14 @@ pub struct CleisApp {
 
 pub(crate) fn password_input(
     window: &mut Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
     placeholder: &str,
 ) -> Entity<InputState> {
     let ph = placeholder.to_owned();
     cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(ph))
 }
 
-impl CleisApp {
+impl SocleApp {
     /// An item's website in the browser; `https://` added to a bare address. Screenshots and
     /// tests keep it in `opened` instead.
     pub fn open_site(&mut self, url: &str, cx: &mut Context<Self>) {
@@ -1649,7 +1649,7 @@ impl CleisApp {
     }
 }
 
-impl Render for CleisApp {
+impl Render for SocleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The start tab kept at the first frame (anything that moved it while Cleis opened).
         // Not in the demo: its --tab is set after the opening.

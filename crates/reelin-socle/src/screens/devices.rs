@@ -1,7 +1,7 @@
 //! Settings › Devices (D-176): the computers using this vault (each writes its own line, the
 //! sync carries it to the others), then where you are signed in to the organization's server.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -48,7 +48,7 @@ pub fn this_device(vault: &Path) -> String {
     id
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Writes this computer's line into the vault when it is new or old (D-176): at opening and
     /// after a sync, at most once an hour.
     pub fn note_device(&mut self) {
@@ -95,7 +95,7 @@ impl CleisApp {
     }
 }
 
-pub fn page(s: &Session, path: &Path, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, path: &Path, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let me = this_device(path);
     let mut list = s.vault.devices().unwrap_or_default();
     list.sort_by_key(|d| (d.id != me, std::cmp::Reverse(d.last_seen)));

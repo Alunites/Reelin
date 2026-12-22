@@ -2,7 +2,7 @@
 //! how this computer opens the vault.
 
 use super::unlock::{logo, stage};
-use crate::app::{CleisApp, Phase};
+use crate::app::{Phase, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -22,7 +22,7 @@ fn tip(
 fn opening_choice(
     now: crate::opening::Mode,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     use crate::opening::Mode;
     let hello_ok = crate::opening::hello_available();
@@ -114,8 +114,8 @@ fn option(
     (active, clickable): (bool, bool),
     (title, tip_text, ico): (&str, &'static str, &str),
     extra: Option<AnyElement>,
-    on_head: impl Fn(&mut CleisApp, &mut Window, &mut Context<CleisApp>) + 'static,
-    cx: &mut Context<CleisApp>,
+    on_head: impl Fn(&mut SocleApp, &mut Window, &mut Context<SocleApp>) + 'static,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let line = if active { t.accent_text } else { t.line_strong };
     let whole = clickable && !active;
@@ -182,9 +182,9 @@ fn option(
 /// The first screen of an organization in Reelin: its server and invitation code, then how
 /// this computer opens the vault (mockups 40).
 pub fn render(
-    app: &mut CleisApp,
+    app: &mut SocleApp,
     window: &mut Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let t = app.tokens(cx).clone();
     let Phase::Welcome(w) = &app.phase else {
@@ -203,7 +203,7 @@ pub fn render(
             "server",
         ),
         Some(super::org::join_fields(&w.join, &t, cx).into_any_element()),
-        |_: &mut CleisApp, _: &mut Window, _: &mut Context<CleisApp>| {},
+        |_: &mut SocleApp, _: &mut Window, _: &mut Context<SocleApp>| {},
         cx,
     ));
     // How the vault opens appears once the invitation is checked.
@@ -237,7 +237,7 @@ pub fn render(
 }
 
 /// An organization added from Settings: like the unlock screen, the usual password alone.
-fn usual_password(w: &crate::app::Welcome, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn usual_password(w: &crate::app::Welcome, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ready = w.join.info.is_some() && !w.busy;
     let title = match w.join.info.as_ref() {
         Some(i) => crate::trf!("Open {}", i.org),
@@ -296,7 +296,7 @@ fn create_here(
     w: &crate::app::Welcome,
     t: &Tokens,
     window: &Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let busy = w.busy;
     div()

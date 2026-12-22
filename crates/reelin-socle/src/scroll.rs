@@ -6,7 +6,7 @@
 //! was pressed: moving the pointer away from it scrolls, faster the farther; released at once,
 //! any click or Esc stops it; held and dragged, it stops when released (as in Windows' browsers).
 
-use crate::app::CleisApp;
+use crate::app::SocleApp;
 use crate::theme::Tokens;
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
@@ -110,7 +110,7 @@ pub fn area(
     scrolls: &Scrolls,
     el: Stateful<Div>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let h = scrolls.handle(key);
     let start = h.clone();
@@ -145,7 +145,7 @@ pub fn list_area(
     scrolls: &Scrolls,
     list: impl IntoElement,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     uniform_area(&scrolls.list, list, t, cx)
 }
@@ -155,7 +155,7 @@ pub fn uniform_area(
     handle: &UniformListScrollHandle,
     list: impl IntoElement,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let h = handle.clone();
     let base = h.0.borrow().base_handle.clone();
@@ -184,7 +184,7 @@ pub fn uniform_area(
         )
 }
 
-impl CleisApp {
+impl SocleApp {
     /// The wheel was pressed in an area scrolled by `handle` (mockup 48j). A second press
     /// while scrolling stops it.
     pub fn start_autoscroll(

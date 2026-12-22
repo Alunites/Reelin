@@ -1,7 +1,7 @@
 //! Columns menu of the vault (screen 02): shown and hidden columns (click to switch, drag to
 //! reorder), and the "New column" form (name, type, all spaces).
 
-use crate::app::{CleisApp, Phase, Session};
+use crate::app::{Phase, Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -107,7 +107,7 @@ fn head(t: &Tokens, label: &str) -> Div {
         .child(crate::i18n::tr_owned(label))
 }
 
-fn col_row(c: &ColumnDef, i: usize, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+fn col_row(c: &ColumnDef, i: usize, t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
     let id = c.id.clone();
     let locked = c.id.0 == "name";
     let on = c.visible;
@@ -191,7 +191,7 @@ fn col_row(c: &ColumnDef, i: usize, t: &Tokens, cx: &mut Context<CleisApp>) -> i
         .test_support()
 }
 
-pub fn menu(s: &Session, m: &ColumnsMenu, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn menu(s: &Session, m: &ColumnsMenu, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let mut cols: Vec<&ColumnDef> = s.columns.iter().filter(|c| c.table == m.table).collect();
     cols.sort_by_key(|c| c.order);
     let mut list = div()
@@ -410,7 +410,7 @@ fn switch_visual(t: &Tokens, on: bool) -> Div {
         )
 }
 
-impl CleisApp {
+impl SocleApp {
     fn new_column_form(&mut self) -> Option<&mut NewColumn> {
         self.session()
             .and_then(|s| s.columns_menu.as_mut())

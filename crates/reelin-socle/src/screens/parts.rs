@@ -5,7 +5,7 @@
 //! The lock of a part is a lock of the window: the vault stays open (its keys in memory) for the
 //! organizations. Only "All" closes the vault.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::screens::pin::PinBoxes;
 use crate::theme::*;
@@ -46,7 +46,7 @@ impl Session {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Inactivity (`button` false), the lock button, its shortcut, the tray (`button` true):
     /// the parts ticked, or all of Cleis.
     pub fn lock_by(&mut self, button: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -92,7 +92,7 @@ impl CleisApp {
                     .masked(true)
                     .placeholder(tr("Master password"))
             });
-            let sub = cx.subscribe_in(&i, window, |this: &mut CleisApp, _, ev, window, cx| {
+            let sub = cx.subscribe_in(&i, window, |this: &mut SocleApp, _, ev, window, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     this.unlock_parts(window, cx);
                 }
@@ -118,7 +118,7 @@ impl CleisApp {
         self.unlock_parts_now(cx)
     }
 
-    /// [`CleisApp::unlock_parts`], from anywhere (the small window of a fill, 68b).
+    /// [`SocleApp::unlock_parts`], from anywhere (the small window of a fill, 68b).
     pub fn unlock_parts_now(&mut self, cx: &mut Context<Self>) {
         let path = self.path.clone();
         let mode = crate::opening::mode(&path);
@@ -215,7 +215,7 @@ pub fn card(
     title: &str,
     t: &Tokens,
     window: &Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     let p = super::profile::effective(s);
     let u = s.part_unlock.as_ref();
@@ -248,7 +248,7 @@ pub fn card(
                 .child(crate::i18n::tr_owned(title)),
         );
     let busy = u.is_some_and(|u| u.busy);
-    let open = |label: &'static str, cx: &mut Context<CleisApp>| {
+    let open = |label: &'static str, cx: &mut Context<SocleApp>| {
         button("part-open", t, BtnKind::Primary, false)
             .w_full()
             .when(busy, |d| d.opacity(0.6))

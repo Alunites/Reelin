@@ -3,7 +3,7 @@
 //! travels with the contact (`Contact::field_defs`), so another member sees it too.
 
 use super::contacts::ContactMenu;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -146,7 +146,7 @@ pub fn retire_types(s: &mut Session) {
 
 /// "+ Add a field" and its menu: the contacts' fields this person does not show yet, then a
 /// new field of any kind.
-pub fn add_field(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn add_field(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.contacts_ui;
     let open = ui.menu == Some(ContactMenu::AddField);
     let mut menu = menu_box(t).relative().w(px(260.));
@@ -281,7 +281,7 @@ pub fn add_field(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisApp
         })
 }
 
-impl CleisApp {
+impl SocleApp {
     /// "Add a field" › a kind: the name box of the new field.
     pub fn start_new_field(
         &mut self,

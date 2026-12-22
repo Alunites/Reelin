@@ -3,7 +3,7 @@
 //! pages`) : textes, filets et aplats placés aux mêmes points, à l'échelle de l'écran. Mise à jour
 //! à chaque modification, puisque recalculée à chaque dessin.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::{icon_button, tip};
@@ -183,7 +183,7 @@ pub fn panneau(
     id: DocId,
     largeur: f32,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let (pages, images) = crate::screens::bill_docs::pages_of(s, id).unwrap_or_default();
     let n = pages.len().max(1);

@@ -2,7 +2,7 @@
 //! (format de la Bibliothèque de Cleis, partagé). Reelin n'a pas d'écran de Bibliothèque : il
 //! lit ces pages, ajoute une ligne quand un dossier est créé et en change les cases.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use cleis_core::library::{Cell, Field, FieldKind, Meta, NodeKind, PageDoc, View};
 use cleis_core::templates::{self, Template};
@@ -161,7 +161,7 @@ fn next_id(s: &Session, table: PageId, field: &str) -> f64 {
         + 1.
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Reads the pages once the vault is open.
     pub fn load_pages(&mut self) {
         let Some(s) = self.session() else { return };

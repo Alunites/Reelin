@@ -1,7 +1,7 @@
 //! Settings › Security (screen 06) and the verification code asked when Cleis opens (screen 05):
 //! opening code with recovery codes, locking after inactivity, clipboard, master password.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -82,7 +82,7 @@ fn select_button(id: &'static str, t: &Tokens, label: String, w: f32) -> gpui_ki
 
 /// What was Settings › Security, in Settings › Account since 27/11/2026 (mockups 39a, 39b):
 /// how this computer opens Reelin (the recovery key, the password), and locking.
-pub fn sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div> {
+pub fn sections(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Vec<Div> {
     let p = &s.prefs;
     let ui = &s.security;
     let lock_menu = {
@@ -108,7 +108,7 @@ pub fn sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div>
                second: (&'static str, &'static str),
                on_second: bool,
                set: fn(&mut cleis_core::settings::Preferences, bool),
-               cx: &mut Context<CleisApp>| {
+               cx: &mut Context<SocleApp>| {
         div().flex().child(crate::ui::slide_seg(
             key,
             t,
@@ -252,7 +252,7 @@ pub fn sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div>
 
 /// Mockup 35h (D-76): how this computer opens the vault, the recovery key, the password. An
 /// organization has no say in it (D-98).
-fn opening_section(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn opening_section(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     use crate::opening::Mode;
     let has_password = s.vault.has_password().unwrap_or(true);
     let recovery = s.vault.recovery_saved().ok().flatten();
@@ -439,7 +439,7 @@ fn pin_rows(
     s: &Session,
     info: crate::opening::PinInfo,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Vec<Div> {
     let mut len_seg = div()
         .flex()
@@ -576,7 +576,7 @@ fn actions(
     t: &Tokens,
     ok: &'static str,
     ok_label: String,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     div()
         .pt(px(8.))
@@ -632,7 +632,7 @@ pub fn qr(t: &Tokens, text: &str) -> Div {
     grid
 }
 
-pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let body = match d {
         SecDialog::ChangePassword {
             has_current,
@@ -839,7 +839,7 @@ pub fn dialog(s: &Session, d: &SecDialog, t: &Tokens, cx: &mut Context<CleisApp>
 }
 
 /// Screen 05: code asked after the master password.
-pub fn gate(g: &Gate, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn gate(g: &Gate, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     div()
         .size_full()
         .flex()
@@ -917,7 +917,7 @@ pub fn gate(g: &Gate, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         )
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Closes the dialog and gives the keyboard back to the window (Ctrl+L, Ctrl+F).
     /// A new recovery key (D-76), shown once.
     pub fn new_recovery_key(&mut self, cx: &mut Context<Self>) {
@@ -1272,10 +1272,10 @@ impl CleisApp {
     }
 }
 
-impl CleisApp {}
+impl SocleApp {}
 
 /// Mockup 63: the parts' lock is not changed while they are locked (it would open them).
-fn parts_closed(app: &mut CleisApp, cx: &mut Context<CleisApp>) -> bool {
+fn parts_closed(app: &mut SocleApp, cx: &mut Context<SocleApp>) -> bool {
     if app.session().is_some_and(|s| s.parts_locked) {
         app.toast(tr("Open the locked parts first"), cx);
         return true;

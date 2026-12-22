@@ -2,7 +2,7 @@
 //! Ctrl+Z, and the figures an admin computes for the others. The model and the computations are
 //! in `reelin_core::facturation`; the screens in `screens/billing.rs` and its neighbours.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use cleis_core::{ContactId, MemberId, PageId, SpaceId};
 use cleis_store::SpaceInfo;
 use gpui_kit::Context;
@@ -800,7 +800,7 @@ pub fn save_contact_billing(
     Ok(())
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Ctrl+Z / Ctrl+Shift+Z in the Billing tab.
     pub fn billing_undo(&mut self, redo: bool, cx: &mut Context<Self>) -> bool {
         let Some(s) = self.session() else {

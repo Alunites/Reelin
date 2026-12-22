@@ -2,7 +2,7 @@
 //! Billing (70h): the company, sending, numbering, VAT, documents; a contact's Billing tab (70g).
 
 use super::billing::*;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::VersReelin;
 use crate::i18n::tr;
@@ -16,7 +16,7 @@ use reelin_core::facturation::*;
 
 // ------------------------------------------------------------------ Rates & costs (70i)
 
-pub fn rates(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn rates(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let r = b::rates(s);
     let admin = b::is_admin(s);
@@ -339,7 +339,7 @@ pub fn rates(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let seg_row = |key: &'static str,
                    label: &str,
                    opts: [(&'static str, bool); 3],
-                   cx: &mut Context<CleisApp>| {
+                   cx: &mut Context<SocleApp>| {
         let sel = opts.iter().position(|o| o.1).unwrap_or(0);
         div()
             .flex()
@@ -490,7 +490,7 @@ pub fn rates(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         ))
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Who sees what (70i): a choice made by an admin.
     pub fn bill_visibility(&mut self, key: &'static str, n: usize, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| {
@@ -576,7 +576,7 @@ impl CleisApp {
 
 // ------------------------------------------------------------------ Settings › Billing (70h)
 
-pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let heading = div()
         .text_size(TEXT_XL)
         .line_height(px(26.))
@@ -842,7 +842,7 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div
                 .into_any_element(),
         ));
     let franchise = st.regime == Regime::Franchise;
-    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<CleisApp>| {
+    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<SocleApp>| {
         crate::ui::seg_option(SharedString::from(format!("bset-{k}")), t, on)
             .px(px(8.))
             .child(crate::i18n::tr_owned(label))
@@ -943,7 +943,7 @@ pub fn contact_tab_shown(s: &Session, c: &Contact) -> bool {
     c.billing.is_some() || b::space(s).is_some()
 }
 
-pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let bl = c.billing.clone().unwrap_or_default();
     let id = c.id;
     let k = |f: &str| format!("c.{id}.{f}");

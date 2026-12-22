@@ -7,7 +7,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, div, px};
 
-use crate::app::CleisApp;
+use crate::app::SocleApp;
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -30,7 +30,7 @@ pub struct UpdateState {
     pub installing: bool,
 }
 
-impl CleisApp {
+impl SocleApp {
     /// From the one-second tick: at start, then every six hours.
     pub fn update_due(&mut self, cx: &mut Context<Self>) {
         let u = &self.update;
@@ -114,7 +114,7 @@ impl CleisApp {
 }
 
 /// "Install Cleis x.y.z and restart?"
-pub fn dialog(app: &CleisApp, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn dialog(app: &SocleApp, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     if !app.update.confirm {
         return None;
     }

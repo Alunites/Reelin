@@ -1,6 +1,6 @@
 //! Settings (screens 06, 07–10, 13, 15, 16): pages of the account, then of the organization.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -69,7 +69,7 @@ pub fn reelin_page(
     updates: Option<Div>,
     t: &Tokens,
     window: &gpui_kit::Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     REELIN.with(|r| *r.borrow_mut() = Some(extra));
     crate::ui::subs::begin(&page_key(s));
@@ -159,7 +159,7 @@ pub fn page(
     path: &std::path::Path,
     updates: Option<Div>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     // The page first: its cards name the sub-sections listed under it in the navigation
     // (01/12/2026, as in Revel).
@@ -368,7 +368,7 @@ fn preferences(
     p: &Preferences,
     menu_open: Option<&'static str>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let theme_ix = match p.theme {
         Theme::Dark => 0,
@@ -561,7 +561,7 @@ fn pref_select<V: Into<SharedString>, L: Into<SharedString>>(
     open: bool,
     options: Vec<(V, L, bool)>,
     set: fn(&mut Preferences, &str),
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let options: Vec<(SharedString, SharedString, bool)> = options
         .into_iter()
@@ -622,7 +622,7 @@ fn pref_select<V: Into<SharedString>, L: Into<SharedString>>(
 }
 
 /// Accent swatches (`.swatches`): "None" then the palette; the ring marks the current one.
-fn swatches(s: &Session, p: &Preferences, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn swatches(s: &Session, p: &Preferences, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let current = p.accent.as_deref().map(str::to_ascii_lowercase);
     let mut d = div().relative().flex().gap(px(6.));
     let items =
@@ -718,7 +718,7 @@ fn background_swatches(
     s: &Session,
     p: &Preferences,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     use crate::screens::wheel;
     const HUES: [(Option<&str>, &str); 5] = [
@@ -805,7 +805,7 @@ fn background_image_row(
     s: &Session,
     p: &Preferences,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let img = s.background.as_ref().and_then(|(_, i)| i.clone());
     let has = p.background_image.is_some();
@@ -878,11 +878,11 @@ fn percent_slider(
     value: u8,
     tooltip: &'static str,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
-    set: fn(&mut CleisApp, u8, &mut Context<CleisApp>),
+    cx: &mut Context<SocleApp>,
+    set: fn(&mut SocleApp, u8, &mut Context<SocleApp>),
 ) -> Div {
     let o = f32::from(value.min(100)) / 100.;
-    let put = move |this: &mut CleisApp, f: f32, cx: &mut Context<CleisApp>| {
+    let put = move |this: &mut SocleApp, f: f32, cx: &mut Context<SocleApp>| {
         let v = (f * 100.).round().clamp(0., 100.) as u8;
         if this.session().is_some_and(|s| {
             (id == "background-opacity" && s.prefs.background_opacity == v)
@@ -951,7 +951,7 @@ fn percent_slider(
 
 /// Mockup 73g (adjusted 14:59): the three parts stacked on the left, the window drawn small on
 /// the right; a click on a part of the drawing or on its name turns it on or off.
-fn background_parts(p: &Preferences, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn background_parts(p: &Preferences, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     #[derive(Clone, Copy)]
     enum Part {
         Frame,
@@ -965,7 +965,7 @@ fn background_parts(p: &Preferences, t: &Tokens, cx: &mut Context<CleisApp>) -> 
     };
     let flip = |part: Part| {
         cx.listener(
-            move |this: &mut CleisApp, _: &gpui_kit::ClickEvent, _, cx| {
+            move |this: &mut SocleApp, _: &gpui_kit::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.update_prefs(
                     move |p| match part {
@@ -1072,7 +1072,7 @@ fn background_parts(p: &Preferences, t: &Tokens, cx: &mut Context<CleisApp>) -> 
         .child(drawing)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Mockup 73b: a picture file made into a JPEG at most 2560 px wide, kept in the vault
     /// (every computer of the vault gets it).
     pub fn pick_background_image(&mut self, cx: &mut Context<Self>) {
@@ -1137,7 +1137,7 @@ pub fn background_jpeg(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 /// Minimal / Standard / Extended, with the charter's tooltips.
-fn scope_buttons(p: &Preferences, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn scope_buttons(p: &Preferences, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let opts = [
         (AccentScope::Minimal, "Minimal", "Focus and window outline"),
         (
@@ -1193,7 +1193,7 @@ fn scope_buttons(p: &Preferences, t: &Tokens, cx: &mut Context<CleisApp>) -> Div
     .when(disabled, |d| d.opacity(0.45))
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn update_prefs(&mut self, f: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         f(&mut s.prefs);
@@ -1239,7 +1239,7 @@ fn sub_list(
     subs: &[(String, String)],
     current: Option<&str>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     // Mockup 75a: rows of 26 px 3 px apart, each with its icon, behind a thin guide line,
     // 4 px above the group and 8 px below.
@@ -1288,7 +1288,7 @@ fn sub_list(
 const SUB_ROW: f32 = 26.;
 const SUB_GAP: f32 = 3.;
 
-impl CleisApp {
+impl SocleApp {
     /// Settings: the page `name` shown, its body from the top; the navigation's highlight and
     /// sub-sections move from the page left (03/12/2026).
     pub fn go_to_page(&mut self, name: &'static str, cx: &mut Context<Self>) {

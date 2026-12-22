@@ -1,7 +1,7 @@
 //! Personal folders (D-62): spaces of the personal vault to sort passwords. "All items" shows
 //! every folder together; deleting a folder moves its items to My vault.
 
-use crate::app::{CleisApp, FolderDialog, Session};
+use crate::app::{FolderDialog, Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -19,7 +19,7 @@ fn tip(
     }
 }
 
-pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let d = s.folder.as_ref()?;
     let name_of = |id: SpaceId| {
         s.spaces
@@ -110,7 +110,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
     )
 }
 
-impl CleisApp {
+impl SocleApp {
     fn folder_input(
         &mut self,
         value: &str,
@@ -124,7 +124,7 @@ impl CleisApp {
             i.focus(window, cx);
         });
         // Enter or leaving the field keeps a name; leaving it empty cancels (mockup 37a).
-        let sub = cx.subscribe_in(&input, window, |this: &mut CleisApp, _, ev, window, cx| {
+        let sub = cx.subscribe_in(&input, window, |this: &mut SocleApp, _, ev, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.folder_confirm(cx);
                 if let Some(s) = this.session()
@@ -225,7 +225,7 @@ impl CleisApp {
 pub fn edit_row(
     input: &gpui_kit::Entity<InputState>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     div()
         .id("folder-edit")
@@ -271,7 +271,7 @@ pub fn edit_row(
         .test_support()
 }
 
-impl CleisApp {}
+impl SocleApp {}
 
 fn contacts_home(s: &Session, id: SpaceId) -> Option<SpaceId> {
     let sp = s.spaces.iter().find(|x| x.id == id)?;

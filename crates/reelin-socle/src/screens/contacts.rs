@@ -1,7 +1,7 @@
 //! Screen 20 — Contacts: folders, labels, search, table or cards, inspector with inline editing;
 //! screen 21 — Merge & fix. vCard import and export.
 
-use crate::app::{CleisApp, Confirm, ConfirmAction, Session};
+use crate::app::{Confirm, ConfirmAction, Session, SocleApp};
 use crate::contact_editor::ContactEditor;
 use crate::i18n::tr;
 use crate::theme::*;
@@ -202,7 +202,7 @@ pub fn duplicates(s: &Session) -> std::rc::Rc<Vec<DuplicateGroup>> {
 
 /// Contacts listed with the current folder, label and search, sorted by name (birthdays: by
 /// date).
-impl CleisApp {
+impl SocleApp {
     /// A contact shown from elsewhere (a page's link, an event, a task; D-183): the Contacts
     /// tab opened as the other tabs are, its card open; the list widened to all contacts, its
     /// search emptied, when they would hide it; the trash when it is there.
@@ -228,7 +228,7 @@ impl CleisApp {
 }
 
 /// "Filter" (D-184), as in the Vault: its menu under it.
-fn filter_button(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+fn filter_button(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
     let ui = &s.contacts_ui;
     let n = ui.picks.count();
     let row = |id: String,
@@ -663,14 +663,14 @@ pub(crate) fn group_head(t: &Tokens, label: &str) -> Div {
         .child(div().flex_1().child(crate::i18n::tr_owned(label)))
 }
 
-fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Stateful<Div> {
+fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> gpui_kit::Stateful<Div> {
     let ui = &s.contacts_ui;
     let f = &ui.filter;
     let set = |filter: ContactFilter| {
-        move |this: &mut CleisApp,
+        move |this: &mut SocleApp,
               _: &gpui_kit::ClickEvent,
               _: &mut Window,
-              cx: &mut Context<CleisApp>| {
+              cx: &mut Context<SocleApp>| {
             if let Some(s) = this.session() {
                 s.contacts_ui.filter = filter.clone();
                 s.contacts_ui.review = None;
@@ -795,7 +795,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
                    n: usize,
                    filter: ContactFilter,
                    add: Option<(String, Option<String>)>,
-                   cx: &mut Context<CleisApp>| {
+                   cx: &mut Context<SocleApp>| {
         let active = *f == filter;
         // Its folders fold under it, as in the Vault (D-161).
         let folded = s.prefs.folded_sections.contains(&id);
@@ -826,7 +826,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
                label: SharedString,
                n: usize,
                filter: ContactFilter,
-               cx: &mut Context<CleisApp>| {
+               cx: &mut Context<SocleApp>| {
         let folder = match &filter {
             ContactFilter::Folder(sp) => Some(*sp),
             _ => None,
@@ -1290,7 +1290,7 @@ fn trades_row(s: &Session, t: &Tokens, c: &Contact) -> Div {
 
 fn select(
     id: ContactId,
-) -> impl Fn(&mut CleisApp, &gpui_kit::ClickEvent, &mut Window, &mut Context<CleisApp>) {
+) -> impl Fn(&mut SocleApp, &gpui_kit::ClickEvent, &mut Window, &mut Context<SocleApp>) {
     move |this, ev, window, cx| {
         // The list below must not take it as a click in the void.
         cx.stop_propagation();
@@ -1357,7 +1357,7 @@ fn contact_cell(
     col: &ColumnDef,
     selected: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     let id = c.id;
     let editing = s.customize && col.id.0 == "name";
@@ -1524,7 +1524,7 @@ fn contact_row(
     sel: Option<ContactId>,
     cols: &[ColumnDef],
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::AnyElement {
     let id = c.id;
     let selected = sel == Some(id) || s.picked_contacts.contains(&id);
@@ -1562,7 +1562,7 @@ fn contact_row(
     row.test_support().into_any_element()
 }
 
-fn table(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn table(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let folder = match s.contacts_ui.filter {
         ContactFilter::Folder(f) => Some(f),
         _ => None,
@@ -1655,7 +1655,7 @@ fn table(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<CleisApp>)
         "contacts",
         n,
         cx.processor(
-            move |this: &mut CleisApp, range: std::ops::Range<usize>, _window, cx| {
+            move |this: &mut SocleApp, range: std::ops::Range<usize>, _window, cx| {
                 let t = this.tokens(cx).clone();
                 let crate::app::Phase::Main(s) = &this.phase else {
                     return vec![];
@@ -1744,7 +1744,7 @@ fn card(
     picked: &std::collections::BTreeSet<ContactId>,
     aimed: Option<ContactId>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::AnyElement {
     let id = c.id;
     let sub = [c.job_title.as_str(), c.company.as_str()]
@@ -1852,7 +1852,7 @@ const CARD_W: f32 = 240.;
 const CARD_H: f32 = 148.;
 const CARD_GAP: f32 = 12.;
 
-fn cards(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn cards(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     // As many cards a row as the width measured at the last frame holds.
     let width = match s.contacts_ui.cards_w.get() {
         w if w > 0. => w,
@@ -1865,7 +1865,7 @@ fn cards(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<CleisApp>)
         "contact-cards",
         rows,
         cx.processor(
-            move |this: &mut CleisApp, range: std::ops::Range<usize>, _window, cx| {
+            move |this: &mut SocleApp, range: std::ops::Range<usize>, _window, cx| {
                 let t = this.tokens(cx).clone();
                 let crate::app::Phase::Main(s) = &this.phase else {
                     return vec![];
@@ -1942,7 +1942,7 @@ fn cards(s: &Session, list: &[&Contact], t: &Tokens, cx: &mut Context<CleisApp>)
         )
 }
 
-pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.contacts_ui;
     let list = listed(s);
     let sel = ui.editor.as_ref().map(|e| e.contact).or(s.selected_contact);
@@ -2219,7 +2219,7 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>
 }
 
 /// Customizing the contacts (30/11/2026): what it does, and Done.
-fn customize_bar(t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+fn customize_bar(t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
     div()
         .h(px(36.))
         .flex_none()
@@ -2253,7 +2253,7 @@ fn customize_bar(t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
 }
 
 /// The contacts' trash (30/11/2026; D-184 the same as the Vault's and the Library's).
-fn trash_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn trash_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let mut items: Vec<&Contact> = s.contact_trash.iter().collect();
     items.sort_by_key(|c| std::cmp::Reverse(c.updated));
     let lines = items
@@ -2328,7 +2328,7 @@ fn photo_button(
     c: &Contact,
     open: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let id = c.id;
     let has = c.photo.is_some();
@@ -2405,7 +2405,7 @@ fn inspector(
     c: &Contact,
     ed: &ContactEditor,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let id = c.id;
     let ui = &s.contacts_ui;
@@ -2692,7 +2692,7 @@ fn multi(
     menu: Option<ContactMenu>,
     list: List,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let id = c.id;
     let (label, rows): (&str, Vec<(String, Field)>) = match list {
@@ -2816,7 +2816,7 @@ fn kind_button(
     kind: &str,
     menu: Option<ContactMenu>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let id = c.id;
     let open = menu == Some(ContactMenu::Kind(list, i));
@@ -2905,7 +2905,7 @@ fn details(
     c: &Contact,
     ed: &ContactEditor,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let input = |f: Field| ed.inputs.get(&f).cloned();
     // D-252 (mockups 79a, 79b): E-mail and Phone always; the other fields when filled (or
@@ -2972,7 +2972,7 @@ fn tag_box(
     ed: &ContactEditor,
     trade: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     use super::contact_labels::{name_of, trade_key};
     let id = c.id;
@@ -3182,7 +3182,7 @@ fn tag_box(
         }
         let toggle = {
             let k = k.clone();
-            move |this: &mut CleisApp, cx: &mut Context<CleisApp>| {
+            move |this: &mut SocleApp, cx: &mut Context<SocleApp>| {
                 if on {
                     let k = k.clone();
                     if let Some(s) = this.session() {
@@ -3363,7 +3363,7 @@ fn custom_field(
     col: &ColumnDef,
     st: &Entity<InputState>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let err = ed.custom_errors.get(&col.id).cloned();
     // Mockup 79b (D-252): "–" on hover takes the field off this person; deleting it for
@@ -3440,7 +3440,7 @@ fn custom_field(
         .test_support()
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Mockup 79b (D-252): a field taken off the shown contact (its value with it); the field
     /// stays for the others.
     pub fn remove_contact_field(&mut self, col: cleis_core::ColumnId, cx: &mut Context<Self>) {
@@ -3536,7 +3536,7 @@ impl CleisApp {
     }
 }
 
-fn history(c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn history(c: &Contact, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let row = |k: &str, v: String| {
         div()
             .flex()
@@ -3616,7 +3616,7 @@ fn history(c: &Contact, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     out
 }
 
-impl CleisApp {
+impl SocleApp {
     /// History › Use this version: its fields taken back (the version shown until now set
     /// aside in its place; Ctrl+Z undoes it).
     pub fn use_contact_version(&mut self, id: ContactId, i: usize, cx: &mut Context<Self>) {
@@ -3659,7 +3659,7 @@ fn merge_card(
     keep: bool,
     other: &Contact,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let id = c.id;
     let folder = s
@@ -3770,7 +3770,7 @@ pub fn mail_issues(s: &Session) -> Vec<cleis_core::email_check::Issue> {
 
 /// Merge & fix › E-mail addresses (mockup 59f): each address that will not reach anyone,
 /// Remove address, Ignore, ⋯ › Delete the contact; Remove the N addresses.
-fn mail_card(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn mail_card(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let found = mail_issues(s);
     let m = &s.contacts_ui.mail;
     let when = match (m.running, m.checked) {
@@ -3943,7 +3943,7 @@ fn mail_card(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     card
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Merge & fix shown: its addresses checked once by itself (mockup 59f).
     pub fn ensure_mail_check(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
@@ -4074,7 +4074,7 @@ impl CleisApp {
     }
 }
 
-fn merge_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn merge_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let groups = duplicates(s);
     let by_id = |id: &ContactId| s.contacts.iter().find(|c| c.id == *id);
     let mut page = div()
@@ -4263,7 +4263,7 @@ fn merge_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     ))
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Choose a photo… : a picture file, scaled down and kept in the contact.
     pub fn choose_contact_photo(&mut self, id: ContactId, cx: &mut Context<Self>) {
         if let Some(s) = self.session() {

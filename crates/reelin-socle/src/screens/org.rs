@@ -2,7 +2,7 @@
 //! Activity, 13 Sync & backups of the organization) and their dialogs: invitation, new space,
 //! new role, re-encryption, verification code asked by the server.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::org::{OrgSession, initials};
 use crate::theme::*;
@@ -283,7 +283,7 @@ fn tip(
     }
 }
 
-pub type Pick = Rc<dyn Fn(&mut CleisApp, usize, &mut Context<CleisApp>)>;
+pub type Pick = Rc<dyn Fn(&mut SocleApp, usize, &mut Context<SocleApp>)>;
 
 /// Segmented control whose options call `pick(index)`.
 pub fn segment(
@@ -292,7 +292,7 @@ pub fn segment(
     options: &[&str],
     selected: usize,
     pick: Pick,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     seg(id, t, options, selected, pick, cx)
 }
@@ -303,7 +303,7 @@ fn seg(
     options: &[&str],
     selected: usize,
     pick: Pick,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let mut d = div()
         .flex()
@@ -349,7 +349,7 @@ pub(crate) fn select(
     menu: OrgMenu,
     options: Vec<(String, bool)>,
     pick: Pick,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let label = options
         .iter()
@@ -445,7 +445,7 @@ pub fn invite_spaces(s: &Session, o: &OrgSession, st: &State) -> Vec<(SpaceId, S
         .collect()
 }
 
-pub fn org_mut(app: &mut CleisApp) -> Option<&mut OrgSession> {
+pub fn org_mut(app: &mut SocleApp) -> Option<&mut OrgSession> {
     app.session().and_then(|s| s.org.as_mut())
 }
 
@@ -471,7 +471,7 @@ fn titled(t: &Tokens, title: &str, info: Option<&'static str>) -> gpui_kit::Stat
 // ---------- Members (07) ----------
 
 /// Columns ▾ (04/12/2026): Export and Last sign-in shown when asked for.
-fn member_columns(s: &Session, o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn member_columns(s: &Session, o: &OrgSession, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let open = o.ui.menu == Some(OrgMenu::Policy("member-cols"));
     let mut menu = menu_box(t).relative().w(px(200.));
     for (key, label) in [("last", "Last sign-in"), ("export", "Export")] {
@@ -526,7 +526,7 @@ fn member_columns(s: &Session, o: &OrgSession, t: &Tokens, cx: &mut Context<Clei
         })
 }
 
-pub fn members(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn members(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(o) = s.org.as_ref() else {
         return div();
     };
@@ -1094,10 +1094,10 @@ pub fn members(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 /// Actions on a member (row "⋯" and right-click, mockup 33d); the irreversible ones ask first.
 fn ask(
     a: crate::app::ConfirmAction,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static {
     cx.listener(
-        move |this: &mut CleisApp, _: &gpui_kit::ClickEvent, _, cx| {
+        move |this: &mut SocleApp, _: &gpui_kit::ClickEvent, _, cx| {
             if let Some(o) = org_mut(this) {
                 o.ui.menu = None;
             }
@@ -1114,7 +1114,7 @@ pub fn member_menu(
     st: &State,
     m: &MemberView,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     use crate::app::ConfirmAction as A;
     let id = m.id;
@@ -1304,7 +1304,7 @@ const KEEP: [(u32, &str); 5] = [
     (1825, "5 years"),
 ];
 
-pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(o) = s.org.as_ref() else {
         return div();
     };
@@ -1318,7 +1318,7 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                w: f32,
                options: Vec<(String, bool)>,
                pick: Pick,
-               cx: &mut Context<CleisApp>| {
+               cx: &mut Context<SocleApp>| {
         select(
             id,
             t,
@@ -1330,7 +1330,7 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
             cx,
         )
     };
-    let method = |m: Method, cx: &mut Context<CleisApp>| {
+    let method = |m: Method, cx: &mut Context<SocleApp>| {
         let on = p.methods.contains(&m);
         // Carried out by the server (D-64): `[sms]`, `[[oidc]]` in its configuration (e-mail
         // retired, D-195).
@@ -1378,7 +1378,7 @@ pub fn policy(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                on: bool,
                id: &'static str,
                flip: fn(&mut Policy),
-               cx: &mut Context<CleisApp>| {
+               cx: &mut Context<SocleApp>| {
         div()
             .id(id)
             .flex()
@@ -1921,7 +1921,7 @@ fn rules_lock(id: &'static str, rules: bool, d: Div) -> gpui_kit::AnyElement {
 
 // ---------- Encryption (09, 10) ----------
 
-pub fn encryption(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn encryption(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(o) = s.org.as_ref() else {
         return div();
     };
@@ -2159,7 +2159,7 @@ pub fn encryption(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 // ---------- Server / organization ----------
 
 /// Settings › Server (01/12/2026, from Encryption): the server's certificate and its rotation.
-fn server_keys(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+fn server_keys(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
     let st = o.state.as_ref()?;
     if !o.can(Perm::Keys) {
@@ -2204,7 +2204,7 @@ fn server_keys(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Di
 }
 
 /// Settings › Server: where the organization is reached, how this vault belongs to it.
-pub fn server(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn server(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(o) = s.org.as_ref() else {
         return join_page(s, t, cx);
     };
@@ -2327,7 +2327,7 @@ pub fn server(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 
 /// Server › Logo (mockups 42i, 42k, D-98): the logo itself is the button (its hover says so);
 /// × takes it away. Admins with the Rules right; the others see it.
-fn logo_row(o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn logo_row(o: &OrgSession, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let rules = o.can(Perm::Rules);
     let logo = o.local.logo.clone();
     let mut r = row(t, true).child(
@@ -2395,7 +2395,7 @@ fn logo_row(o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 
 /// Settings › Organization without one: the server address and invitation code (as on the first
 /// launch, mockup 03).
-pub fn join_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn join_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -2426,7 +2426,7 @@ pub fn join_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 }
 
 /// Address, invitation code, and name/e-mail when the invitation has none.
-pub fn join_fields(j: &JoinForm, t: &Tokens, _cx: &mut Context<CleisApp>) -> Div {
+pub fn join_fields(j: &JoinForm, t: &Tokens, _cx: &mut Context<SocleApp>) -> Div {
     let (Some(address), Some(code)) = (&j.address, &j.code) else {
         return div();
     };
@@ -2489,7 +2489,7 @@ pub fn join_fields(j: &JoinForm, t: &Tokens, _cx: &mut Context<CleisApp>) -> Div
 
 // ---------- Activity (11) ----------
 
-pub fn activity(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn activity(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(o) = s.org.as_ref() else {
         return div();
     };
@@ -2499,7 +2499,7 @@ pub fn activity(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     let ui = &o.ui;
     let menu = ui.menu;
     let sel =
-        |id: &'static str, options: Vec<(String, bool)>, pick: Pick, cx: &mut Context<CleisApp>| {
+        |id: &'static str, options: Vec<(String, bool)>, pick: Pick, cx: &mut Context<SocleApp>| {
             select(
                 id,
                 t,
@@ -2965,7 +2965,7 @@ fn actions(
     ok_id: &'static str,
     ok: &str,
     on_ok: Pick,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     div()
         .pt(px(8.))
@@ -3028,7 +3028,7 @@ pub fn pin_shown(s: &Session) -> Option<&OrgSession> {
 
 /// Mockups 36h, 42g, 42h (D-98): what the organization asks, in the place of its items, under
 /// its logo.
-pub fn pin_card(o: &OrgSession, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) -> Div {
+pub fn pin_card(o: &OrgSession, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>) -> Div {
     let Some(p) = o.pin.as_ref() else {
         return div();
     };
@@ -3184,7 +3184,7 @@ pub fn pin_card(o: &OrgSession, t: &Tokens, window: &Window, cx: &mut Context<Cl
 }
 
 /// The dialog open over the main window, if any.
-pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
     let st = o.state.as_ref();
     if let Some(c) = &o.code {
@@ -3493,7 +3493,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
                     .test_support(),
             );
         }
-        let link = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<CleisApp>| {
+        let link = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<SocleApp>| {
             let ids = all_ids.clone();
             div()
                 .id(id)
@@ -3874,8 +3874,8 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
 // ---------- Actions behind the dialogs ----------
 
 /// A join form with its boxes; changes of the address or code look the invitation up.
-pub fn join_form(window: &mut Window, cx: &mut Context<CleisApp>) -> (JoinForm, Vec<Subscription>) {
-    let make = |ph: &str, window: &mut Window, cx: &mut Context<CleisApp>| {
+pub fn join_form(window: &mut Window, cx: &mut Context<SocleApp>) -> (JoinForm, Vec<Subscription>) {
+    let make = |ph: &str, window: &mut Window, cx: &mut Context<SocleApp>| {
         let ph = crate::i18n::tr_owned(ph);
         cx.new(|cx| InputState::new(window, cx).placeholder(ph))
     };
@@ -3886,7 +3886,7 @@ pub fn join_form(window: &mut Window, cx: &mut Context<CleisApp>) -> (JoinForm, 
     let subs: Vec<Subscription> = [&address, &code]
         .into_iter()
         .map(|e| {
-            cx.subscribe_in(e, window, |this: &mut CleisApp, _, ev, _, cx| {
+            cx.subscribe_in(e, window, |this: &mut SocleApp, _, ev, _, cx| {
                 if let gpui_kit::component::input::InputEvent::Change = ev {
                     this.check_join_code(cx);
                 }
@@ -3905,7 +3905,7 @@ pub fn join_form(window: &mut Window, cx: &mut Context<CleisApp>) -> (JoinForm, 
     )
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Inputs of the organization screens (they need the window).
     pub fn ensure_org_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // D-79 (mockup 36h): the PIN boxes of each organization that asks it; the shown one
@@ -3991,7 +3991,7 @@ impl CleisApp {
         {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("123 456"));
             input.update(cx, |i, cx| i.focus(window, cx));
-            let sub = cx.subscribe_in(&input, window, |this: &mut CleisApp, _, ev, _, cx| {
+            let sub = cx.subscribe_in(&input, window, |this: &mut SocleApp, _, ev, _, cx| {
                 if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
                     this.org_submit_code(cx);
                 }
@@ -4089,7 +4089,7 @@ impl CleisApp {
         // Typed letter by letter: asked once the typing pauses, and only the last answer kept
         // (an address half typed could take seconds to fail, after the right one answered).
         let latest =
-            move |app: &mut CleisApp| app.join_form_mut().is_some_and(|j| j.asked == asked);
+            move |app: &mut SocleApp| app.join_form_mut().is_some_and(|j| j.asked == asked);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(350))
@@ -4296,7 +4296,7 @@ impl CleisApp {
 
 // ---------- Profile, Devices, Spaces (mockups 26–28, D-60) ----------
 
-pub fn profile(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn profile(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -4318,7 +4318,7 @@ pub fn profile(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 /// 27/11/2026 (mockup 39b), one place for the account.
 /// Settings › the organization › Profile (01/12/2026, out of Account): how the others see you,
 /// your account key and its two-step verification.
-pub fn profile_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn profile_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -4336,7 +4336,7 @@ pub fn profile_page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div 
         })
 }
 
-pub fn profile_sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<Div> {
+pub fn profile_sections(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Vec<Div> {
     let Some(o) = s.org.as_ref() else {
         return vec![];
     };
@@ -4458,7 +4458,7 @@ pub fn profile_sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> 
 
 /// Settings › Devices, under the vault's computers (D-176): where this member is signed in to
 /// the organization's server.
-pub fn devices_section(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn devices_section(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
     // D-183: the columns of the vault's table above (margins, widths).
     use super::devices::{DEV_ACTION, DEV_ACTIVE, DEV_SECOND};
@@ -4605,7 +4605,7 @@ impl IntoDiv for gpui_kit::AnyElement {
 }
 
 /// What a box of the rights does when clicked.
-type RightAct = Box<dyn Fn(&mut CleisApp, &mut Context<CleisApp>)>;
+type RightAct = Box<dyn Fn(&mut SocleApp, &mut Context<SocleApp>)>;
 
 /// Mockup 46f: a space unfolded, each member and what each may do in it. The role set on the
 /// server is the ceiling: a space takes a right away, never gives one (a box the role does not
@@ -4615,7 +4615,7 @@ fn space_members(
     st: &State,
     sv: &SpaceView,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let space = sv.id;
     let manage = o.can(Perm::Manage);
@@ -4673,7 +4673,7 @@ fn space_members(
                     on: bool,
                     why: Option<String>,
                     act: Option<RightAct>,
-                    cx: &mut Context<CleisApp>| {
+                    cx: &mut Context<SocleApp>| {
             let off = act.is_none();
             col(w).child(
                 div()
@@ -4734,7 +4734,7 @@ fn space_members(
                      p: Perm,
                      on_now: bool,
                      flip: fn(&mut SpaceLimit),
-                     cx: &mut Context<CleisApp>| {
+                     cx: &mut Context<SocleApp>| {
             let allowed = role.is_some_and(|r| r.can(p));
             let (on, why) = if admin {
                 (
@@ -4829,7 +4829,7 @@ fn space_members(
     panel.test_support()
 }
 
-pub fn spaces(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn spaces(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(o) = s.org.as_ref() else {
         return div();
     };
@@ -5024,7 +5024,7 @@ pub fn spaces(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .child(section(t).p_0().overflow_hidden().child(table))
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Audit L-6: the server's address changes (new IP, new name); its pinned key does not, so
     /// another server at that address is refused.
     pub fn edit_server_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5203,7 +5203,7 @@ impl CleisApp {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Security policy › Accessing › Set / Change (D-98): PIN boxes (37q) or the password typed
     /// twice (42f).
     pub fn open_access_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5305,7 +5305,7 @@ pub enum LogTarget {
     Contact(cleis_core::ContactId),
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn open_log_target(
         &mut self,
         target: LogTarget,

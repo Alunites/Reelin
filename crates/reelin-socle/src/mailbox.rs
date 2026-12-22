@@ -2,7 +2,7 @@
 //! the admins' space of the organization (any admin's Cleis syncs), the folders linked and the
 //! sync itself (`cleis_core::mailbox::plan`, carried out here).
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::cloud::{self, Cloud, Endpoints};
 use crate::i18n::tr;
 use cleis_core::mailbox::{
@@ -457,7 +457,7 @@ pub fn drop_mailbox_events(s: &mut Session) -> bool {
     !gone.is_empty()
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Connect a mailbox (mockup 69d): the provider's page in the browser, then the mailbox
     /// kept in the admins' space of the organization shown.
     pub fn mailbox_connect(&mut self, service: Service, cx: &mut Context<Self>) {

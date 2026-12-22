@@ -3,7 +3,7 @@
 //! Factur-X, e-mail from the account signed in, payments).
 
 use super::billing::*;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
@@ -202,7 +202,7 @@ pub fn purchase_chip(t: &Tokens, st: PurchaseStatus) -> Div {
     chip(t, tone, crate::i18n::tr_owned(st.label()), false)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// A new quote (from Billing's "New quote", a project's menu).
     pub fn bill_new_quote(&mut self, project: Option<PageId>, cx: &mut Context<Self>) {
         self.bill_new_quote_with(project, vec![], cx, |app, id, cx| {
@@ -1637,7 +1637,7 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
 
 // ------------------------------------------------------------------ quotes (70c)
 
-pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let q = query(s, "quotes", cx);
     let liste = s.billing.ui.liste;
@@ -1774,7 +1774,7 @@ fn lines_table(
     key: &str,
     edit: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let cur = b::settings(s).currency;
     let cols = [FILL, col(80.), num(70.), num(110.), num(90.), num(130.)];
@@ -2256,7 +2256,7 @@ fn lines_table(
 }
 
 /// The line picker (70c): typed text filters the activities.
-fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let cur = b::settings(s).currency;
     let q = cleis_core::text::fold(s.billing.ui.text(&format!("add.{id}"), cx).trim());
     let r = b::rates(s);
@@ -2278,7 +2278,7 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> A
                label: String,
                right: String,
                what: String,
-               cx: &mut Context<CleisApp>| {
+               cx: &mut Context<SocleApp>| {
         menu_item(SharedString::from(idk), t, Some(ico), label, false)
             .child(div().flex_1())
             .child(
@@ -2410,7 +2410,7 @@ fn panneau_section(
     lines: &[Line],
     i: usize,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let l = &lines[i];
     let cur = b::settings(s).currency;
@@ -2420,7 +2420,7 @@ fn panneau_section(
                    astuce: &'static str,
                    on: bool,
                    f: fn(&mut Line),
-                   cx: &mut Context<CleisApp>| {
+                   cx: &mut Context<SocleApp>| {
         div()
             .id(SharedString::from(format!("bsec-{idk}")))
             .flex()
@@ -2925,7 +2925,7 @@ fn mentions(
     edit: bool,
     extra: Div,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let _ = s;
     let sel = match op {
@@ -2933,7 +2933,7 @@ fn mentions(
         Operation::Services => 1,
         Operation::Both => 2,
     };
-    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<CleisApp>| {
+    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<SocleApp>| {
         crate::ui::seg_option(SharedString::from(format!("bm-op-{k}")), t, on)
             .px(px(8.))
             .child(crate::i18n::tr_owned(label))
@@ -2992,7 +2992,7 @@ fn mentions(
         .child(extra)
 }
 
-pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let Some(q) = b::quote(s, id) else {
         return div()
             .p(px(24.))
@@ -3549,7 +3549,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<CleisApp>
     )
 }
 
-fn quote_more(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+fn quote_more(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let _ = s;
     let id = q.id;
     let mut m = menu_box(t).id("bq-more-menu").min_w(px(200.)).occlude();
@@ -3607,7 +3607,7 @@ fn quote_more(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<CleisApp>) ->
 
 // ------------------------------------------------------------------ invoices (70d)
 
-pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let today = super::commun::today();
     let q = query(s, "invoices", cx);
@@ -3742,7 +3742,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
     div().flex_1().min_h_0().flex().child(left).child(right)
 }
 
-fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
     let today = super::commun::today();
@@ -4160,7 +4160,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisAp
         ))
 }
 
-fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let _ = s;
     let id = i.id;
     let mut m = menu_box(t).id("binv-more-menu").min_w(px(200.)).occlude();
@@ -4200,7 +4200,7 @@ fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<CleisApp>
 
 // ------------------------------------------------------------------ purchases (70e)
 
-pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let ui = &s.billing.ui;
     let q = query(s, "purchases", cx);
@@ -4240,7 +4240,7 @@ pub fn purchases(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         Bought::Paid => 2,
         Bought::All => 3,
     };
-    let seg = |k: Bought, label: String, on: bool, cx: &mut Context<CleisApp>| {
+    let seg = |k: Bought, label: String, on: bool, cx: &mut Context<SocleApp>| {
         crate::ui::seg_option(SharedString::from(format!("bb-{k:?}")), t, on)
             .px(px(8.))
             .child(label)
@@ -4454,7 +4454,7 @@ fn purchase_panel(
     p: &Purchase,
     r: &Rates,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let cur = b::settings(s).currency;
     let id = p.id;

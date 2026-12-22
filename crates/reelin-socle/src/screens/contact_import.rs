@@ -3,7 +3,7 @@
 //! spreadsheet has its columns recognised and shown with where each goes; a column Cleis has no
 //! field for becomes a custom field. A vCard goes straight to the review.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -185,7 +185,7 @@ pub fn target_name(s: &Session, t: &Target) -> String {
 }
 
 /// The page shown by Contacts › Import.
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.contacts_ui.import;
     let step = match &ui.file {
         None => 1,
@@ -243,7 +243,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         ))
 }
 
-fn step_file(ui: &ContactImportUi, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn step_file(ui: &ContactImportUi, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let drop_bg = t.surface_hover;
     div()
         .flex()
@@ -292,7 +292,7 @@ fn step_file(ui: &ContactImportUi, t: &Tokens, cx: &mut Context<CleisApp>) -> Di
 }
 
 /// The file, where it goes, and Change.
-fn file_box(s: &Session, l: &Loaded, info: String, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn file_box(s: &Session, l: &Loaded, info: String, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.contacts_ui.import;
     let chosen = chosen_folder(s);
     let list = folders(s);
@@ -392,7 +392,7 @@ fn step_columns(
     l: &Loaded,
     p: &Preview,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let ui = &s.contacts_ui.import;
     let info = crate::trf!(
@@ -561,7 +561,7 @@ fn step_columns(
     )
 }
 
-fn step_review(s: &Session, l: &Loaded, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn step_review(s: &Session, l: &Loaded, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.contacts_ui.import;
     let Some(space) = chosen_folder(s) else {
         return div().child(tr("No folder to import into"));
@@ -751,7 +751,7 @@ fn step_review(s: &Session, l: &Loaded, t: &Tokens, cx: &mut Context<CleisApp>) 
     )
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Contacts › Import: the import page.
     pub fn open_contact_import(&mut self, cx: &mut Context<Self>) {
         // Into the folder shown, or the organization shown (its "Uncategorized", else its

@@ -2,7 +2,7 @@
 //! the sidebar, a contact, a member. The menu opens at the pointer, a click outside or Escape
 //! closes it, and a "▸" row opens its submenu on hover.
 
-use crate::app::{CleisApp, FolderDialog, Session};
+use crate::app::{FolderDialog, Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -91,7 +91,7 @@ pub fn aim_ring(t: &Tokens, radius: Pixels) -> Div {
 /// Listener for `.on_mouse_down(MouseButton::Right, …)` on a row.
 pub fn on_right(
     target: CtxTarget,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui_kit::App) + 'static {
     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
         cx.stop_propagation();
@@ -166,7 +166,7 @@ fn parent(
     label: &'static str,
     sub: Sub,
     open: bool,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     menu_item(
         SharedString::from(id.to_owned()),
@@ -189,7 +189,7 @@ fn parent(
 }
 
 /// Closes the submenu when the pointer reaches another row.
-pub(crate) fn plain(el: Stateful<Div>, cx: &mut Context<CleisApp>) -> Stateful<Div> {
+pub(crate) fn plain(el: Stateful<Div>, cx: &mut Context<SocleApp>) -> Stateful<Div> {
     el.on_hover(cx.listener(|this, on: &bool, _, cx| {
         if *on {
             this.ctx_sub_later(cx);
@@ -200,8 +200,8 @@ pub(crate) fn plain(el: Stateful<Div>, cx: &mut Context<CleisApp>) -> Stateful<D
 /// A row that runs `f` then closes the menu.
 pub(crate) fn act(
     el: Stateful<Div>,
-    cx: &mut Context<CleisApp>,
-    f: impl Fn(&mut CleisApp, &mut Window, &mut Context<CleisApp>) + 'static,
+    cx: &mut Context<SocleApp>,
+    f: impl Fn(&mut SocleApp, &mut Window, &mut Context<SocleApp>) + 'static,
 ) -> AnyElement {
     plain(el, cx)
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -213,7 +213,7 @@ pub(crate) fn act(
 }
 
 /// A greyed row with the reason in its tooltip.
-fn off(el: Stateful<Div>, why: &'static str, cx: &mut Context<CleisApp>) -> AnyElement {
+fn off(el: Stateful<Div>, why: &'static str, cx: &mut Context<SocleApp>) -> AnyElement {
     plain(el, cx)
         .opacity(0.45)
         .cursor_default()
@@ -249,7 +249,7 @@ pub fn open_menu_key(s: &mut Session) -> String {
     }
 }
 
-pub fn outside(s: &Session, cx: &mut Context<CleisApp>) -> Option<AnyElement> {
+pub fn outside(s: &Session, cx: &mut Context<SocleApp>) -> Option<AnyElement> {
     menu_open(s).then(|| {
         div()
             .id("menu-outside")
@@ -276,7 +276,7 @@ pub fn render(
     s: &Session,
     t: &Tokens,
     window: &Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<AnyElement> {
     let m = s.ctx.as_ref()?;
     let (main, sub) = match m.target {
@@ -500,7 +500,7 @@ fn contacts_void_menu(
     s: &Session,
     sub: Option<Sub>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> (Div, Option<(f32, Div)>) {
     let mut r = Rows::new(t);
     r.row(act(
@@ -622,7 +622,7 @@ fn space_menu(
     id: SpaceId,
     sub: Option<Sub>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Built> {
     let sp = s.spaces.iter().find(|x| x.id == id)?;
     let mut r = Rows::new(t);
@@ -689,7 +689,7 @@ fn space_menu(
 
 /// Mockup 48g: the icons a folder can take, the current one outlined; Default puts the folder
 /// icon back.
-fn icon_grid(sp: &cleis_store::SpaceInfo, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn icon_grid(sp: &cleis_store::SpaceInfo, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let id = sp.id;
     let current = crate::ui::folder_icon(sp.icon.as_deref());
     let mut grid = div()
@@ -748,7 +748,7 @@ fn contact_menu(
     id: ContactId,
     sub: Option<Sub>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Built> {
     let c = s.contacts.iter().find(|c| c.id == id)?;
     let mut r = Rows::new(t);
@@ -926,7 +926,7 @@ fn member_menu(
     id: MemberId,
     sub: Option<Sub>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Built> {
     use cleis_core::org::{SUPER_ADMIN, is_admin_role};
     let o = s.org.as_ref()?;
@@ -1111,7 +1111,7 @@ fn member_menu(
     Some((menu, subm))
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn open_ctx(
         &mut self,
         target: CtxTarget,

@@ -3,7 +3,7 @@
 //! the Addresses card where admins choose what the server gives.
 
 use super::org::{OrgMenu, org_mut};
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::org::OrgSession;
 use crate::theme::*;
@@ -18,7 +18,7 @@ const MENU: &str = "addresses";
 const ROW_H: f32 = 34.;
 
 /// Mockup 62a: "+N ▾" after the Address row's state, and its menu (62a2).
-pub fn more_chip(o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn more_chip(o: &OrgSession, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let others = o.m.others();
     if others.is_empty() {
         return None;
@@ -199,7 +199,7 @@ pub fn more_chip(o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Opti
 }
 
 /// Mockup 62b: the server's addresses, for its admins.
-pub fn card(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn card(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
     if !o.can(Perm::Admins) {
         return None;
@@ -327,7 +327,7 @@ pub fn demo_view() -> ServerAddresses {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Settings › Server open: the server's addresses asked once (admins).
     pub fn ensure_addresses(&mut self, cx: &mut Context<Self>) {
         let demo = self.demo;
@@ -430,7 +430,7 @@ impl CleisApp {
         let sub = cx.subscribe_in(
             &input,
             window,
-            |this: &mut CleisApp, input, ev, _, cx| match ev {
+            |this: &mut SocleApp, input, ev, _, cx| match ev {
                 InputEvent::PressEnter { .. } => {
                     let v = input.read(cx).value().trim().to_string();
                     if let Some(o) = org_mut(this) {

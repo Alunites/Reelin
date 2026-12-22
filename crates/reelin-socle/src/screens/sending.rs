@@ -5,7 +5,7 @@
 //! on 03/12/2026 (D-195); SMS has no card since the same day (`[sms]` still works).
 
 use super::org::org_mut;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -74,12 +74,12 @@ pub struct SendingUi {
 }
 
 impl SendingUi {
-    pub fn new(window: &mut Window, cx: &mut Context<CleisApp>) -> Self {
-        let line = |ph: &'static str, window: &mut Window, cx: &mut Context<CleisApp>| {
+    pub fn new(window: &mut Window, cx: &mut Context<SocleApp>) -> Self {
+        let line = |ph: &'static str, window: &mut Window, cx: &mut Context<SocleApp>| {
             let ph = tr(ph).to_owned();
             cx.new(|cx| InputState::new(window, cx).placeholder(ph))
         };
-        let secret = |ph: &'static str, window: &mut Window, cx: &mut Context<CleisApp>| {
+        let secret = |ph: &'static str, window: &mut Window, cx: &mut Context<SocleApp>| {
             let ph = tr(ph).to_owned();
             cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(ph))
         };
@@ -119,8 +119,8 @@ impl SendingUi {
     }
 
     /// The server's settings put in the boxes (never a secret: those stay empty, "kept").
-    fn apply(&mut self, v: &Sending, window: &mut Window, cx: &mut Context<CleisApp>) {
-        let set = |e: &Entity<InputState>, s: &str, w: &mut Window, cx: &mut Context<CleisApp>| {
+    fn apply(&mut self, v: &Sending, window: &mut Window, cx: &mut Context<SocleApp>) {
+        let set = |e: &Entity<InputState>, s: &str, w: &mut Window, cx: &mut Context<SocleApp>| {
             let s = s.to_owned();
             e.update(cx, |i, cx| i.set_value(s, w, cx));
         };
@@ -143,11 +143,11 @@ impl SendingUi {
     }
 }
 
-fn text(e: &Entity<InputState>, cx: &Context<CleisApp>) -> String {
+fn text(e: &Entity<InputState>, cx: &Context<SocleApp>) -> String {
     e.read(cx).value().trim().to_owned()
 }
 
-fn domains(e: &Entity<InputState>, cx: &Context<CleisApp>) -> Vec<String> {
+fn domains(e: &Entity<InputState>, cx: &Context<SocleApp>) -> Vec<String> {
     text(e, cx)
         .split([',', ' ', ';'])
         .filter(|d| !d.is_empty())
@@ -171,7 +171,7 @@ thread_local! {
     pub static DEMO_LOG: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Made when Settings › Server shows, then read from the server once (called while
     /// drawing, with the window).
     pub fn ensure_sending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -614,7 +614,7 @@ fn status(t: &Tokens, set: bool, tested: Option<i64>, off_label: &'static str) -
 
 /// The card: Sign-in methods (mockup 73d): Microsoft and Google, each Set up through a
 /// work account, and SMS.
-pub fn cards(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<gpui_kit::AnyElement> {
+pub fn cards(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Vec<gpui_kit::AnyElement> {
     let Some(o) = s.org.as_ref() else {
         return vec![];
     };
@@ -710,7 +710,7 @@ pub fn cards(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Vec<gpui_ki
 /// The provider's dialog (mockup 73d): a work account's sign-in through Cleis' registration,
 /// Advanced (its details), then for Microsoft the shared mailbox — Calendars → Team Planning,
 /// Contacts → Organization contacts.
-pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
+pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
     let ui = o.ui.sending.as_ref()?;
     let which = ui.dialog?;
     let view = ui.view.clone().unwrap_or_default();
@@ -918,7 +918,7 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                     )),
             )
             .child(Input::new(&ui.shared).id("signin-shared"));
-        let seg = |prefix: &'static str, write: bool, cx: &mut Context<CleisApp>| {
+        let seg = |prefix: &'static str, write: bool, cx: &mut Context<SocleApp>| {
             let mut sb = super::commun::SegBox::new(prefix);
             for (k, label, on) in [("ro", "Read only", !write), ("rw", "Read and write", write)] {
                 let to = k == "rw";
@@ -950,7 +950,7 @@ pub fn dialog(o: &crate::org::OrgSession, t: &Tokens, cx: &mut Context<CleisApp>
                       label: &'static str,
                       info: &'static str,
                       write: bool,
-                      cx: &mut Context<CleisApp>| {
+                      cx: &mut Context<SocleApp>| {
             div()
                 .flex()
                 .items_center()
@@ -1098,7 +1098,7 @@ pub fn version_row(
     o: &crate::org::OrgSession,
     latest: &str,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     let ui = o.ui.sending.as_ref()?;
     let v = ui.server_version.clone()?;
@@ -1113,7 +1113,7 @@ pub fn version_row(
                 .child(v.clone()),
         );
     // 08/12/2026 (user's request): a click on the state opens the update's panel again.
-    let reopen = |el: gpui_kit::Stateful<Div>, cx: &mut Context<CleisApp>| {
+    let reopen = |el: gpui_kit::Stateful<Div>, cx: &mut Context<SocleApp>| {
         el.cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.open_update_panel(cx)))
     };
@@ -1243,7 +1243,7 @@ pub fn update_dialog(
     o: &crate::org::OrgSession,
     latest: &str,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     let ui = o.ui.sending.as_ref()?;
     if !ui.confirm_update {
@@ -1305,7 +1305,7 @@ pub fn update_dialog(
     )
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Asks the server to update itself, then follows it until it answers with the version.
     /// Versions de Seamline lues sur GitHub (pré-versions comprises ; un substitut dans la
     /// démonstration et les essais) ; une plus récente est proposée par Update.
@@ -1543,7 +1543,7 @@ impl CleisApp {
 pub fn update_panel(
     s: &Session,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<gpui_kit::AnyElement> {
     let o = s.org.as_ref()?;
     let ui = o.ui.sending.as_ref()?;

@@ -6,7 +6,7 @@
 
 use super::billing::*;
 use super::contacts::side_item;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::VersCleis;
 use crate::catalogue::{self as k, ARCHIVES, Catalogue, DossierCat};
@@ -24,7 +24,7 @@ pub fn a_valider_case(
     key: String,
     el: gpui_kit::AnyElement,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let attente = en_attente(s, &key, cx);
     let k1 = key.clone();
@@ -122,7 +122,7 @@ fn apercu_prix(
     key: &str,
     cout: Option<i64>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let cur = b::settings(s).currency;
     let tape = s
@@ -189,7 +189,7 @@ fn cout_selon(
     a: &Activity,
     f: &crate::catalogue::Fiche,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     let costs = b::costs(s).filter(|_| b::sees_costs(s))?;
     let gens: Vec<_> = costs
@@ -215,7 +215,7 @@ fn cout_selon(
                  detail: String,
                  cout: Option<i64>,
                  on: bool,
-                 cx: &mut Context<CleisApp>| {
+                 cx: &mut Context<SocleApp>| {
         let mg = k::marge(prix, cout);
         let qui = (!id.is_empty()).then_some(id.clone());
         div()
@@ -330,7 +330,7 @@ fn cout_selon(
     )
 }
 
-fn en_attente_app(app: &mut CleisApp, key: &str, cx: &gpui_kit::App) -> bool {
+fn en_attente_app(app: &mut SocleApp, key: &str, cx: &gpui_kit::App) -> bool {
     app.session().is_some_and(|s| en_attente(s, key, cx))
 }
 
@@ -340,7 +340,7 @@ pub(crate) fn menu_dossier(
     i: usize,
     r: &mut super::ctx::Rows<'_>,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<()> {
     use super::ctx::{act, item};
     if !b::is_admin(s) {
@@ -526,7 +526,7 @@ impl gpui_kit::Render for FantomeActivites {
 }
 
 /// La colonne de la sous-page : retour, catalogue, réglages de facturation.
-pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div> {
+pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div> {
     let v = s.billing.ui.view;
     let choix = s.billing.ui.cat_choix.clone();
     let r = b::rates(s);
@@ -536,10 +536,10 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<
     let total = r.activities.iter().filter(|a| !c.archivee(&a.id)).count();
     let archivees = r.activities.iter().filter(|a| c.archivee(&a.id)).count();
     let choisir = |ch: Option<String>| {
-        move |this: &mut CleisApp,
+        move |this: &mut SocleApp,
               _: &gpui_kit::ClickEvent,
               window: &mut Window,
-              cx: &mut Context<CleisApp>| {
+              cx: &mut Context<SocleApp>| {
             this.bill_focus(window, cx);
             if let Some(s) = this.session() {
                 s.billing.ui.cat_choix = ch.clone();
@@ -885,7 +885,7 @@ fn unite(u: Unit) -> &'static str {
 }
 
 /// La page du catalogue.
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.billing.ui;
     let cur = b::settings(s).currency;
     let admin = b::is_admin(s);
@@ -1476,7 +1476,7 @@ fn menu_dossiers(
     c: &Catalogue,
     fiche: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::AnyElement {
     let mut m = menu_box(t)
         .id("cat-menu-dossiers")
@@ -1519,7 +1519,7 @@ fn menu_dossiers(
 }
 
 /// Hausse ou baisse des prix de la sélection.
-fn menu_prix(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::AnyElement {
+fn menu_prix(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> gpui_kit::AnyElement {
     let mut rapides = div().flex().flex_wrap().gap(px(6.));
     for p in [-10i64, -5, 2, 3, 5, 10] {
         rapides = rapides.child(
@@ -1595,7 +1595,7 @@ fn panneau(
     a: &Activity,
     c: &Catalogue,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Stateful<Div> {
     let cur = b::settings(s).currency;
     let admin = b::is_admin(s);
@@ -1613,7 +1613,7 @@ fn panneau(
                  v: String,
                  ph: &'static str,
                  droite: bool,
-                 cx: &mut Context<CleisApp>| {
+                 cx: &mut Context<SocleApp>| {
         div()
             .w_full()
             .flex()
@@ -2124,7 +2124,7 @@ fn panneau(
         })
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn cat_nouvelle_activite(&mut self, cx: &mut Context<Self>) {
         let id = uid();
         let id2 = id.clone();
@@ -2373,7 +2373,7 @@ impl CleisApp {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Renommer un dossier dans la colonne de gauche (clic droit).
     pub fn cat_renommer(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some(s) = self.session() {
@@ -2413,7 +2413,7 @@ impl CleisApp {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Retire une activité jamais employée (et sa fiche), en une seule action annulable.
     pub fn cat_supprimer(&mut self, id: String, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| {

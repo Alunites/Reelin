@@ -9,7 +9,7 @@ use crate::entreprise::Lieu;
 use cleis_core::org::AccessWith;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Window};
-use reelin_socle::app::{CleisApp, Phase, Tab};
+use reelin_socle::app::{Phase, SocleApp, Tab};
 use reelin_socle::hors_disque::{Etape, HorsDisque};
 use std::path::PathBuf;
 
@@ -33,7 +33,7 @@ pub enum Etat {
 }
 
 /// L'état de la connexion de l'entreprise ouverte dans `cleis`.
-pub fn etat(lieu: Lieu, cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Etat {
+pub fn etat(lieu: Lieu, cleis: &Entity<SocleApp>, cx: &gpui_kit::App) -> Etat {
     if lieu == Lieu::Essai {
         return Etat::BacASable;
     }
@@ -79,7 +79,7 @@ pub fn partie(o: Onglet) -> &'static str {
 
 /// Si l'onglet `o` est fermé maintenant par la règle de l'organisation. Avant toute lecture du
 /// serveur, tout est fermé derrière la carte.
-pub fn verrouille(cleis: &Entity<CleisApp>, o: Onglet, cx: &gpui_kit::App) -> bool {
+pub fn verrouille(cleis: &Entity<SocleApp>, o: Onglet, cx: &gpui_kit::App) -> bool {
     let Phase::Main(s) = &cleis.read(cx).phase else {
         return false;
     };
@@ -93,7 +93,7 @@ pub fn verrouille(cleis: &Entity<CleisApp>, o: Onglet, cx: &gpui_kit::App) -> bo
 }
 
 /// Les onglets fermés en ce moment (pour le texte de la carte).
-pub fn onglets_verrouilles(cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Vec<Onglet> {
+pub fn onglets_verrouilles(cleis: &Entity<SocleApp>, cx: &gpui_kit::App) -> Vec<Onglet> {
     Onglet::TOUS
         .into_iter()
         .filter(|o| verrouille(cleis, *o, cx))
@@ -101,7 +101,7 @@ pub fn onglets_verrouilles(cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Vec<
 }
 
 /// Comment le code est demandé (PIN, mot de passe, Touch ID ou Windows Hello).
-pub fn demande(cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Option<AccessWith> {
+pub fn demande(cleis: &Entity<SocleApp>, cx: &gpui_kit::App) -> Option<AccessWith> {
     let Phase::Main(s) = &cleis.read(cx).phase else {
         return None;
     };
@@ -109,7 +109,7 @@ pub fn demande(cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Option<AccessWit
 }
 
 /// Le passage de ce poste sur le serveur, tant que sa carte est à montrer.
-pub fn passage(cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Option<HorsDisque> {
+pub fn passage(cleis: &Entity<SocleApp>, cx: &gpui_kit::App) -> Option<HorsDisque> {
     let Phase::Main(s) = &cleis.read(cx).phase else {
         return None;
     };
@@ -117,7 +117,7 @@ pub fn passage(cleis: &Entity<CleisApp>, cx: &gpui_kit::App) -> Option<HorsDisqu
 }
 
 /// Ferme la carte du passage (le passage, lui, continue s'il n'est pas fini).
-pub fn fermer_passage(cleis: &Entity<CleisApp>, cx: &mut gpui_kit::App) {
+pub fn fermer_passage(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) {
     cleis.update(cx, |a, cx| {
         if let Some(h) = a.session().and_then(|s| s.hors_disque.as_mut()) {
             h.ferme = true;
@@ -132,7 +132,7 @@ pub fn passage_fini(h: &HorsDisque) -> bool {
 }
 
 /// Relance tout de suite la connexion au serveur.
-pub fn reessayer(cleis: &Entity<CleisApp>, cx: &mut gpui_kit::App) {
+pub fn reessayer(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) {
     cleis.update(cx, |a, cx| {
         if let Some(o) = a.session().and_then(|s| s.org.as_mut()) {
             o.busy = false;
@@ -145,7 +145,7 @@ pub fn reessayer(cleis: &Entity<CleisApp>, cx: &mut gpui_kit::App) {
 /// La carte du code de l'organisation (celle du socle : PIN, mot de passe, Touch ID ou Windows
 /// Hello), pour un onglet verrouillé ; ses cases sont faites ici, au dessin.
 pub fn carte_code(
-    cleis: &Entity<CleisApp>,
+    cleis: &Entity<SocleApp>,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> Option<AnyElement> {
@@ -165,7 +165,7 @@ pub fn carte_code(
 }
 
 /// Plus d'onglet verrouillé : la carte ne nomme plus l'organisation.
-pub fn oublier_carte(cleis: &Entity<CleisApp>, cx: &mut gpui_kit::App) {
+pub fn oublier_carte(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) {
     cleis.update(cx, |app, _| {
         if let Some(s) = app.session()
             && s.org_card.is_some()
@@ -191,7 +191,7 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
     forced: Option<reelin_socle::theme::Mode>,
     window: &mut Window,
     cx: &mut Context<V>,
-) -> anyhow::Result<Entity<CleisApp>> {
+) -> anyhow::Result<Entity<SocleApp>> {
     let path = chemin(demo);
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
@@ -212,7 +212,7 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
     let vault = cleis_store::LockedVault::open(&path)?.unlock(reelin_socle::demo::PASSWORD)?;
     let p = path.clone();
     let app = cx.new(|cx| {
-        let mut app = CleisApp::new(p, forced, window, cx);
+        let mut app = SocleApp::new(p, forced, window, cx);
         // Comme la démonstration de Cleis : ni raccourcis du système, ni mise à jour.
         app.demo = true;
         app.nom_reel = !demo;
@@ -290,14 +290,14 @@ pub fn ouvrir_entreprise<V: 'static>(
     forced: Option<reelin_socle::theme::Mode>,
     window: &mut Window,
     cx: &mut Context<V>,
-) -> anyhow::Result<Entity<CleisApp>> {
+) -> anyhow::Result<Entity<SocleApp>> {
     let path = crate::entreprise::chemin_reel();
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
     let existe = path.exists();
     let app = cx.new(|cx| {
-        let mut app = CleisApp::new(path, forced, window, cx);
+        let mut app = SocleApp::new(path, forced, window, cx);
         app.embedded = true;
         app.nom_reel = true;
         app.no_shortcuts = true;
@@ -329,7 +329,7 @@ pub fn ouvrir_entreprise<V: 'static>(
 
 /// À l'ouverture du vrai coffre : l'anglais des préférences de Cleis remplacé par le français,
 /// le violet de la charte tant qu'aucune couleur n'est choisie, l'onglet de la facturation.
-pub fn apres_ouverture(app: &mut CleisApp, cx: &mut Context<CleisApp>) {
+pub fn apres_ouverture(app: &mut SocleApp, cx: &mut Context<SocleApp>) {
     reelin_socle::i18n::set_language("fr");
     if let Some(s) = app.session() {
         s.prefs.language = "fr".into();
@@ -350,7 +350,7 @@ pub fn apres_ouverture(app: &mut CleisApp, cx: &mut Context<CleisApp>) {
 /// Les dialogues de la session (clé de récupération, organisation, dossiers, PIN), posés par
 /// Reelin au-dessus de sa scène (D-55).
 pub fn dialogues(
-    cleis: &Entity<CleisApp>,
+    cleis: &Entity<SocleApp>,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> Vec<AnyElement> {
@@ -365,7 +365,7 @@ pub fn dialogues(
 
 /// Le voyant de connexion au serveur de Cleis (vert : synchronisé, orange : serveur non joint,
 /// gris : connexion en cours ; un clic relance la synchronisation), pour la barre de Reelin.
-pub fn voyant(cleis: &Entity<CleisApp>, cx: &mut gpui_kit::App) -> Option<AnyElement> {
+pub fn voyant(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) -> Option<AnyElement> {
     cleis.update(cx, |app, cx| {
         let t = app.tokens(cx).clone();
         let s = app.session()?;

@@ -93,9 +93,9 @@ pub fn ecrire_fiches(
 /// Enregistre ce qui a changé dans la session de Cleis : fiches de Reelin, contacts, et le
 /// passage des nouveaux clients au dossier partagé.
 pub fn ecrire(
-    app: &mut reelin_socle::app::CleisApp,
+    app: &mut reelin_socle::app::SocleApp,
     base: &mut Base,
-    cx: &mut gpui_kit::Context<reelin_socle::app::CleisApp>,
+    cx: &mut gpui_kit::Context<reelin_socle::app::SocleApp>,
 ) -> anyhow::Result<usize> {
     if base.a_ecrire.is_empty() {
         return Ok(0);

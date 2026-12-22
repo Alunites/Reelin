@@ -3,7 +3,7 @@
 //! shown live while it changes and saved with "Use"; Escape or a click elsewhere puts the saved
 //! one back.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -208,12 +208,12 @@ pub fn in_palette(hex: &str) -> bool {
 }
 
 /// The popup below the swatches.
-pub fn render(w: &Wheel, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+pub fn render(w: &Wheel, t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
     popup_below(panel(w, t, cx), px(30.))
 }
 
 /// The wheel, its brightness, its field and "Use".
-fn panel(w: &Wheel, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+fn panel(w: &Wheel, t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
     use gpui_kit::{linear_color_stop, linear_gradient};
     let c = w.rgba();
     let full = hsv_to_rgb(w.h, w.s, 1.);
@@ -360,7 +360,7 @@ fn panel(w: &Wheel, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement 
     menu_in("wheel-in", div().child(body))
 }
 
-impl CleisApp {
+impl SocleApp {
     /// The last swatch clicked: the wheel opens on the current accent (or closes).
     /// Mockup 73b: the wheel for the background's hue.
     pub fn toggle_background_wheel(&mut self, cx: &mut Context<Self>) {

@@ -1,7 +1,7 @@
 //! Dates (mockup 35g): typed in their box, or picked in a calendar opened from it, with one month
 //! or one year from today and Clear.
 
-use crate::app::{CleisApp, Phase, Session};
+use crate::app::{Phase, Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -94,7 +94,7 @@ pub fn open_button(
     id: impl Into<SharedString>,
     target: CalTarget,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::AnyElement {
     let id: SharedString = id.into();
     div()
@@ -121,7 +121,7 @@ pub fn render(
     s: &Session,
     cal: &Calendar,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::Stateful<Div> {
     let text = text_of(s, &cal.target, cx);
     let birthday = cal.target == CalTarget::Birthday;
@@ -133,7 +133,7 @@ pub fn render(
     let days = (next - first).num_days() as u32;
     let lead = first.weekday().num_days_from_monday();
     let nav =
-        |id: &'static str, label: &'static str, rot: f32, step: i32, cx: &mut Context<CleisApp>| {
+        |id: &'static str, label: &'static str, rot: f32, step: i32, cx: &mut Context<SocleApp>| {
             div()
                 .id(id)
                 .size(px(24.))
@@ -228,7 +228,7 @@ pub fn render(
                 label: &'static str,
                 hint: &'static str,
                 date: Option<NaiveDate>,
-                cx: &mut Context<CleisApp>| {
+                cx: &mut Context<SocleApp>| {
         button(id, t, BtnKind::Ghost, true)
             .child(tr(label))
             .when(!hint.is_empty(), |d| d.tooltip(tip(tr(hint))))
@@ -328,7 +328,7 @@ pub fn popup<E: gpui_kit::Styled + IntoElement + 'static>(
     crate::ui::popup_below(crate::ui::drop_in(cal), box_h)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Opens the calendar of a date box on the month of its date (or this month), or closes it.
     pub fn toggle_calendar(&mut self, target: CalTarget, cx: &mut Context<Self>) {
         let Phase::Main(s) = &mut self.phase else {

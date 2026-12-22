@@ -2,7 +2,7 @@
 //! box written after a short pause, on Enter or when it loses the focus; refused values keep a
 //! red border and their message.
 
-use crate::app::{CleisApp, Phase, Tab};
+use crate::app::{Phase, SocleApp, Tab};
 use crate::i18n::tr;
 use cleis_core::ContactId;
 use cleis_core::contact_edit::{self, Applied, Field, List};
@@ -46,7 +46,7 @@ fn placeholder(f: Field) -> &'static str {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// The contact shown in the inspector: the selection, or the first one listed.
     pub fn shown_contact(&self) -> Option<ContactId> {
         let Phase::Main(s) = &self.phase else {

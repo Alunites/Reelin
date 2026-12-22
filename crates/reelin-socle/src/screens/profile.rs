@@ -1,7 +1,7 @@
 //! The profile's picture and a member's (D-101): the photo or the initials; a member's photo
 //! chosen by an admin.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -55,7 +55,7 @@ pub fn member(t: &Tokens, m: &MemberView, size: f32) -> Div {
     person(t, &crate::org::initials(&m.name), m.photo.as_deref(), size)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// 07/12/2026: an administrator's photo for a member (a picture file, centred square,
     /// 96 px), sent to the organization at once.
     pub fn pick_member_photo(&mut self, member: cleis_core::MemberId, cx: &mut Context<Self>) {

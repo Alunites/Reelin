@@ -11,12 +11,12 @@ use gpui_kit::{
 use reelin_app::app::Onglet;
 use reelin_app::connexion::{self, Etat};
 use reelin_app::entreprise::Lieu;
-use reelin_socle::app::{CleisApp, Phase};
+use reelin_socle::app::{Phase, SocleApp};
 use std::path::{Path, PathBuf};
 
 const MOT_DE_PASSE: &str = "correct horse battery staple";
 
-fn ouvrir(cx: &mut TestAppContext, chemin: &Path) -> (WindowHandle<Root>, Entity<CleisApp>) {
+fn ouvrir(cx: &mut TestAppContext, chemin: &Path) -> (WindowHandle<Root>, Entity<SocleApp>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -31,7 +31,7 @@ fn ouvrir(cx: &mut TestAppContext, chemin: &Path) -> (WindowHandle<Root>, Entity
         let chemin = chemin.to_owned();
         let (w, app) = gpui_kit::open_window(opts, cx, move |window, cx| {
             cx.new(|cx| {
-                let mut a = CleisApp::new(chemin, None, window, cx);
+                let mut a = SocleApp::new(chemin, None, window, cx);
                 a.no_shortcuts = true;
                 a
             })
@@ -70,7 +70,7 @@ fn serveur(dir: PathBuf) -> (String, String, tokio::sync::oneshot::Sender<()>) {
     (rx.recv().unwrap(), code, stop)
 }
 
-fn synchroniser(cx: &mut TestAppContext, app: &Entity<CleisApp>) {
+fn synchroniser(cx: &mut TestAppContext, app: &Entity<SocleApp>) {
     for _ in 0..8 {
         app.update(cx, |a, cx| a.org_sync(None, cx));
         cx.run_until_parked();
@@ -79,7 +79,7 @@ fn synchroniser(cx: &mut TestAppContext, app: &Entity<CleisApp>) {
 fn premier_lancement(
     cx: &mut TestAppContext,
     h: WindowHandle<Root>,
-    app: &Entity<CleisApp>,
+    app: &Entity<SocleApp>,
     addr: &str,
     code: &str,
 ) {
@@ -119,7 +119,7 @@ fn premier_lancement(
     });
     cx.run_until_parked();
 }
-fn unlock(cx: &mut TestAppContext, h: WindowHandle<Root>, app: &Entity<CleisApp>) {
+fn unlock(cx: &mut TestAppContext, h: WindowHandle<Root>, app: &Entity<SocleApp>) {
     agir(cx, h, |w, cx| {
         w.click("master-password", cx);
         w.input(MOT_DE_PASSE, cx);
@@ -136,11 +136,11 @@ fn unlock(cx: &mut TestAppContext, h: WindowHandle<Root>, app: &Entity<CleisApp>
     panic!("coffre resté fermé");
 }
 
-fn etat(cx: &mut TestAppContext, app: &Entity<CleisApp>) -> Etat {
+fn etat(cx: &mut TestAppContext, app: &Entity<SocleApp>) -> Etat {
     cx.read(|cx| connexion::etat(Lieu::Reel, app, cx))
 }
 
-fn fermes(cx: &mut TestAppContext, app: &Entity<CleisApp>) -> Vec<Onglet> {
+fn fermes(cx: &mut TestAppContext, app: &Entity<SocleApp>) -> Vec<Onglet> {
     cx.read(|cx| connexion::onglets_verrouilles(app, cx))
 }
 

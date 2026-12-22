@@ -2,7 +2,7 @@
 //! Un dossier de Reelin est un projet de la facturation (une ligne de la table des projets),
 //! avec son numéro, son client et ses personnes.
 
-use crate::app::CleisApp;
+use crate::app::SocleApp;
 use crate::i18n::tr;
 use cleis_core::contact::{Contact, ContactKind};
 use cleis_core::library::Cell;
@@ -19,7 +19,7 @@ pub struct Client {
 }
 
 /// Les sociétés et personnes que la facturation connaît, les clients d'abord.
-pub fn clients(app: &mut CleisApp) -> Vec<Client> {
+pub fn clients(app: &mut SocleApp) -> Vec<Client> {
     let Some(s) = app.session() else {
         return vec![];
     };
@@ -42,7 +42,7 @@ pub fn clients(app: &mut CleisApp) -> Vec<Client> {
     v
 }
 
-impl CleisApp {
+impl SocleApp {
     /// La fiche d'une société par son nom, créée si elle n'existe pas (une société de la
     /// prospection devient cliente).
     pub fn reelin_client(&mut self, nom: &str) -> Option<ContactId> {
@@ -112,7 +112,7 @@ impl CleisApp {
 }
 
 /// Le plus haut numéro de dossier déjà donné dans la facturation.
-pub fn plus_haut_numero(app: &mut CleisApp) -> Option<u32> {
+pub fn plus_haut_numero(app: &mut SocleApp) -> Option<u32> {
     let s = app.session()?;
     crate::billing::projects(s)
         .iter()
@@ -134,7 +134,7 @@ pub const APP: &str = "reelin";
 /// L'espace des fiches de Reelin (pistes, marques, dossiers, réglages…) dans une organisation.
 pub const ESPACE_FICHES: &str = "Reelin";
 
-impl CleisApp {
+impl SocleApp {
     /// Vrai coffre membre d'une organisation (pas le bac à sable, dont l'organisation est
     /// inventée en mémoire).
     pub fn reelin_en_organisation(&mut self) -> bool {
@@ -253,7 +253,7 @@ impl CleisApp {
         &mut self,
         nom: &str,
         plancher: i64,
-        fait: impl FnOnce(&mut CleisApp, Result<i64, String>, &mut Context<Self>) + 'static,
+        fait: impl FnOnce(&mut SocleApp, Result<i64, String>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.reelin_en_organisation() || self.org_conn().is_none() {
@@ -280,7 +280,7 @@ impl CleisApp {
         &mut self,
         tirage: reelin_core::numerotation::Tirage,
         local: String,
-        fait: impl FnOnce(&mut CleisApp, String, &mut Context<Self>) + 'static,
+        fait: impl FnOnce(&mut SocleApp, String, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         if !self.reelin_en_organisation() || self.org_conn().is_none() {

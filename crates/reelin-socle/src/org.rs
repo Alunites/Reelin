@@ -5,9 +5,9 @@
 //! "remembered device" token and the last contact stay on this computer (`<vault>.org.json`).
 //!
 //! Network calls run off the interface thread ([`Conn`], blocking); what they bring back is
-//! applied to the vault on the interface thread ([`CleisApp::org_done`]).
+//! applied to the vault on the interface thread ([`SocleApp::org_done`]).
 
-use crate::app::{CleisApp, Phase, Session};
+use crate::app::{Phase, Session, SocleApp};
 use crate::i18n::tr;
 use cleis_core::org::*;
 use cleis_core::{MemberId, SpaceId};
@@ -918,7 +918,7 @@ pub fn initials(name: &str) -> String {
     s
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Loads the memberships when the vault opens (D-69: several organizations). Sessions already
     /// open are kept; `active` becomes the one shown.
     pub fn load_org(&mut self, cx: &mut Context<Self>) {
@@ -1784,7 +1784,7 @@ impl CleisApp {
         &mut self,
         path: &'static str,
         req: Q,
-        then: impl FnOnce(&mut CleisApp, Result<R, String>, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut SocleApp, Result<R, String>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) where
         Q: Serialize + Send + 'static,
@@ -3494,7 +3494,7 @@ fn apply_state(s: &mut Session, st: State, changes: &Changes) {
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// The password or PIN typed, or Windows Hello asked (mockups 36h, 42g, 42h). A server
     /// checks the password or PIN at the next sign-in; a shared folder's is checked here, and
     /// Windows Hello by this computer.
@@ -3699,7 +3699,7 @@ pub fn logo_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Server › Logo (D-98): set, or taken away.
     pub fn org_set_logo(&mut self, png: Option<Vec<u8>>, cx: &mut Context<Self>) {
         let shown = png.as_ref().map(|b| data_encoding::BASE64.encode(b));

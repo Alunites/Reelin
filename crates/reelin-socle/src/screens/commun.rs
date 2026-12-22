@@ -2,7 +2,7 @@
 //! le jour, une date courte, les boutons d'un choix, une ligne de détail ; et de la colonne du
 //! coffre et du lecteur : l'ordre des espaces, l'icône qui replie, la croix, les barres glissées.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -111,7 +111,7 @@ pub fn fold_icon(
     folded: bool,
     active: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     let _ = (ico, active);
     let k = key.to_owned();

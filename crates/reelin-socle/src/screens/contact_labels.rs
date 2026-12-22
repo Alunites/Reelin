@@ -2,7 +2,7 @@
 //! labels of the Vault and the Choice options of the Library are. A label is a word kept on
 //! each contact; its colour is a preference (`contact_label_colors`), its name's own when none.
 
-use crate::app::{CleisApp, Confirm, ConfirmAction, Session};
+use crate::app::{Confirm, ConfirmAction, Session, SocleApp};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -159,7 +159,7 @@ pub fn rename_row(input: &gpui_kit::Entity<InputState>, t: &Tokens, dot: Hsla) -
 
 /// The right-click menu of a label (mockup 71c): Rename, the colours, Show only, Select its
 /// contacts, Delete.
-pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_kit::Div> {
+pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<gpui_kit::Div> {
     use super::ctx::{Rows, act, item, plain};
     let l = s.contacts_ui.label_aim.clone()?;
     let n = s.contacts.iter().filter(|c| has(c, &l)).count();
@@ -267,7 +267,7 @@ pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_
     Some(r.menu)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// A label's menu, under the pointer (a right-click on it, or its "…").
     pub fn open_label_menu(
         &mut self,
@@ -524,7 +524,7 @@ impl CleisApp {
 pub fn label_row_events(
     el: gpui_kit::Stateful<gpui_kit::Div>,
     l: &str,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let (l1, l2) = (l.to_owned(), l.to_owned());
     el.on_mouse_down(

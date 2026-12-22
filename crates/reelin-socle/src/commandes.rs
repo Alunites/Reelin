@@ -3,7 +3,7 @@
 //! pour un dossier ; elle est rapprochée ensuite de sa facture d'achat. Sorte `r.order`, rangée
 //! dans l'espace Facturation, comme les devis et les achats.
 
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
 use cleis_core::PageId;
@@ -82,7 +82,7 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
     ecrire(s, c)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Une commande neuve pour le dossier, puis `fait` avec son identifiant. Dans une
     /// organisation, le numéro vient du compteur du serveur (D-57, A6) : la commande est écrite
     /// quand il arrive. Une erreur s'affiche.
@@ -90,7 +90,7 @@ impl CleisApp {
         &mut self,
         projet: PageId,
         cx: &mut Context<Self>,
-        fait: impl FnOnce(&mut CleisApp, String, &mut Context<Self>) + 'static,
+        fait: impl FnOnce(&mut SocleApp, String, &mut Context<Self>) + 'static,
     ) {
         let Some(s) = self.session() else {
             return;

@@ -6,7 +6,7 @@
 //! l'import entier s'annule par Ctrl+Z. Export : JSON complet, ou Excel ou CSV à plat.
 
 use super::billing::*;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::VersCleis;
 use crate::catalogue::{self as k, Catalogue};
@@ -79,7 +79,7 @@ fn choix(s: &Session) -> Choix {
     }
 }
 
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let e = &s.billing.ui.cat_echange;
     let export = e.exporter;
     let onglet = |id: &'static str, nom: &'static str, on: bool, exp: bool| {
@@ -174,7 +174,7 @@ fn coche(
         .child(texte.into())
 }
 
-fn page_export(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn page_export(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let e = &s.billing.ui.cat_echange;
     let r = b::rates(s);
     let c = k::catalogue(s);
@@ -190,7 +190,7 @@ fn page_export(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
                         titre: &'static str,
                         texte: &'static str,
                         note: &'static str,
-                        cx: &mut Context<CleisApp>| {
+                        cx: &mut Context<SocleApp>| {
         let on = e.format == f || f == Format::Excel && e.format == Format::Csv;
         div()
             .id(id)
@@ -385,7 +385,7 @@ fn page_export(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         )
 }
 
-fn page_import(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn page_import(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let e = &s.billing.ui.cat_echange;
     let cur = b::settings(s).currency;
     let money = |v: Option<i64>| v.map(|x| b::exact(x, &cur)).unwrap_or_else(|| "—".into());
@@ -807,7 +807,7 @@ fn page_import(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
         .child(pied)
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Change l'état de l'écran « Importer, exporter ».
     pub fn cat_echange_maj(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut EchangeUi)) {
         if let Some(s) = self.session() {

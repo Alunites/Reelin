@@ -3,7 +3,7 @@
 //! `bill_projects.rs`, quotes, invoices and purchases (70c-70e) in `bill_docs.rs`, Rates & costs
 //! (70i), Settings › Billing (70h) and a contact's Billing tab (70g) in `bill_rates.rs`.
 
-use crate::app::{CleisApp, Session, Tab};
+use crate::app::{Session, SocleApp, Tab};
 use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
@@ -435,7 +435,7 @@ pub fn bare_box(
     }
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Makes the boxes the last render asked for, and fills those whose record changed.
     pub fn ensure_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
@@ -1161,7 +1161,7 @@ pub fn head_row_tri(
     t: &Tokens,
     cols: &[(&'static str, Col, &str)],
     tri: (&'static str, bool),
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let mut r = div()
         .h(px(32.))
@@ -1305,7 +1305,7 @@ pub fn select(
     t: &Tokens,
     label: String,
     f: Field,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     select_as(id, s, t, label, f, false, cx)
 }
@@ -1317,7 +1317,7 @@ pub fn select_bare(
     t: &Tokens,
     label: String,
     f: Field,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     select_as(id, s, t, label, f, true, cx)
 }
@@ -1329,7 +1329,7 @@ fn select_as(
     label: String,
     f: Field,
     bare: bool,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     let id: SharedString = id.into();
     let open = s.billing.ui.menu == Some(Menu::Pick(f));
@@ -1682,7 +1682,7 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
 }
 
 /// The menu of a list, under its button.
-pub fn pick_menu(s: &Session, f: Field, t: &Tokens, cx: &mut Context<CleisApp>) -> AnyElement {
+pub fn pick_menu(s: &Session, f: Field, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let mut m = menu_box(t)
         .id("bill-pick")
         .min_w(px(220.))
@@ -1711,7 +1711,7 @@ pub fn pick_menu(s: &Session, f: Field, t: &Tokens, cx: &mut Context<CleisApp>) 
     popup_below_left(drop_in(m.test_support()), CONTROL_MD).into_any_element()
 }
 
-impl CleisApp {
+impl SocleApp {
     /// A choice made in a list.
     pub fn bill_choose(
         &mut self,
@@ -1943,7 +1943,7 @@ impl CleisApp {
 // ------------------------------------------------------------------ the tab
 
 /// The Billing tab: sidebar, the view, the status bar.
-pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>) -> Div {
     let _ = window;
     let ui = &s.billing.ui;
     let center: AnyElement = if b::space(s).is_none() {
@@ -2114,7 +2114,7 @@ fn crumb(s: &Session) -> String {
     }
 }
 
-fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div> {
+fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div> {
     // Reelin (D-41) : Ventes et Achats passent ici. Dossiers par étape, puis le côté client et
     // le côté fournisseurs (droit Facturation : administrateurs pour l'instant).
     use super::contacts::side_item;
@@ -2159,10 +2159,10 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
         b::purchases(s).into_iter().filter(|p| f(p)).count()
     };
     let go = |view: View, l: Liste, bt: Option<Bought>| {
-        move |this: &mut CleisApp,
+        move |this: &mut SocleApp,
               _: &gpui_kit::ClickEvent,
               window: &mut Window,
-              cx: &mut Context<CleisApp>| {
+              cx: &mut Context<SocleApp>| {
             this.bill_focus(window, cx);
             if let Some(s) = this.session() {
                 s.billing.ui.liste = l;
@@ -2182,7 +2182,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
                 view: View,
                 l: Liste,
                 bt: Option<Bought>,
-                cx: &mut Context<CleisApp>| {
+                cx: &mut Context<SocleApp>| {
         side_item(id, t, Some(ico), crate::i18n::tr_owned(label), n, on)
             .on_click(cx.listener(go(view, l, bt)))
             .test_support()
@@ -2643,7 +2643,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Stateful<Div>
 }
 
 /// A member of the organization outside the Billing space: what to do (an admin can make it).
-fn no_access(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn no_access(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let can_make = b::is_admin(s) && b::known_space(s).is_none();
     div().flex_1().flex().items_center().justify_center().child(
         card(t)
@@ -2689,7 +2689,7 @@ pub fn toolbar(
     t: &Tokens,
     left: impl IntoElement,
     right: impl IntoElement,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     div()
         .h(px(48.))
@@ -2717,7 +2717,7 @@ pub fn bouton_creer(
     id: &'static str,
     label: &str,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     button(id, t, BtnKind::Primary, false)
         .child(icon("plus", 14., t.primary_ink))
@@ -2735,7 +2735,7 @@ pub fn title(t: &Tokens, text: &str) -> Div {
 }
 
 /// The period chosen (70a, 70j).
-pub fn period_seg(s: &Session, t: &Tokens, all: &[Period], cx: &mut Context<CleisApp>) -> Div {
+pub fn period_seg(s: &Session, t: &Tokens, all: &[Period], cx: &mut Context<SocleApp>) -> Div {
     let cur = s.billing.ui.period;
     let sel = all.iter().position(|p| *p == cur).unwrap_or(0);
     div().flex().child(crate::ui::slide_seg(
@@ -2771,7 +2771,7 @@ pub fn search(
     key: &'static str,
     ph: &'static str,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> AnyElement {
     let k = format!("s.{key}");
     match s.billing.ui.boxes.get(&k, "", ph) {
@@ -2790,7 +2790,7 @@ pub fn query(s: &Session, key: &str, cx: &gpui_kit::App) -> String {
 
 // ------------------------------------------------------------------ Overview (70j)
 
-fn overview(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn overview(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let st = b::settings(s);
     let cur = st.currency.clone();
     let mad = st.minutes_a_day();
@@ -3404,7 +3404,7 @@ fn period_text(from: i64, to: i64) -> String {
 
 // ------------------------------------------------------------------ clients, freelancers
 
-fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let cur = b::settings(s).currency;
     let ids = if clients {
         b::clients(s)
@@ -3567,7 +3567,7 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<CleisApp>) ->
 
 // ------------------------------------------------------------------ dialogs
 
-pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<AnyElement> {
+pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<AnyElement> {
     let d = s.billing.ui.dialog?;
     let cur = b::settings(s).currency;
     let (title, body, ok, ok_id, danger): (String, Div, &str, &'static str, bool) = match d {
@@ -3779,7 +3779,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Any
     )
 }
 
-impl CleisApp {
+impl SocleApp {
     fn bill_dialog_ok(&mut self, d: Dialog, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let text = |k: &str, s: &Session, cx: &Context<Self>| s.billing.ui.text(k, cx);
@@ -3853,7 +3853,7 @@ pub fn ctx_menu(
     s: &Session,
     target: BillTarget,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     use super::ctx::{Rows, act, item};
     let mut r = Rows::new(t);
@@ -4104,12 +4104,12 @@ pub fn ctx_menu(
 /// The right click on a Billing row.
 pub fn on_right(
     target: BillTarget,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut gpui_kit::App) + 'static {
     super::ctx::on_right(super::ctx::CtxTarget::Bill(target), cx)
 }
 
-impl CleisApp {
+impl SocleApp {
     pub fn bill_move_activity(&mut self, i: usize, by: isize, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| {
             let mut r = b::rates(s);

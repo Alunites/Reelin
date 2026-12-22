@@ -2,7 +2,7 @@
 //! dossier et la barre de sélection des contacts, l'ouverture d'un onglet et les dialogues de la
 //! session (Reelin dessine lui-même ses onglets).
 
-use crate::app::{CleisApp, Session, Tab};
+use crate::app::{Session, SocleApp, Tab};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
@@ -12,7 +12,7 @@ use gpui_kit::{Context, Div, SharedString, Window, div, px};
 
 /// Top bar: where the vault lives and whether it is in step (mockup: "Synced"). Also drawn by
 /// Reelin in its own title bar.
-pub fn sync_status(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
+pub fn sync_status(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
     let (dot, label, tip_text): (gpui_kit::Hsla, String, String) = match &s.org {
         // Mockup 37d: the dot alone; its tooltip names the connection ("Local").
         None => (t.success_text, String::new(), tr("Local").into()),
@@ -103,7 +103,7 @@ pub fn folder_line(
     menu: bool,
     folded: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> gpui_kit::AnyElement {
     let g: SharedString = format!("fline-g-{space}").into();
     div()
@@ -181,7 +181,7 @@ pub fn folder_line(
         .into_any_element()
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Shows a tab; an organization's scope also sets the organization shown.
     pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         // The projects are rows of a table of the organization.
@@ -199,7 +199,7 @@ pub fn sidebar_toggle(
     id: &'static str,
     tab: &'static str,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
     icon_button(id, t, "panelLeft", false)
         .tooltip(tip(tr("Show or hide the sidebar")))
@@ -207,7 +207,7 @@ pub fn sidebar_toggle(
         .test_support()
 }
 
-impl CleisApp {
+impl SocleApp {
     /// A side window starts going: drawn sliding out, then dropped (a frame after its end).
     pub fn mark_leaving(&mut self, key: impl Into<String>, cx: &mut Context<Self>) {
         let key: String = key.into();
@@ -260,7 +260,7 @@ pub fn picked_bar(
     n: usize,
     all_fav: bool,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let ids = |x: &str| SharedString::from(format!("{id}-{x}"));
     let mut actions = vec![
@@ -334,7 +334,7 @@ pub fn picked_bar(
 
 /// The places the items (or contacts) picked can go to (D-192): one that none of them can
 /// reach (an organization's stay in it) is greyed.
-fn picked_move_menu(s: &Session, id: &'static str, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+fn picked_move_menu(s: &Session, id: &'static str, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let from: Vec<cleis_core::SpaceId> = s
         .contacts
         .iter()
@@ -377,7 +377,7 @@ fn picked_move_menu(s: &Session, id: &'static str, t: &Tokens, cx: &mut Context<
     m
 }
 
-impl CleisApp {
+impl SocleApp {
     /// Ctrl+click and Shift+click among the contacts (D-161).
     pub fn pick_contact(&mut self, id: cleis_core::ContactId, range: bool, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
@@ -479,7 +479,7 @@ pub fn reelin_dialogs(
     s: &Session,
     t: &Tokens,
     window: &mut Window,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Vec<gpui_kit::AnyElement> {
     let mut out: Vec<gpui_kit::AnyElement> = vec![];
     if let Some(c) = s.confirm.as_ref() {

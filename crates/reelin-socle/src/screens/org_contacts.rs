@@ -2,7 +2,7 @@
 //! mailbox (Outlook, Google), Read only or Read and write, folder by folder.
 
 use super::org::head;
-use crate::app::{CleisApp, Session};
+use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::mailbox::{MailboxUi, of_shown, org_folders};
 use crate::theme::*;
@@ -15,7 +15,7 @@ use gpui_kit::{Context, Div, SharedString, deferred, div, px};
 /// The page's id (its name in the navigation: Contacts).
 pub const ORG_CONTACTS: &str = "Organization contacts";
 
-fn toggle_menu(app: &mut CleisApp, which: &'static str, cx: &mut Context<CleisApp>) {
+fn toggle_menu(app: &mut SocleApp, which: &'static str, cx: &mut Context<SocleApp>) {
     if let Some(s) = app.session() {
         s.mailbox.menu = if s.mailbox.menu == Some(which) {
             None
@@ -26,7 +26,7 @@ fn toggle_menu(app: &mut CleisApp, which: &'static str, cx: &mut Context<CleisAp
     cx.notify();
 }
 
-pub fn page(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui: &MailboxUi = &s.mailbox;
     let m = of_shown(s);
     let mut card = section(t).child(
@@ -264,7 +264,7 @@ fn mailbox_row(
     ui: &MailboxUi,
     m: &cleis_core::mailbox::Mailbox,
     t: &Tokens,
-    cx: &mut Context<CleisApp>,
+    cx: &mut Context<SocleApp>,
 ) -> Div {
     let service = match m.service {
         Service::Outlook => "Outlook",
