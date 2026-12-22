@@ -27,7 +27,8 @@ pub const SETTING: &str = "org";
 /// Context of the organization key wrapped to each admin.
 pub const ORG_KEY_CONTEXT: &[u8] = b"cleis/org-key";
 /// Context of the recovery copies of space keys (same as the members' copies: the space id).
-const SYNC_EVERY_SECS: i64 = 30;
+/// Seconds between two syncs (and between two tries when the server did not answer).
+pub const SYNC_EVERY_SECS: i64 = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Membership {

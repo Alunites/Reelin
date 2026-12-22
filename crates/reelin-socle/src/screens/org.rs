@@ -4060,7 +4060,11 @@ pub fn org_in_view(s: &Session) -> Option<&OrgSession> {
 pub fn pin_shown(s: &Session) -> Option<&OrgSession> {
     use crate::app::{Filter, Scope, Tab};
     // Mockup 67a: the Library and the Calendar show it when its locked head was clicked.
-    if matches!(s.tab, Tab::Library | Tab::Calendar) {
+    // Reelin (maquette « DeverrouillageOnglets ») : sa carte, posée sur un onglet verrouillé,
+    // nomme l'organisation dans `org_card`.
+    if matches!(s.tab, Tab::Library | Tab::Calendar)
+        || s.org_card.is_some() && matches!(s.tab, Tab::Billing | Tab::Contacts)
+    {
         let key = s.org_card.as_ref()?;
         return s.all_orgs().find(|o| o.pin.is_some() && o.m.key() == *key);
     }

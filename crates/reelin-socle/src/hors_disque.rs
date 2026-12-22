@@ -36,6 +36,8 @@ pub struct HorsDisque {
     /// Fiches envoyées au serveur depuis.
     pub envoyees: u64,
     pub etape: Etape,
+    /// La carte du passage fermée par la personne (le passage, lui, continue).
+    pub ferme: bool,
 }
 
 /// Avant un tour de synchronisation de `cle` : une organisation d'un serveur dont des espaces
@@ -57,6 +59,7 @@ pub fn avant(s: &mut Session, cle: &str) {
                     sur_disque,
                     envoyees: 0,
                     etape: Etape::Comparaison,
+                    ferme: false,
                 });
             }
         }

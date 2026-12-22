@@ -278,6 +278,8 @@ pub struct ReelinApp {
     pub menu_ferme: Option<std::time::Instant>,
     /// L'ordre des onglets du haut, changé en les glissant (comme dans Cleis), gardé sur ce poste.
     pub ordre_onglets: Vec<Onglet>,
+    /// Serveur injoignable : la carte se redessine chaque seconde (compte à rebours).
+    pub tic: bool,
     /// Réglages › Habillage des marques (19/12/2026), et ce que la facturation en a reçu.
     pub habillage_ui: Option<crate::habillage::HabillageUi>,
     pub habillage_cache: crate::habillage::Cache,
@@ -343,9 +345,11 @@ impl ReelinApp {
         };
         let ouvert = match lieu {
             crate::entreprise::Lieu::Essai => {
-                crate::facturation::ouvrir(o.demo, o.theme, window, cx)
+                crate::connexion::ouvrir_bac_a_sable(o.demo, o.theme, window, cx)
             }
-            crate::entreprise::Lieu::Reel => crate::facturation::ouvrir_reel(o.theme, window, cx),
+            crate::entreprise::Lieu::Reel => {
+                crate::connexion::ouvrir_entreprise(o.theme, window, cx)
+            }
         };
         let cleis = match ouvert {
             Ok(c) => {
@@ -421,6 +425,7 @@ impl ReelinApp {
             menu_entreprise: false,
             menu_ferme: None,
             ordre_onglets: Onglet::ordre(&crate::store::lire_onglets()),
+            tic: false,
             habillage_ui: None,
             habillage_cache: Default::default(),
             _subs: subs,
@@ -998,6 +1003,24 @@ impl ReelinApp {
 
     /// L'onglet choisi ouvre la vue correspondante de la facturation de Cleis.
     /// Le vrai coffre pas encore ouvert : écran d'accueil ou d'ouverture, sans onglets.
+    /// Redessine dans une seconde (compte à rebours du serveur injoignable).
+    fn tic_connexion(&mut self, cx: &mut Context<Self>) {
+        if self.tic {
+            return;
+        }
+        self.tic = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.tic = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn coffre_ferme(&self, cx: &gpui_kit::App) -> bool {
         self.cleis
             .as_ref()
@@ -1099,7 +1122,7 @@ impl ReelinApp {
         };
         let lu = c.update(cx, |app, cx| {
             if !essai {
-                crate::facturation::apres_ouverture_reelle(app, cx);
+                crate::connexion::apres_ouverture(app, cx);
             }
             let s = app
                 .session()
@@ -2082,11 +2105,40 @@ impl Render for ReelinApp {
             .filter(|c| !matches!(c.read(cx).phase, reelin_socle::app::Phase::Main(_)));
         // Les dialogues de la session (clé de récupération, organisation…), au-dessus de tout.
         let dialogues_session = match (&ferme, self.cleis.clone()) {
-            (None, Some(c)) => crate::facturation::dialogues(&c, window, cx),
+            (None, Some(c)) => crate::connexion::dialogues(&c, window, cx),
             _ => vec![],
         };
+        // La connexion à l'entreprise (`connexion`) : serveur injoignable, première lecture,
+        // accès bloqué, onglet verrouillé par la règle de l'organisation, passage sur le serveur.
+        let etat = match (&ferme, &self.cleis) {
+            (None, Some(c)) => Some(crate::connexion::etat(self.lieu, c, cx)),
+            _ => None,
+        };
+        if let Some(crate::connexion::Etat::Injoignable { .. }) = etat {
+            self.tic_connexion(cx);
+        }
+        let scene_connexion = etat
+            .as_ref()
+            .and_then(|e| crate::screens::connexion::scene(self, e, &t, cx));
+        let verrouille = self.reglages.is_none()
+            && self
+                .cleis
+                .as_ref()
+                .is_some_and(|c| crate::connexion::verrouille(c, self.onglet, cx));
+        if !verrouille && let Some(c) = &self.cleis {
+            crate::connexion::oublier_carte(c, cx);
+        }
+        let passage = self
+            .cleis
+            .as_ref()
+            .and_then(|c| crate::connexion::passage(c, cx))
+            .map(|h| crate::screens::connexion::passage(&h, &t, cx));
         let page: gpui_kit::AnyElement = if let Some(c) = ferme {
             div().size_full().child(c).into_any_element()
+        } else if let Some(s) = scene_connexion {
+            s.into_any_element()
+        } else if verrouille {
+            crate::screens::connexion::verrou(self, &t, window, cx)
         } else if self.reglages.is_some() {
             crate::screens::reglages::render(self, &t, window, cx)
         } else {
@@ -2176,6 +2228,7 @@ impl Render for ReelinApp {
                     .flex()
                     .bg(t.bg)
                     .child(page)
+                    .children(passage)
                     .child(ui::corner_caps(10., t.chrome, t.stage_line))
                     .when_some(toast, |d, msg| {
                         d.child(
@@ -2498,9 +2551,46 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mut nav = div().flex().items_end().h_full().gap(px(2.));
     // Vrai coffre fermé : ni onglets ni réglages tant qu'il n'est pas ouvert.
     let ferme = app.coffre_ferme(cx);
+    // Entreprise pas lisible (serveur injoignable…) : onglets grisés, sans clic.
+    let terne = !ferme
+        && app.cleis.as_ref().is_some_and(|c| {
+            matches!(
+                crate::connexion::etat(app.lieu, c, cx),
+                crate::connexion::Etat::Injoignable { .. }
+                    | crate::connexion::Etat::Connexion
+                    | crate::connexion::Etat::Bloquee
+            )
+        });
     for &o in &app.ordre_onglets {
         if ferme {
             break;
+        }
+        let cadenas = !terne
+            && app
+                .cleis
+                .as_ref()
+                .is_some_and(|c| crate::connexion::verrouille(c, o, cx));
+        let libelle = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .when(cadenas, |d| d.child(ui::icon("lock", 12., t.text_faint)))
+            .child(o.libelle());
+        if terne {
+            nav = nav.child(
+                div()
+                    .id(SharedString::from(format!("tab-{o:?}")))
+                    .h(px(32.))
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .font_weight(W_MEDIUM)
+                    .text_color(t.text_faint)
+                    .opacity(0.5)
+                    .child(o.libelle()),
+            );
+            continue;
         }
         let active = app.onglet == o && app.reglages.is_none();
         let base = div()
@@ -2531,7 +2621,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .relative()
                 .text_color(t.accent_text)
                 .child(tab_shape(t))
-                .child(div().relative().child(o.libelle()))
+                .child(libelle)
         } else {
             base.text_color(t.text_muted)
                 .rounded_t(px(8.))
@@ -2544,7 +2634,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                     this.vue_facturation(cx);
                     cx.notify();
                 }))
-                .child(o.libelle())
+                .child(libelle)
         };
         // Glissés de côté, les onglets changent d'ordre (comme dans Cleis, D-161 de Cleis) ; un
         // trait montre où l'onglet ira, extrémités comprises (19/12/2026).
@@ -2600,7 +2690,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let voyant = if app.lieu == crate::entreprise::Lieu::Reel && !ferme {
         app.cleis
             .clone()
-            .and_then(|c| crate::facturation::voyant(&c, cx))
+            .and_then(|c| crate::connexion::voyant(&c, cx))
     } else {
         None
     };

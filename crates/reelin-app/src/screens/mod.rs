@@ -1,3 +1,4 @@
+pub mod connexion;
 pub mod dialogues;
 pub mod fiche_piste;
 pub mod habillage;

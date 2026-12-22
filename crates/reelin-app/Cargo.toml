@@ -42,6 +42,8 @@ embed-resource = "3"
 
 # Essai de la numérotation contre un vrai serveur Seamline (D-57, A6).
 [dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile = "3"
 data-encoding.workspace = true
 seamline-server.workspace = true
 seamline-net.workspace = true
