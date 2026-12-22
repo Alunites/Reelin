@@ -2559,12 +2559,13 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
                 .child(attente(
                     fold_head(
                         "bill-g-client",
-                        "bill-client",
+                        "bill-client+",
                         "Côté client",
                         ferme("bill-client+"),
                         t,
                         cx,
                     )
+                    .test_support()
                     .into_any_element(),
                     "bill-g-client-z",
                     ferme("bill-client+"),
@@ -2580,12 +2581,13 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
                 .child(attente(
                     fold_head(
                         "bill-g-fourn",
-                        "bill-fourn",
+                        "bill-fourn+",
                         "Côté fournisseurs",
                         ferme("bill-fourn+"),
                         t,
                         cx,
                     )
+                    .test_support()
                     .into_any_element(),
                     "bill-g-fourn-z",
                     ferme("bill-fourn+"),
