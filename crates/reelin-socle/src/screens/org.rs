@@ -2114,7 +2114,7 @@ pub fn encryption(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Div {
 fn server_keys(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
     let st = o.state.as_ref()?;
-    if !o.can(Perm::Keys) || o.m.in_folder() {
+    if !o.can(Perm::Keys) {
         return None;
     }
     let fp = seamline_crypto::fingerprint_of_hash(&st.org.cert);
@@ -2431,9 +2431,6 @@ pub fn join_fields(j: &JoinForm, t: &Tokens, _cx: &mut Context<CleisApp>) -> Div
 }
 
 // ---------- Organization backups (13, mockup 50f) ----------
-
-/// Settings › the organization's Sync & backups (D-115): its own page, below its others.
-pub const SYNC_PAGE: &str = "Organization sync & backups";
 
 // ---------- Activity (11) ----------
 
@@ -2962,60 +2959,16 @@ fn method_short(m: Method) -> &'static str {
     }
 }
 
-/// The organization the vault shows (its tab, or its section in the sidebar), if any (D-98: its
-/// logo then takes the profile's place at the top right).
-pub fn org_in_view(s: &Session) -> Option<&OrgSession> {
-    use crate::app::{Filter, Scope, Tab};
-    match s.tab {
-        Tab::Vault => {
-            // One of its folders counts too (27/11/2026).
-            if let Filter::Space(sp) = s.filter
-                && let Some(o) = s.org_of(sp)
-            {
-                return Some(o);
-            }
-            s.all_orgs().find(|o| match (&s.scope, &s.filter) {
-                (Scope::Org(k), _) => *k == o.m.key(),
-                (_, Filter::Org(h)) => *h == crate::app::org_hash(&o.m.key()),
-                _ => false,
-            })
-        }
-        Tab::Contacts => match &s.contacts_ui.filter {
-            super::contacts::ContactFilter::Folder(sp) => s.org_of(*sp),
-            super::contacts::ContactFilter::Org(k) => s.all_orgs().find(|o| o.m.key() == *k),
-            _ => match &s.scope {
-                Scope::Org(k) => s.all_orgs().find(|o| o.m.key() == *k),
-                _ => None,
-            },
-        },
-        _ => None,
-    }
-}
-
 /// The organization whose PIN is asked, when the vault shows it (its tab, or its section in the
 /// sidebar) (D-79).
 pub fn pin_shown(s: &Session) -> Option<&OrgSession> {
-    use crate::app::{Filter, Scope, Tab};
-    // Mockup 67a: the Library and the Calendar show it when its locked head was clicked.
     // Reelin (maquette « DeverrouillageOnglets ») : sa carte, posée sur un onglet verrouillé,
     // nomme l'organisation dans `org_card`.
-    if matches!(s.tab, Tab::Library | Tab::Calendar)
-        || s.org_card.is_some() && matches!(s.tab, Tab::Billing | Tab::Contacts)
-    {
-        let key = s.org_card.as_ref()?;
-        return s.all_orgs().find(|o| o.pin.is_some() && o.m.key() == *key);
+    if !matches!(s.tab, crate::app::Tab::Billing | crate::app::Tab::Contacts) {
+        return None;
     }
-    // 09/12/2026: an organization that locks some tabs only keeps its Vault open when the Vault
-    // is not one of them (its card took the whole Vault).
-    s.all_orgs().find(|o| {
-        o.pin.is_some()
-            && o.locks("vault")
-            && match (&s.scope, &s.filter) {
-                (Scope::Org(k), _) => *k == o.m.key(),
-                (_, Filter::Org(h)) => *h == crate::app::org_hash(&o.m.key()),
-                _ => false,
-            }
-    })
+    let key = s.org_card.as_ref()?;
+    s.all_orgs().find(|o| o.pin.is_some() && o.m.key() == *key)
 }
 
 /// Mockups 36h, 42g, 42h (D-98): what the organization asks, in the place of its items, under
@@ -3358,7 +3311,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
         for n in note {
             chips = chips.child(chip(t, Tone::Neutral, n.clone(), false));
         }
-        let mail = o.ui.invite_sent.is_none() && !o.m.in_folder();
+        let mail = o.ui.invite_sent.is_none();
         let to =
             o.ui.invite
                 .as_ref()
@@ -3381,12 +3334,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
             .child(
                 value_box(t)
                     .id("invite-code-box")
-                    .tooltip(tip(if o.m.in_folder() {
-                        // D-78: the folder, shared with the member, takes the place of an address.
-                        tr("Send this code, and share the organization's folder with this person.")
-                    } else {
-                        tr("Send this code with the server address.")
-                    }))
+                    .tooltip(tip(tr("Send this code with the server address.")))
                     .child(div().flex_1().font_family(FONT_MONO).child(code.clone()))
                     .child(
                         icon_button("copy-invite", t, "copy", true)
@@ -4477,12 +4425,9 @@ pub fn profile_sections(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> 
 }
 
 /// Settings › Devices, under the vault's computers (D-176): where this member is signed in to
-/// the organization's server. None for a shared folder (no server, no sessions).
+/// the organization's server.
 pub fn devices_section(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
-    if o.m.in_folder() {
-        return None;
-    }
     // D-183: the columns of the vault's table above (margins, widths).
     use super::devices::{DEV_ACTION, DEV_ACTIVE, DEV_SECOND};
     let cols = |d: Div| d.flex().items_center().gap(px(12.)).px(px(20.));

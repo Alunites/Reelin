@@ -20,7 +20,7 @@ const ROW_H: f32 = 34.;
 /// Mockup 62a: "+N ▾" after the Address row's state, and its menu (62a2).
 pub fn more_chip(o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
     let others = o.m.others();
-    if others.is_empty() || o.m.in_folder() {
+    if others.is_empty() {
         return None;
     }
     let open = o.ui.menu == Some(OrgMenu::Policy(MENU));
@@ -201,7 +201,7 @@ pub fn more_chip(o: &OrgSession, t: &Tokens, cx: &mut Context<CleisApp>) -> Opti
 /// Mockup 62b: the server's addresses, for its admins.
 pub fn card(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
     let o = s.org.as_ref()?;
-    if !o.can(Perm::Admins) || o.m.in_folder() {
+    if !o.can(Perm::Admins) {
         return None;
     }
     let v = o.ui.addresses.as_ref()?;
@@ -336,7 +336,7 @@ impl CleisApp {
             return;
         }
         let Some(o) = s.org.as_mut() else { return };
-        if o.ui.addresses_asked || !o.can(Perm::Admins) || o.m.in_folder() {
+        if o.ui.addresses_asked || !o.can(Perm::Admins) {
             return;
         }
         o.ui.addresses_asked = true;

@@ -121,9 +121,6 @@ pub fn may_add_device(o: &OrgSession, who: MemberId) -> bool {
     let Some(st) = o.state.as_ref() else {
         return false;
     };
-    if o.m.in_folder() {
-        return false;
-    }
     if who == st.me.id {
         return o.can(Perm::Edit);
     }

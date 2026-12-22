@@ -9,6 +9,47 @@ use gpui_kit::{AnyElement, Entity, Window, div};
 use reelin_socle::app::{CleisApp, Tab};
 use reelin_socle::screens::billing::View;
 
+/// Ce que la fenêtre de Cleis fait autour de ses écrans et que Reelin, qui dessine sa propre
+/// fenêtre, refait autour de chaque écran du socle : le bord d'un panneau lâché garde sa
+/// largeur, celui d'une colonne aussi (lâché n'importe où), et le défilement au clic du milieu
+/// suit la souris, s'arrête au premier clic et se relâche avec le bouton.
+fn cadre(app: &mut CleisApp, cx: &mut gpui_kit::Context<CleisApp>) -> gpui_kit::Div {
+    if !cx.has_active_drag()
+        && matches!(&app.phase, reelin_socle::app::Phase::Main(s) if s.panel_drag.is_some())
+    {
+        app.end_panel_resize(cx);
+    }
+    let t = app.tokens(cx).clone();
+    let ancre = app
+        .autoscroll
+        .as_ref()
+        .map(|a| reelin_socle::scroll::anchor(a, &t).into_any_element());
+    div()
+        .size_full()
+        .relative()
+        .flex()
+        .on_mouse_move(
+            cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
+                this.autoscroll_move(e.position)
+            }),
+        )
+        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            if this.stop_autoscroll(cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_mouse_up(
+            gpui_kit::MouseButton::Middle,
+            cx.listener(|this, _, _, cx| this.autoscroll_release(cx)),
+        )
+        .on_drop(
+            cx.listener(|this, _: &reelin_socle::screens::dnd::ColResize, _, cx| {
+                this.end_resize(cx)
+            }),
+        )
+        .children(ancre)
+}
+
 /// Une vue de la facturation de Cleis, dessinée dans la scène de Reelin.
 pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App) -> AnyElement {
     cleis.update(cx, |app, cx| {
@@ -28,10 +69,7 @@ pub fn vue(cleis: &Entity<CleisApp>, window: &mut Window, cx: &mut gpui_kit::App
         // Les menus du clic droit de Cleis (lignes de la facturation, dossiers du catalogue).
         let dehors = reelin_socle::screens::ctx::outside(s, cx);
         let menu = reelin_socle::screens::ctx::render(s, &t, window, cx);
-        div()
-            .size_full()
-            .relative()
-            .flex()
+        cadre(app, cx)
             .child(page)
             .children(dialog)
             .children(dehors)
@@ -54,6 +92,10 @@ pub fn contacts(
         app.ensure_contact_editor(window, cx);
         app.ensure_org_inputs(window, cx);
         app.ensure_addresses(cx);
+        // Fusionner et corriger : les domaines des adresses e-mail vérifiés une fois.
+        app.ensure_mail_check(cx);
+        // « Mes contacts » verrouillés : les cases de la carte qui les rouvre.
+        app.ensure_part_unlock(window, cx);
         let t = app.tokens(cx).clone();
         let Some(s) = app.session() else {
             return div().into_any_element();
@@ -61,10 +103,7 @@ pub fn contacts(
         let page = reelin_socle::screens::contacts::page(s, &t, window, cx).into_any_element();
         let dehors = reelin_socle::screens::ctx::outside(s, cx);
         let menu = reelin_socle::screens::ctx::render(s, &t, window, cx);
-        div()
-            .size_full()
-            .relative()
-            .flex()
+        cadre(app, cx)
             .child(page)
             .children(dehors)
             .children(menu)
@@ -85,7 +124,16 @@ pub fn reglages(
         if let Some(s) = app.session() {
             s.tab = Tab::Settings;
         }
+        // Les cases que les pages des Réglages demandent, faites comme dans la fenêtre de Cleis :
+        // facturation, organisation (membres, règles), adresses du serveur, envoi, roue des
+        // couleurs de l'apparence.
         app.ensure_billing(window, cx);
+        app.ensure_org_inputs(window, cx);
+        app.ensure_addresses(cx);
+        app.ensure_sending(window, cx);
+        app.ensure_wheel_input(window, cx);
+        // Mon compte verrouillé avec « Mes contacts » : les cases de la carte qui le rouvre.
+        app.ensure_part_unlock(window, cx);
         let t = app.tokens(cx).clone();
         let reelin_socle::app::Phase::Main(s) = &app.phase else {
             return div().into_any_element();
@@ -112,12 +160,12 @@ pub fn reglages(
             cx,
         );
         let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
-        div()
-            .size_full()
-            .relative()
-            .flex()
+        // Réglages › Serveur : la mise à jour du serveur de l'organisation, en panneau.
+        let mise_a_jour = reelin_socle::screens::sending::update_panel(s, &t, cx);
+        cadre(app, cx)
             .child(page)
             .children(dialog)
+            .children(mise_a_jour)
             .into_any_element()
     })
 }

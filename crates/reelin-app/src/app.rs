@@ -834,7 +834,6 @@ impl ReelinApp {
                         if let (Some(s), Some(sp)) = (a.session(), partage) {
                             s.contacts_ui.filter =
                                 reelin_socle::screens::contacts::ContactFilter::Folder(sp);
-                            s.refilter();
                         }
                     });
                 }
@@ -2052,6 +2051,15 @@ impl ReelinApp {
     }
 }
 
+impl ReelinApp {
+    /// Un mouvement ou une touche : l'inactivité repart de zéro dans la session du socle.
+    fn activite(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.cleis.clone() {
+            c.update(cx, |a, _| a.touch_activity());
+        }
+    }
+}
+
 impl Render for ReelinApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ecrire(cx);
@@ -2206,6 +2214,10 @@ impl Render for ReelinApp {
         });
         div()
             .size_full()
+            // L'inactivité (verrouillage du coffre, code redemandé par l'organisation) se compte
+            // depuis le dernier mouvement ou la dernière touche, comme dans Cleis.
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.activite(cx)))
+            .capture_key_down(cx.listener(|this, _, _, cx| this.activite(cx)))
             .flex()
             // La scène d'abord, la barre du haut ensuite, en ordre inversé : la barre se peint
             // après la scène, et l'onglet actif couvre son trait (comme dans Cleis).

@@ -1,16 +1,15 @@
 //! Personal folders (D-62): spaces of the personal vault to sort passwords. "All items" shows
 //! every folder together; deleting a folder moves its items to My vault.
 
-use crate::app::{CleisApp, Filter, FolderDialog, Session};
+use crate::app::{CleisApp, FolderDialog, Session};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::SpaceId;
-use cleis_store::{EncryptionMode, SpaceKind};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use gpui_kit::{Context, Div, Window, div, px};
 
 fn tip(
     text: &'static str,
@@ -18,25 +17,6 @@ fn tip(
     move |window, cx| {
         gpui_kit::component::tooltip::Tooltip::new(crate::i18n::tr_dynamic(text)).build(window, cx)
     }
-}
-
-/// The "⋯" button of a folder row, shown on hover.
-pub fn more_button(id: SpaceId, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
-    crate::ui::hover_more(SharedString::from(format!("fmore-{id}")), t)
-        .tooltip(tip(tr("Folder")))
-        // D-183: the same menu as its right-click (New item here, Rename, Icon, Delete),
-        // under the button.
-        .on_click(
-            cx.listener(move |this, ev: &gpui_kit::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                let at = match ev.mouse_position() {
-                    Some(p) => p,
-                    None => gpui_kit::point(gpui_kit::px(200.), gpui_kit::px(200.)),
-                };
-                this.open_ctx(super::ctx::CtxTarget::Space(id), at, window, cx);
-            }),
-        )
-        .test_support()
 }
 
 pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div> {
@@ -50,15 +30,11 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<Div
     };
     let (title, body, ok, danger): (String, Div, &str, bool) = match d {
         // Mockups 37a, 37b: a new folder and a renamed one are named in place, in the sidebar.
-        FolderDialog::New(_) | FolderDialog::Rename(..) => return None,
+        FolderDialog::Rename(..) => return None,
         FolderDialog::Delete(id) => {
             // A contacts' folder: its contacts go back to My contacts.
             let contacts = contacts_home(s, *id);
-            let n = if contacts.is_some() {
-                s.contacts.iter().filter(|c| c.space == *id).count()
-            } else {
-                s.entries.iter().filter(|e| e.space == *id).count()
-            };
+            let n = s.contacts.iter().filter(|c| c.space == *id).count();
             let home = match contacts {
                 Some(_) => tr("My contacts").to_owned(),
                 None => name_of(s.vault.home_space()),
@@ -163,33 +139,10 @@ impl CleisApp {
         input
     }
 
-    pub fn open_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The row appears under My vault: in an organization's own tab, the personal one opens.
-        if self
-            .session()
-            .is_some_and(|s| matches!(s.scope, crate::app::Scope::Org(_)))
-        {
-            self.open_tab(
-                crate::app::Tab::Vault,
-                Some(crate::app::Scope::Personal),
-                cx,
-            );
-        }
-        let input = self.folder_input("", window, cx);
-        if let Some(s) = self.session() {
-            s.folder_menu = None;
-            s.folder = Some(FolderDialog::New(input));
-        }
-        cx.notify();
-    }
-
     /// Esc in a folder named in place: nothing made, nothing renamed.
     pub fn cancel_folder_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = self.session()
-            && matches!(
-                s.folder,
-                Some(FolderDialog::New(_) | FolderDialog::Rename(..))
-            )
+            && matches!(s.folder, Some(FolderDialog::Rename(..)))
         {
             s.folder = None;
             let f = s.main_focus.clone();
@@ -216,7 +169,7 @@ impl CleisApp {
         let Some(s) = self.session() else { return };
         let Some(d) = s.folder.take() else { return };
         let r = match &d {
-            FolderDialog::New(input) | FolderDialog::Rename(_, input) => {
+            FolderDialog::Rename(_, input) => {
                 let name = input.read(cx).value().trim().to_string();
                 // Empty: cancelled (a new folder is not made, a renamed one keeps its name).
                 if name.is_empty() {
@@ -224,13 +177,6 @@ impl CleisApp {
                     return;
                 }
                 match &d {
-                    FolderDialog::New(_) => s
-                        .vault
-                        .create_space(&name, SpaceKind::Personal, EncryptionMode::EndToEnd, false)
-                        .map(|id| {
-                            s.filter = Filter::Space(id);
-                            s.remember_folder(crate::app::FolderStep::Made(id));
-                        }),
                     FolderDialog::Rename(id, _) => {
                         let old = s
                             .spaces
@@ -256,9 +202,6 @@ impl CleisApp {
                     s.remember_folder(crate::app::FolderStep::Deleted(info, home));
                 }
                 s.vault.delete_space(*id, home).map(|_| {
-                    if s.filter == Filter::Space(*id) {
-                        s.filter = Filter::All;
-                    }
                     if s.contacts_ui.filter == super::contacts::ContactFilter::Folder(*id) {
                         s.contacts_ui.filter = super::contacts::ContactFilter::All;
                     }
@@ -328,30 +271,7 @@ pub fn edit_row(
         .test_support()
 }
 
-/// Where a deleted contacts' folder sends its contacts: My contacts (None for a vault folder).
-/// Where a personal folder's contents go when it is deleted: My contacts for a contacts'
-/// folder, the personal vault for the others.
-pub fn home_of(s: &Session, info: &cleis_store::SpaceInfo) -> SpaceId {
-    contacts_home(s, info.id).unwrap_or_else(|| s.vault.home_space())
-}
-
-impl CleisApp {
-    /// A folder named again (Ctrl+Z of a rename): a personal one in the vault, an
-    /// organization's through it.
-    pub fn rename_folder_to(&mut self, id: SpaceId, name: String, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        if s.org_of(id).is_some() {
-            self.org_rename_space(id, name, cx);
-            return;
-        }
-        if let Err(e) = s.vault.rename_space(id, &name) {
-            s.toast = Some(crate::trf!("Not done: {}", e).into());
-        }
-        let _ = crate::app::reload(s);
-        s.vault_name = None;
-        cx.notify();
-    }
-}
+impl CleisApp {}
 
 fn contacts_home(s: &Session, id: SpaceId) -> Option<SpaceId> {
     let sp = s.spaces.iter().find(|x| x.id == id)?;

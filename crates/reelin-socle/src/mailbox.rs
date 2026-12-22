@@ -93,11 +93,6 @@ fn call(
     }
 }
 
-/// [`fresh`] for the dialog of mockup 73d.
-pub fn fresh_pub(m: &mut Mailbox, e: &Endpoints) -> Result<(), String> {
-    fresh(m, e)
-}
-
 /// The token renewed when it is about to end.
 fn fresh(m: &mut Mailbox, e: &Endpoints) -> Result<(), String> {
     if m.refresh.is_empty() || m.expires - cleis_core::now() > 120 {
@@ -853,7 +848,6 @@ impl CleisApp {
         let _ = s.vault.put_mailbox(&now);
         if changed {
             let _ = crate::app::reload(s);
-            s.refilter();
         }
         if changed || cals_changed {
             self.org_sync(None, cx);

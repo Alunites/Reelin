@@ -147,26 +147,15 @@ pub fn folder_line(
                 },
                 cx,
             );
-            let mut close = (false, false);
-            if let Some(s) = this.session() {
-                s.refilter();
-                // 13/12/2026 (user's request): the folder folded takes away the item or the
-                // contact open from it, its panel closed.
-                if s.prefs.folded_sections.contains(&k) {
-                    close.0 = s
-                        .selected
-                        .and_then(|id| s.entries.iter().find(|e| e.id == id))
-                        .is_some_and(|e| e.space == space);
-                    close.1 = s
-                        .selected_contact
+            // 13/12/2026 (user's request): the folder folded takes away the contact open from
+            // it, its panel closed.
+            let close = this.session().is_some_and(|s| {
+                s.prefs.folded_sections.contains(&k)
+                    && s.selected_contact
                         .and_then(|id| s.contacts.iter().find(|c| c.id == id))
-                        .is_some_and(|c| c.space == space);
-                }
-            }
-            if close.0 {
-                this.deselect(cx);
-            }
-            if close.1 {
+                        .is_some_and(|c| c.space == space)
+            });
+            if close {
                 this.deselect_contact(cx);
             }
         }))
@@ -194,15 +183,9 @@ pub fn folder_line(
 
 impl CleisApp {
     /// Shows a tab; an organization's scope also sets the organization shown.
-    pub fn open_tab(&mut self, tab: Tab, scope: Option<crate::app::Scope>, cx: &mut Context<Self>) {
-        use crate::app::Scope;
-        if let Some(Scope::Org(k)) = &scope {
-            self.activate_org(k);
-        }
-        if matches!(tab, Tab::Settings | Tab::Contacts | Tab::Billing) {
-            // The projects are rows of a table of the organization.
-            self.load_pages();
-        }
+    pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        // The projects are rows of a table of the organization.
+        self.load_pages();
         if let Some(s) = self.session() {
             s.tab = tab;
             s.ctx = None;
@@ -486,22 +469,6 @@ impl CleisApp {
         s.contacts_ui.editor = None;
         s.toast = Some(crate::trf!("{} moved to the trash", n).into());
         cx.notify();
-    }
-}
-
-/// The name at the top left (04/12/2026): the organization whose vault, Library or contacts are
-/// shown, else the profile's name (the personal vault's when none is set).
-pub fn top_name(s: &Session) -> String {
-    match super::org::org_in_view(s) {
-        Some(o) => o.m.name.clone(),
-        None => {
-            let p = super::profile::effective(s);
-            if p.name.trim().is_empty() {
-                s.personal_name()
-            } else {
-                p.name
-            }
-        }
     }
 }
 

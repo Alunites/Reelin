@@ -1138,33 +1138,6 @@ impl CleisApp {
     }
 }
 
-/// The demo's picture: dusk hills, drawn here (no file, no network).
-pub fn demo_background() -> Vec<u8> {
-    let (w, h) = (1600u32, 1000u32);
-    let img = image::RgbImage::from_fn(w, h, |x, y| {
-        let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
-        let hill1 = 0.62 + 0.08 * (fx * 5.1).sin() + 0.04 * (fx * 13.0).cos();
-        let hill2 = 0.76 + 0.06 * (fx * 3.3 + 1.0).sin();
-        let sky = |t: f32| -> [f32; 3] { [40. + 190. * t, 60. + 90. * t, 120. - 30. * t] };
-        let c = if fy > hill2 {
-            [22., 30., 40.]
-        } else if fy > hill1 {
-            [44., 58., 76.]
-        } else {
-            let sun = ((fx - 0.7).powi(2) + (fy - 0.5).powi(2)).sqrt();
-            let mut c = sky(fy / hill1);
-            if sun < 0.06 {
-                c = [250., 214., 160.];
-            }
-            c
-        };
-        image::Rgb(c.map(|v| v.clamp(0., 255.) as u8))
-    });
-    let mut out = std::io::Cursor::new(Vec::new());
-    let _ = img.write_to(&mut out, image::ImageFormat::Jpeg);
-    out.into_inner()
-}
-
 /// A picture file made into the background's JPEG.
 pub fn background_jpeg(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let img = image::open(path).map_err(|e| e.to_string())?;

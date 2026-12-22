@@ -226,7 +226,6 @@ pub fn menu(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> Option<gpui_
             move |this, _, cx| {
                 if let Some(s) = this.session() {
                     s.contacts_ui.filter = super::contacts::ContactFilter::Label(l.clone());
-                    s.refilter();
                 }
                 cx.notify();
             },
@@ -373,7 +372,6 @@ impl CleisApp {
             if s.contacts_ui.filter == super::contacts::ContactFilter::Label(old.to_owned()) {
                 s.contacts_ui.filter = super::contacts::ContactFilter::Label(new.to_owned());
             }
-            s.refilter();
         }
         cx.notify();
     }
@@ -509,7 +507,6 @@ impl CleisApp {
             if s.contacts_ui.filter == super::contacts::ContactFilter::Label(l.to_owned()) {
                 s.contacts_ui.filter = super::contacts::ContactFilter::All;
             }
-            s.refilter();
             s.toast = Some(
                 tr(if is_trade(l) {
                     "Trade deleted · Ctrl+Z to undo"

@@ -2,12 +2,12 @@
 //! the sidebar, a contact, a member. The menu opens at the pointer, a click outside or Escape
 //! closes it, and a "▸" row opens its submenu on hover.
 
-use crate::app::{CleisApp, FolderDialog, Session, Tab};
+use crate::app::{CleisApp, FolderDialog, Session};
 use crate::i18n::tr;
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::org::{MemberChange, Perm};
-use cleis_core::{ContactId, EntryId, MemberId, SpaceId};
+use cleis_core::{ContactId, MemberId, SpaceId};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -608,9 +608,6 @@ fn contacts_void_menu(
                             },
                             cx,
                         );
-                        if let Some(s) = this.session() {
-                            s.refilter();
-                        }
                     }))
                     .test_support(),
             );
@@ -1126,7 +1123,6 @@ impl CleisApp {
         // The right-clicked row keeps the selection and the inspector as they are: only a left
         // click opens an item. The row is outlined while its menu is open (`aimed`).
         s.folder_menu = None;
-        s.filter_menu = false;
         if let Some(o) = s.org.as_mut() {
             o.ui.menu = None;
         }
@@ -1138,41 +1134,6 @@ impl CleisApp {
         });
         let focus = s.main_focus.clone();
         window.focus(&focus, cx);
-        cx.notify();
-    }
-
-    /// Sort by ▸ (mockup 35): kept in the preferences, the list sorted again at once.
-    pub fn set_sort(&mut self, by: cleis_core::settings::SortBy, cx: &mut Context<Self>) {
-        // "My order" keeps the order made before; items never placed follow, as shown now.
-        if let Some(s) = self.session()
-            && by == cleis_core::settings::SortBy::Manual
-            && s.prefs.sort_by != by
-        {
-            let mut order: Vec<EntryId> = s
-                .prefs
-                .item_order
-                .iter()
-                .copied()
-                .filter(|x| s.entries.iter().any(|e| e.id == *x))
-                .collect();
-            for i in &s.visible {
-                let id = s.entries[*i].id;
-                if !order.contains(&id) {
-                    order.push(id);
-                }
-            }
-            s.prefs.item_order = order;
-        }
-        self.update_prefs(
-            |p| {
-                p.sort_by = by;
-                p.vault_sort = None;
-            },
-            cx,
-        );
-        if let Some(s) = self.session() {
-            s.refilter();
-        }
         cx.notify();
     }
 
@@ -1201,9 +1162,6 @@ impl CleisApp {
             },
             cx,
         );
-        if let Some(s) = self.session() {
-            s.refilter();
-        }
         cx.notify();
     }
 
@@ -1285,77 +1243,6 @@ impl CleisApp {
                 m.sub = sub;
                 cx.notify();
             }
-        }
-    }
-
-    /// The keys of the contacts' list: arrows move the selection; Del and Ctrl+D act on the
-    /// contact aimed or selected.
-    pub fn item_key(
-        &mut self,
-        k: &gpui_kit::Keystroke,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(s) = self.session() else {
-            return false;
-        };
-        if s.tab != Tab::Contacts {
-            return false;
-        }
-        let m = &k.modifiers;
-        let cmd = if cfg!(target_os = "macos") {
-            m.platform
-        } else {
-            m.control
-        };
-        let del = !cmd
-            && !m.alt
-            && !m.shift
-            && (k.key == "delete" || (cfg!(target_os = "macos") && k.key == "backspace"));
-        // Audit U-3: arrows move the selection through the list.
-        let step = match (cmd || m.alt || m.shift, k.key.as_str()) {
-            (false, "down") => Some(1isize),
-            (false, "up") => Some(-1),
-            _ => None,
-        };
-        if let Some(step) = step {
-            let ids: Vec<ContactId> = super::contacts::listed(s).iter().map(|c| c.id).collect();
-            let at = s
-                .selected_contact
-                .and_then(|id| ids.iter().position(|x| *x == id));
-            let next = match at {
-                Some(i) => (i as isize + step).clamp(0, ids.len() as isize - 1) as usize,
-                None => 0,
-            };
-            if let Some(id) = ids.get(next) {
-                s.selected_contact = Some(*id);
-            }
-            cx.notify();
-            return true;
-        }
-        // Several picked (D-161): Del moves them all to the trash.
-        if del && s.picked_contacts.len() > 1 {
-            self.picked_trash(cx);
-            return true;
-        }
-        // With a row's menu open, its keys act on that row, not on the selection.
-        let id = match s.ctx.as_ref().map(|m| m.target) {
-            Some(CtxTarget::Contact(id)) => Some(id),
-            _ => s.selected_contact,
-        };
-        let Some(id) = id else {
-            return false;
-        };
-        if super::keys::pressed(k, &s.prefs.app_key("duplicate")) {
-            s.ctx = None;
-            self.duplicate_contact(id, cx);
-            true
-        } else if del || super::keys::pressed(k, &s.prefs.app_key("trash")) {
-            s.ctx = None;
-            self.ask_delete_contact(id, cx);
-            true
-        } else {
-            false
         }
     }
 

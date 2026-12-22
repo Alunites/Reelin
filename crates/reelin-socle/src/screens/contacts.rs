@@ -207,7 +207,7 @@ impl CleisApp {
     /// tab opened as the other tabs are, its card open; the list widened to all contacts, its
     /// search emptied, when they would hide it; the trash when it is there.
     pub fn show_contact(&mut self, id: ContactId, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tab(crate::app::Tab::Contacts, None, cx);
+        self.open_tab(crate::app::Tab::Contacts, cx);
         if let Some(s) = self.session() {
             let trashed = s.contact_trash.iter().any(|c| c.id == id);
             if trashed {
@@ -1153,7 +1153,6 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<CleisApp>) -> gpui_kit::Sta
                         if ev.click_count() < 2 {
                             if let Some(s) = this.session() {
                                 s.contacts_ui.filter = filter_to.clone();
-                                s.refilter();
                             }
                             cx.notify();
                         }
@@ -3640,7 +3639,6 @@ impl CleisApp {
             *x = c;
         }
         s.toast = Some(tr("Version used").into());
-        s.refilter();
         cx.notify();
     }
 }
@@ -4593,12 +4591,6 @@ impl CleisApp {
             .into()
         });
         cx.notify();
-    }
-
-    /// Moves a contact to another contacts space; an organization's contact stays in it and,
-    /// between two of its spaces, becomes a new contact there (as items, audit L-2).
-    pub fn move_contact(&mut self, id: ContactId, to: cleis_core::SpaceId, cx: &mut Context<Self>) {
-        self.move_contacts(vec![id], to, cx);
     }
 
     /// Moves contacts to another contacts space in one Ctrl+Z (D-192: several picked).

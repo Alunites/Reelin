@@ -366,7 +366,6 @@ impl CleisApp {
             Some(x) => *x = c,
             None => s.contacts.push(c),
         }
-        s.refilter();
         true
     }
 

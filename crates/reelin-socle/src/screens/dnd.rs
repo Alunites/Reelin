@@ -171,24 +171,6 @@ impl Render for NoGhost {
     }
 }
 
-pub fn entry_ghost(
-    d: &DraggedEntry,
-    _: gpui_kit::Point<gpui_kit::Pixels>,
-    _: &mut Window,
-    cx: &mut gpui_kit::App,
-) -> gpui_kit::Entity<Ghost> {
-    let letter = d.name.chars().next().unwrap_or('?');
-    let label = if d.more.len() > 1 {
-        crate::i18n::plural(d.more.len(), "{} item", "{} items").into()
-    } else {
-        d.name.clone()
-    };
-    cx.new(|_| Ghost {
-        letter: Some(letter),
-        label,
-    })
-}
-
 pub fn space_ghost(
     d: &DraggedSpace,
     _: gpui_kit::Point<gpui_kit::Pixels>,
@@ -334,76 +316,19 @@ impl CleisApp {
             return;
         };
         let head = text_width(&crate::i18n::tr_owned(&c.name), true) + 16.;
-        let longest = match c.table {
-            cleis_core::column::Table::Vault => s
-                .visible
-                .iter()
-                .map(|i| {
-                    let e = &s.entries[*i];
-                    match c.id.0.as_str() {
-                        "name" => text_width(&e.name, true) + 28.,
-                        "password" => 70.,
-                        _ => e
-                            .cell(&c)
-                            .map_or(0., |v| text_width(&v.display(&c.kind), false)),
-                    }
-                })
-                .fold(0., f32::max),
-            cleis_core::column::Table::Contacts => s
-                .contacts
-                .iter()
-                .map(|x| {
-                    x.cell(&c)
-                        .map_or(0., |v| text_width(&v.display(&c.kind), false))
-                })
-                .fold(0., f32::max),
-        };
+        let longest = s
+            .contacts
+            .iter()
+            .map(|x| {
+                x.cell(&c)
+                    .map_or(0., |v| text_width(&v.display(&c.kind), false))
+            })
+            .fold(0., f32::max);
         let w = (head.max(longest) + 24.).clamp(MIN_COL, MAX_COL).round();
         if let Some(c) = cleis_core::column::find_mut(&mut s.columns, table, id) {
             c.width = Some(w as u16);
         }
         self.save_columns(cx);
-    }
-
-    /// An item dropped on another one (My order, mockup 35d): it takes that place.
-    pub fn reorder_entry(&mut self, moved: EntryId, onto: EntryId, cx: &mut Context<Self>) {
-        use cleis_core::settings::SortBy;
-        if moved == onto {
-            return;
-        }
-        if self
-            .session()
-            .is_some_and(|s| s.prefs.sort_by != SortBy::Manual)
-        {
-            self.set_sort(SortBy::Manual, cx);
-        }
-        let Some(s) = self.session() else { return };
-        let mut order = s.prefs.item_order.clone();
-        // Items never placed join at the end, in the order shown.
-        for i in &s.visible {
-            let id = s.entries[*i].id;
-            if !order.contains(&id) {
-                order.push(id);
-            }
-        }
-        let from = order.iter().position(|x| *x == moved);
-        let to = order.iter().position(|x| *x == onto);
-        let (Some(from), Some(mut to)) = (from, to) else {
-            return;
-        };
-        let id = order.remove(from);
-        // Dropped on an item further down, it goes after it.
-        if from < to {
-            to = (to).min(order.len());
-            order.insert(to, id);
-        } else {
-            order.insert(to, id);
-        }
-        self.update_prefs(|p| p.item_order = order, cx);
-        if let Some(s) = self.session() {
-            s.refilter();
-        }
-        cx.notify();
     }
 
     /// A folder dropped on another of the same vault (mockup 35d): it takes that place.

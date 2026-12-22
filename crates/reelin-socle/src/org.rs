@@ -10,7 +10,7 @@
 use crate::app::{CleisApp, Phase, Session};
 use crate::i18n::tr;
 use cleis_core::org::*;
-use cleis_core::{Entry, MemberId, SpaceId};
+use cleis_core::{MemberId, SpaceId};
 use cleis_store::{EncryptionMode, SpaceInfo, SpaceKind};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -47,10 +47,6 @@ pub struct Membership {
     pub mine: Vec<String>,
 }
 
-/// `Membership::address` of an organization in a shared folder (D-78): the folder itself is
-/// this computer's (`Local::folder`), as it is not at the same place on every computer.
-pub const FOLDER: &str = "folder";
-
 impl Membership {
     pub fn key(&self) -> String {
         self.org.to_string()
@@ -65,10 +61,6 @@ impl Membership {
             }
         }
         out
-    }
-
-    pub fn in_folder(&self) -> bool {
-        self.address == FOLDER
     }
 
     pub fn trust(&self) -> Trust {
@@ -88,8 +80,6 @@ impl Membership {
 pub struct Local {
     pub remembered: Option<String>,
     pub last_ok: Option<i64>,
-    /// The organization's server runs on this computer, from this folder (D-63).
-    pub host_dir: Option<PathBuf>,
     /// The policy's offline access, as last received (audit L-3).
     #[serde(default)]
     pub offline_days: Option<u32>,
@@ -105,21 +95,15 @@ pub struct Local {
     pub access_with: Option<AccessWith>,
     /// Asked again after this many minutes without using Cleis (D-98).
     pub idle_mins: Option<u32>,
-    /// Wrong tries allowed before this computer locks (shared folder, D-98).
+    /// Wrong tries the organization allows before the server locks the access (D-98), as last
+    /// received.
     pub tries: u32,
-    /// Shared folder (D-98): the digest checked here, as last received (it is in the folder).
-    pub secret: Option<AccessSecret>,
-    /// Shared folder: wrong tries in a row on this computer, and when it locked itself.
-    pub fails: u32,
-    pub locked_at: Option<i64>,
     /// Mockup 67a: the tabs of the organization its lock closes, as last received; `None`:
     /// all of it.
     #[serde(default)]
     pub lock_parts: Option<cleis_core::org::LockParts>,
     /// The organization's logo (PNG, base64), shown when it asks (D-98).
     pub logo: Option<String>,
-    /// Shared folder (D-78): where the organization's folder is on this computer.
-    pub folder: Option<PathBuf>,
 }
 
 /// This computer's file for the organization `key` (one per organization, D-69); the first
@@ -986,12 +970,12 @@ impl CleisApp {
             // L-11 (comme Cleis 0.5.3) : une organisation sur son serveur ne garde rien ici ;
             // c'est le serveur qui demande quand il le faut (`pin_required`), jamais le poste
             // d'après ce qu'il savait.
-            let gardee_ici = m.in_folder() || s.vault.org_spaces_on_disk(&key).is_ok_and(|n| n > 0);
+            let gardee_ici = s.vault.org_spaces_on_disk(&key).is_ok_and(|n| n > 0);
             let pin = (!demo
                 && gardee_ici
                 && local.pin_hours.is_some()
                 && local.pin_until.is_none_or(|t| cleis_core::now() >= t))
-            .then(|| prompt_for(&local, m.in_folder()));
+            .then(|| prompt_for(&local));
             let mut o = OrgSession {
                 m,
                 token: None,
@@ -1198,7 +1182,6 @@ impl CleisApp {
         let Some(o) = &s.org else { return false };
         !self.demo
             && !self.no_shortcuts
-            && !o.m.in_folder()
             && o.token.is_some()
             && o.state.is_some()
             && !o.live.waiting
@@ -1378,44 +1361,28 @@ impl CleisApp {
                 o.local.offline_days = Some(state.policy.offline_days);
                 // D-79, D-98: what the organization asks, kept for the next start.
                 let rule = state.policy.access;
-                let folder = o.m.in_folder();
-                let secret_known = if folder {
-                    state.access_secret.is_some()
-                } else {
-                    state.pin_set
-                };
                 // Something to check: a password or PIN once set, or Windows Hello.
-                let asks = rule.on && (rule.with == AccessWith::Hello || secret_known);
-                let here = folder || rule.with == AccessWith::Hello;
+                let asks = rule.on && (rule.with == AccessWith::Hello || state.pin_set);
+                // Windows Hello is checked on this computer; the rest by the server.
+                let here = rule.with == AccessWith::Hello;
                 o.local.pin_hours = asks.then_some(rule.again_hours);
                 o.local.pin_len = (asks && rule.with == AccessWith::Pin).then_some(rule.length);
                 o.local.access_with = asks.then_some(rule.with);
                 o.local.idle_mins = rule.idle_mins.filter(|_| asks);
                 o.local.lock_parts = rule.tabs.then_some(rule.parts);
                 o.local.tries = rule.tries;
-                o.local.secret = state.access_secret.clone();
                 o.local.logo = state
                     .org
                     .logo
                     .as_ref()
                     .map(|b| data_encoding::BASE64.encode(b));
-                // An admin unlocked this member since this computer locked itself.
-                if let (Some(at), Some(reset)) = (o.local.locked_at, state.me.pin_reset)
-                    && reset > at
-                {
-                    o.local.locked_at = None;
-                    o.local.fails = 0;
-                    if let Some(p) = o.pin.as_mut() {
-                        p.locked = false;
-                    }
-                }
                 let was_asked = if !asks {
                     o.local.pin_until = None;
                     o.pin.take().is_some()
                 } else if here {
                     // Checked on this computer: a sync opens nothing; asked if never given.
                     if o.pin.is_none() && o.local.pin_until.is_none_or(|t| cleis_core::now() >= t) {
-                        o.pin = Some(prompt_for(&o.local, folder));
+                        o.pin = Some(prompt_for(&o.local));
                     }
                     false
                 } else {
@@ -2429,10 +2396,6 @@ impl CleisApp {
                 {
                     let _ = s.vault.remove_org_space(id);
                     let _ = crate::app::reload(s);
-                    if s.filter == crate::app::Filter::Space(id) {
-                        s.filter = crate::app::Filter::All;
-                        s.refilter();
-                    }
                 }
                 cx.notify();
             },
@@ -2670,25 +2633,6 @@ impl CleisApp {
         cx: &mut Context<Self>,
     ) {
         self.org_create_space(name, mode, reserved, (false, false, false), true, cx);
-    }
-
-    /// Mockup 69c: the copy of a folder of the vault in a shared sync, given to everybody.
-    pub fn org_new_shared_space(
-        &mut self,
-        name: String,
-        for_contacts: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<SpaceId> {
-        self.org_create_space_for(
-            name,
-            SpaceMode::EndToEnd,
-            false,
-            (for_contacts, false, false),
-            false,
-            (true, false, false),
-            None,
-            cx,
-        )
     }
 
     /// Lot 70 (D-245): the Billing space of the organization shown, end-to-end and reserved to
@@ -2939,19 +2883,13 @@ impl CleisApp {
                 {
                     let _ = s.vault.remove_org_space(id);
                     let _ = crate::app::reload(s);
-                } else if let Some(s) = app.session() {
-                    if !for_contacts && show {
-                        s.filter = crate::app::Filter::Space(id);
-                        s.refilter();
-                    }
-                    if !grants.is_empty() {
-                        app.org_request::<_, PushReply>(
-                            "/v1/grants",
-                            Grants { wraps: grants },
-                            |_, _, _| {},
-                            cx,
-                        );
-                    }
+                } else if !grants.is_empty() {
+                    app.org_request::<_, PushReply>(
+                        "/v1/grants",
+                        Grants { wraps: grants },
+                        |_, _, _| {},
+                        cx,
+                    );
                 }
                 cx.notify();
             },
@@ -3277,69 +3215,6 @@ impl CleisApp {
         .detach();
     }
 
-    /// Reports an action on an item to the organization it belongs to (D-69).
-    pub fn org_report(
-        &mut self,
-        action: Action,
-        entry: &Entry,
-        field: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(key) = self
-            .session()
-            .and_then(|s| s.org_of(entry.space).map(|o| o.m.key()))
-        else {
-            return;
-        };
-        self.in_org(&key, |app| app.org_report_here(action, entry, field, cx));
-    }
-
-    fn org_report_here(
-        &mut self,
-        action: Action,
-        entry: &Entry,
-        field: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(s) = self.session() else { return };
-        let Some(o) = s.org.as_ref() else { return };
-        let Some(st) = o.state.as_ref() else { return };
-        if !s.vault.is_org_space(entry.space).unwrap_or(false) || !st.policy.records(action) {
-            return;
-        }
-        // Reserved spaces: readable by the Super Admins only (D-61).
-        let reserved = o.is_reserved(entry.space);
-        let detail = if reserved {
-            st.org.super_public.as_ref()
-        } else {
-            st.org.org_public.as_ref()
-        };
-        let detail = detail
-            .and_then(|p| p.clone().try_into().ok())
-            .and_then(|p: [u8; 32]| {
-                let d = serde_json::to_vec(&EventDetail {
-                    item: entry.name.clone(),
-                    field: field.to_owned(),
-                })
-                .ok()?;
-                seamline_crypto::seal_to(&PublicKey(p), DETAIL_CONTEXT, &d).ok()
-            });
-        let req = Report {
-            action,
-            space: Some(entry.space),
-            item: Some(format!("entry/{}", entry.id)),
-            detail,
-        };
-        let Some(mut conn) = self.org_conn() else {
-            return;
-        };
-        // Fire and forget: a lost report is not worth an error message.
-        cx.background_spawn(async move {
-            let _: Result<PushReply, _> = conn.call("/v1/log", &req);
-        })
-        .detach();
-    }
-
     pub fn org_query_log(&mut self, cx: &mut Context<Self>) {
         let Some(o) = self.session().and_then(|s| s.org.as_mut()) else {
             return;
@@ -3478,13 +3353,9 @@ fn org_sheet(s: &Session, o: &OrgSession, st: &State, key: String) -> crate::kit
     }
 }
 
-/// The address as printed: the server, or "Shared folder".
+/// The address as printed: the server's.
 pub fn server_shown(m: &Membership) -> String {
-    if m.in_folder() {
-        tr("Shared folder").to_owned()
-    } else {
-        m.address.clone()
-    }
+    m.address.clone()
 }
 
 /// The server's pinned certificates, as fingerprints.
@@ -3692,15 +3563,11 @@ impl CleisApp {
             self.org_run(conn, cx);
             return;
         }
-        let secret = o.local.secret.clone();
-        let task = cx.background_spawn(async move {
-            match typed {
-                None => crate::opening::hello_check()
-                    .map(|_| true)
-                    .map_err(|e| e.to_string()),
-                Some(t) => Ok(secret.is_some_and(|s| seamline_server::access_matches(&s, &t))),
-            }
-        });
+        // Checked here: Windows Hello only (the PIN and the password go to the server).
+        let task =
+            cx.background_spawn(
+                async move { crate::opening::hello_check().map_err(|e| e.to_string()) },
+            );
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |app, cx| {
@@ -3712,9 +3579,8 @@ impl CleisApp {
         .detach();
     }
 
-    /// What this computer found (shared folder, Windows Hello): the spaces open until "Ask again
-    /// after", or a wrong try is counted.
-    fn org_checked_here(&mut self, r: Result<bool, String>, cx: &mut Context<Self>) {
+    /// What Windows Hello found: the spaces open until "Ask again after".
+    fn org_checked_here(&mut self, r: Result<(), String>, cx: &mut Context<Self>) {
         let path = self.path.clone();
         let Some(s) = self.session() else { return };
         let Some(o) = s.org.as_mut() else { return };
@@ -3722,36 +3588,13 @@ impl CleisApp {
         let Some(p) = o.pin.as_mut() else { return };
         p.busy = false;
         match r {
-            Ok(true) => {
+            Ok(()) => {
                 o.pin = None;
-                o.local.fails = 0;
                 o.local.pin_until = Some(
                     cleis_core::now() + i64::from(o.local.pin_hours.unwrap_or(8).max(1)) * 3600,
                 );
                 save_local_bare(&path, &key, &o.local);
                 let _ = crate::app::reload(s);
-            }
-            Ok(false) => {
-                o.local.fails += 1;
-                let tries = o.local.tries;
-                if tries > 0 && o.local.fails >= tries {
-                    o.local.locked_at = Some(cleis_core::now());
-                    p.locked = true;
-                } else {
-                    let left = tries.saturating_sub(o.local.fails);
-                    p.error = Some(if tries == 0 {
-                        tr("Wrong, try again").into()
-                    } else if left == 1 {
-                        tr("Wrong. 1 try left.").into()
-                    } else {
-                        crate::trf!("Wrong. {} tries left.", left)
-                    });
-                }
-                if let Some(b) = p.boxes.as_mut() {
-                    b.clear();
-                }
-                p.focused = false;
-                save_local_bare(&path, &key, &o.local);
             }
             Err(e) => p.error = Some(crate::i18n::tr_dynamic(&e)),
         }
@@ -3777,7 +3620,7 @@ impl CleisApp {
             let hours_due = o.local.pin_until.is_some_and(|t| now >= t);
             if idle_due || hours_due {
                 o.local.pin_until = None;
-                o.pin = Some(prompt_for(&o.local, o.m.in_folder()));
+                o.pin = Some(prompt_for(&o.local));
                 save_local_bare(&path, &o.m.key(), &o.local);
                 hid = true;
             }
@@ -3826,15 +3669,13 @@ impl CleisApp {
 
 /// The card an organization shows before its spaces (D-98): what it asks, checked by the server
 /// or here.
-pub fn prompt_for(local: &Local, folder: bool) -> PinPrompt {
+pub fn prompt_for(local: &Local) -> PinPrompt {
     let with = local.access_with.unwrap_or(AccessWith::Pin);
-    let mut p = PinPrompt::asking(
+    PinPrompt::asking(
         with,
         local.pin_len.unwrap_or(PIN_DEFAULT_LEN),
-        folder || with == AccessWith::Hello,
-    );
-    p.locked = folder && local.locked_at.is_some();
-    p
+        with == AccessWith::Hello,
+    )
 }
 
 /// This computer's file, without the remembered-device token (kept in the vault).

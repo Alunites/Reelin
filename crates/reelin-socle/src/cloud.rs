@@ -55,24 +55,6 @@ impl Cloud {
         }
     }
 
-    /// The page of the account where Cleis' access is taken away (every computer).
-    pub fn revoke_page(self) -> &'static str {
-        match self {
-            Cloud::Microsoft => "https://account.live.com/consent/Manage",
-            Cloud::Google => "https://myaccount.google.com/connections",
-        }
-    }
-
-    /// `custom` (D-110): a folder of the person's choice. Microsoft: the whole drive
-    /// (`Files.ReadWrite`, to list its folders). Google: only the files Cleis makes or that are
-    /// picked in Google's own window (`drive.file`, which that window wants alone).
-    /// The vault's sign-in, with the calendars too when asked (01/12/2026); not with Google's
-    /// picker, which wants its access alone.
-    pub fn sign_in_scopes(self, custom: bool, calendar: bool) -> String {
-        let _ = calendar;
-        self.all_scopes(custom)
-    }
-
     /// D-250 (11/12/2026, demande de l'utilisateur): every sign-in asks at once for all that
     /// Cleis can use (the vault's files, calendars, contacts, sending), so each use is switched
     /// on or off in Settings › Accounts without signing in again. Renewals keep asking only for
@@ -89,33 +71,6 @@ impl Cloud {
                 self.scopes(false)
             ),
             (Cloud::Google, true) => self.scopes(true).to_owned(),
-        }
-    }
-
-    /// Mockup 66f: the contacts, read only.
-    pub fn contacts_scope(self) -> &'static str {
-        match self {
-            Cloud::Microsoft => "Contacts.Read",
-            Cloud::Google => "https://www.googleapis.com/auth/contacts.readonly",
-        }
-    }
-
-    /// Mockup 66f: the address of the account's contacts (Google's People API has its own host).
-    pub fn contacts_url(self, api: &str) -> String {
-        match self {
-            Cloud::Microsoft => format!(
-                "{api}/me/contacts?$top=200&$select=displayName,givenName,surname,emailAddresses,mobilePhone,businessPhones,homePhones,companyName,jobTitle"
-            ),
-            Cloud::Google => {
-                let base = if api == GOOGLE_API {
-                    "https://people.googleapis.com"
-                } else {
-                    api
-                };
-                format!(
-                    "{base}/v1/people/me/connections?pageSize=1000&personFields=names,emailAddresses,phoneNumbers,organizations"
-                )
-            }
         }
     }
 
@@ -188,16 +143,6 @@ impl Endpoints {
     /// Google needs its secret, which only the release builds carry.
     pub fn usable(&self, c: Cloud) -> bool {
         !self.client_id.is_empty() && (c == Cloud::Microsoft || !self.secret.is_empty())
-    }
-
-    /// The endpoints of a place's `api` (kept in the place; the token address follows from it).
-    pub fn of_api(c: Cloud, api: &str) -> Self {
-        let official = Self::official(c);
-        if api.trim_end_matches('/') == official.api {
-            official
-        } else {
-            Self::stand_in(c, api.trim_end_matches('/'))
-        }
     }
 }
 
@@ -527,72 +472,6 @@ pub fn refresh_google(e: &Endpoints, refresh_token: &str) -> Result<Grant, Strin
         pct(refresh_token)
     );
     grant_of(&post_token(e, form)?, refresh_token)
-}
-
-/// A file read from a link (D-163: a subscribed calendar), 16 MiB at most.
-pub fn fetch(url: &str) -> Result<String, String> {
-    checked(url)?;
-    let mut r = agent()
-        .get(url)
-        .header("User-Agent", "Cleis")
-        .header("Accept", "text/calendar, */*")
-        .call()
-        .map_err(|e| e.to_string())?;
-    let status = r.status().as_u16();
-    if status >= 400 {
-        return Err(format!("The link answers {status}"));
-    }
-    let bytes = r
-        .body_mut()
-        .with_config()
-        .limit(16 * 1024 * 1024)
-        .read_to_vec()
-        .map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// A web page's head, for its card (D-171: a bookmark): 1 MiB at most, read as UTF-8.
-pub fn fetch_page(url: &str) -> Result<String, String> {
-    checked(url)?;
-    let mut r = agent()
-        .get(url)
-        // Sites answer browsers; some send nothing to an unknown agent.
-        .header("User-Agent", "Mozilla/5.0 (compatible; Cleis)")
-        .header(
-            "Accept",
-            "text/html, application/xhtml+xml;q=0.9, */*;q=0.5",
-        )
-        .call()
-        .map_err(|e| e.to_string())?;
-    let status = r.status().as_u16();
-    if status >= 400 {
-        return Err(format!("The page answers {status}"));
-    }
-    let mut bytes = vec![];
-    use std::io::Read;
-    let _ = r
-        .body_mut()
-        .as_reader()
-        .take(1024 * 1024)
-        .read_to_end(&mut bytes);
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// The bytes at `url` (a link's picture, mockup 64i), at most `max`.
-pub fn fetch_bytes(url: &str, max: u64) -> Result<Vec<u8>, String> {
-    checked(url)?;
-    let mut r = agent()
-        .get(url)
-        .header("User-Agent", "Mozilla/5.0 (compatible; Cleis)")
-        .call()
-        .map_err(|e| e.to_string())?;
-    if r.status().as_u16() >= 400 {
-        return Err(format!("{}", r.status().as_u16()));
-    }
-    let mut bytes = vec![];
-    use std::io::Read;
-    let _ = r.body_mut().as_reader().take(max).read_to_end(&mut bytes);
-    Ok(bytes)
 }
 
 /// Takes Cleis' access away from the account (Google; every computer).

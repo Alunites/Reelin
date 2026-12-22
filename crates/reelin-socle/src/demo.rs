@@ -664,12 +664,10 @@ pub fn org(s: &mut crate::app::Session) {
         local: crate::org::Local {
             remembered: None,
             last_ok: Some(now - 120),
-            host_dir: None,
             offline_days: None,
             pin_hours: None,
             pin_len: None,
             pin_until: None,
-            folder: None,
             logo: Some(data_encoding::BASE64.encode(&sample_logo())),
             ..Default::default()
         },

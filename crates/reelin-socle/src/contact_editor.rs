@@ -449,7 +449,6 @@ impl CleisApp {
                     &mut s.undo_records,
                     &mut s.redo_records,
                     crate::app::RecordStep {
-                        entries: vec![],
                         contacts: vec![(id, crate::app::Was::Live(before))],
                         ..Default::default()
                     },
@@ -498,7 +497,6 @@ impl CleisApp {
                         &mut s.undo_records,
                         &mut s.redo_records,
                         crate::app::RecordStep {
-                            entries: vec![],
                             contacts: vec![(contact, crate::app::Was::Live(before))],
                             ..Default::default()
                         },
@@ -544,7 +542,6 @@ impl CleisApp {
             &mut s.undo_records,
             &mut s.redo_records,
             crate::app::RecordStep {
-                entries: vec![],
                 contacts: vec![(id, crate::app::Was::Live(before))],
                 ..Default::default()
             },
@@ -561,10 +558,6 @@ impl CleisApp {
     /// Adds an empty row to a list and puts the cursor in it.
     pub fn add_contact_row(&mut self, id: ContactId, list: List, cx: &mut Context<Self>) {
         self.update_contact(id, |c| Some(contact_edit::add_row(c, list)), cx);
-    }
-
-    pub fn add_label(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.add_tag(text.trim(), cx);
     }
 
     /// A label, or a trade (D-252: its key), put on the shown contact.

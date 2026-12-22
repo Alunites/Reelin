@@ -55,11 +55,6 @@ pub fn calendar_of(s: &Session, key: &str) -> Option<SpaceId> {
         .map(|sp| sp.id)
 }
 
-/// Whether `space` is an organization's calendar.
-pub fn is_calendar(s: &Session, space: SpaceId) -> bool {
-    s.travail.spaces.iter().any(|sp| sp.id == space)
-}
-
 impl CleisApp {
     /// Reads the calendars once the vault is open.
     pub fn load_work(&mut self) {

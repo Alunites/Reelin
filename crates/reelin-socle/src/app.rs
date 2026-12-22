@@ -2,10 +2,9 @@
 
 use crate::i18n::tr;
 use crate::theme::{self, Appearance, Mode, Tokens};
+use cleis_core::Contact;
 use cleis_core::column::ColumnDef;
 use cleis_core::settings::Preferences;
-use cleis_core::text::matches;
-use cleis_core::{Contact, Entry, EntryId};
 use cleis_store::{LockedVault, SpaceInfo, Vault};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -14,52 +13,19 @@ use seamline_crypto::KdfParams;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Dialogs of the personal folders (D-62).
+/// Dialogs of the contacts' folders (D-62).
 pub enum FolderDialog {
-    New(Entity<InputState>),
     Rename(cleis_core::SpaceId, Entity<InputState>),
     Delete(cleis_core::SpaceId),
 }
 
+/// The screens of the socle that Reelin draws: its contacts, its billing, its settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
-    Vault,
-    /// Events and tasks (0.3.0).
-    Calendar,
-    /// Pages and tables (0.3.0, D-151).
-    Library,
     Contacts,
     /// Lot 70 (D-245): projects, quotes, invoices, purchases; the Billing space's members.
     Billing,
-    Health,
-    /// Organization activity log (screen 11): members who may audit.
-    Activity,
     Settings,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filter {
-    All,
-    Favorites,
-    RenewSoon,
-    Space(cleis_core::SpaceId),
-    /// "My vault": the whole personal vault, its folders included (a section, not a folder).
-    Personal,
-    /// An organization's section: all its spaces (`org_hash` of its key).
-    Org(u64),
-    /// One vault's favorites or items to renew, under its name (mockup 37j): `0` is the
-    /// personal vault, otherwise `org_hash` of the organization's key.
-    FavoritesOf(u64),
-    RenewSoonOf(u64),
-    Trash,
-}
-
-/// A stable number for an organization key, so that `Filter` stays `Copy`.
-pub fn org_hash(key: &str) -> u64 {
-    // FNV-1a: stable across runs (the filter is not saved, but tests compare it).
-    key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
 }
 
 /// A question asked before an action that cannot be undone.
@@ -161,10 +127,9 @@ pub enum Was<T> {
     Trashed(T),
 }
 
-/// One change of the Vault or the Contacts, undone as a whole (a move, an import, a field).
+/// One change of the Contacts, undone as a whole (a move, an import, a field).
 #[derive(Clone, Default)]
 pub struct RecordStep {
-    pub entries: Vec<(EntryId, Was<Entry>)>,
     pub contacts: Vec<(cleis_core::ContactId, Was<Contact>)>,
     /// Audit of 09/12 (bug 5): the columns as they were saved before (a column deleted, a
     /// type's field added).
@@ -177,19 +142,11 @@ pub struct RecordStep {
 
 impl RecordStep {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-            && self.contacts.is_empty()
-            && self.columns.is_none()
-            && self.folder.is_none()
+        self.contacts.is_empty() && self.columns.is_none() && self.folder.is_none()
     }
 
     /// Two steps made by one action, as one (the earlier state of each record kept).
     pub fn absorb(&mut self, later: RecordStep) {
-        for (id, w) in later.entries {
-            if !self.entries.iter().any(|(x, _)| *x == id) {
-                self.entries.push((id, w));
-            }
-        }
         for (id, w) in later.contacts {
             if !self.contacts.iter().any(|(x, _)| *x == id) {
                 self.contacts.push((id, w));
@@ -231,9 +188,6 @@ pub fn push_step(undo: &mut Vec<RecordStep>, redo: &mut Vec<RecordStep>, step: R
 
 pub struct Session {
     pub vault: Vault,
-    pub entries: Vec<Entry>,
-    /// Items in the trash (restorable until emptied).
-    pub trash: Vec<Entry>,
     pub contacts: Vec<Contact>,
     /// The duplicates found among the contacts, kept while they are unchanged (09/12/2026:
     /// looked for at every frame, they slowed 3,000 contacts down).
@@ -251,17 +205,9 @@ pub struct Session {
     pub redo_records: Vec<RecordStep>,
     /// Set while Ctrl+Z puts things back: what it saves is not a new step.
     pub quiet_steps: bool,
-    /// Items and contacts picked together (D-161: Ctrl+click, Shift+click), acted on at once
-    /// from the bar above the list.
-    pub picked: std::collections::BTreeSet<EntryId>,
     pub picked_contacts: std::collections::BTreeSet<cleis_core::ContactId>,
     pub prefs: Preferences,
     pub tab: Tab,
-    pub filter: Filter,
-    pub selected: Option<EntryId>,
-    pub search: Entity<InputState>,
-    pub query: String,
-    pub reveal: bool,
     pub toast: Option<SharedString>,
     /// L-11 : l'organisation qui quitte le disque du poste (une fois, au premier tour).
     pub hors_disque: Option<crate::hors_disque::HorsDisque>,
@@ -270,8 +216,6 @@ pub struct Session {
     pub promoted: std::collections::HashSet<cleis_core::MemberId>,
     /// The everyone's spaces (contacts folders, calendar) given to a member this session.
     pub given_everyone: std::collections::HashSet<(cleis_core::MemberId, cleis_core::SpaceId)>,
-    /// Indices into `entries`, filtered and sorted by name.
-    pub visible: Vec<usize>,
     pub selected_contact: Option<cleis_core::ContactId>,
     pub settings_page: &'static str,
     /// Shortcut being recorded in Settings › Autofill (`"qa"` or `"best"`).
@@ -282,9 +226,6 @@ pub struct Session {
     pub main_focus: gpui_kit::FocusHandle,
     /// Inspector on its History tab.
     pub history_tab: bool,
-    /// The item panel's Linked tab (mockup 71d), and its contact picker open.
-    pub linked_tab: bool,
-    pub link_contact_menu: bool,
     /// Question shown over the window.
     pub confirm: Option<Confirm>,
     /// The sign-in label asked to be deleted (D-113).
@@ -330,12 +271,8 @@ pub struct Session {
     pub billing: crate::billing::Billing,
     /// Open select of Settings › Preferences.
     pub pref_menu: Option<&'static str>,
-    /// Vault toolbar: Filter menu (screen 01b) and Cards view.
-    pub vault_filter: VaultFilter,
-    pub filter_menu: bool,
-    /// The "Move to" menu of the bar of several items or contacts picked (D-192).
+    /// The "Move to" menu of the contacts picked (D-192).
     pub picked_move: bool,
-    pub vault_cards: bool,
     /// The organization shown (tab, settings, activity), if any (D-59). The vault's other
     /// organizations wait in `orgs_idle` and take its place while they are shown or synced (D-69).
     /// This computer's id for the vault (`org::device_id`).
@@ -346,8 +283,6 @@ pub struct Session {
     pub essai: bool,
     /// Preferences › Vaults: the personal vault's name box, and its subscription.
     pub vault_name: Option<(Entity<InputState>, Subscription)>,
-    /// What the Vault tab shows when the personal vault has its own tab (D-69).
-    pub scope: Scope,
     /// Personal folders (D-62): the dialog open, the folder whose menu is open.
     pub folder: Option<FolderDialog>,
     pub folder_menu: Option<cleis_core::SpaceId>,
@@ -361,8 +296,6 @@ pub struct Session {
     pub leaving: std::collections::HashMap<String, std::time::Instant>,
     /// A tab dragged along the top bar: the pointer's x (the insertion line follows it).
     pub tab_drag_x: Option<f32>,
-    /// The item and the contact whose inspector is sliding out.
-    pub leaving_entry: Option<EntryId>,
     pub leaving_contact: Option<cleis_core::ContactId>,
     /// The calendar open below a date box (mockup 35g).
     pub calendar: Option<crate::screens::calendar::Calendar>,
@@ -388,54 +321,7 @@ pub struct Session {
     pub pages: crate::pages::Pages,
 }
 
-/// Vaults shown by the Vault tab: everything (one tab), the personal vault, or one organization
-/// (its key), when Preferences › Vaults gives each its tab (D-69).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Scope {
-    All,
-    Personal,
-    Org(String),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VaultFilter {
-    pub subs: std::collections::BTreeSet<cleis_core::Subscription>,
-    /// `Some(true)`: with a 2FA code, `Some(false)`: without.
-    pub two_fa: Option<bool>,
-    /// Mockup 49a, "Show": favorites only.
-    pub favorites: bool,
-    /// Mockup 49a, "Show": items holding recovery codes only.
-    pub recovery: bool,
-}
-
-impl VaultFilter {
-    pub fn count(&self) -> usize {
-        self.subs.len()
-            + usize::from(self.two_fa.is_some())
-            + usize::from(self.favorites)
-            + usize::from(self.recovery)
-    }
-
-    /// Whether `e` passes the filters that are on.
-    pub fn keeps(&self, e: &cleis_core::Entry) -> bool {
-        (self.subs.is_empty() || self.subs.contains(&e.status()))
-            && self.two_fa.is_none_or(|w| e.totp.is_some() == w)
-            && (!self.favorites || e.favorite)
-            && (!self.recovery || !e.recovery.is_empty())
-    }
-}
-
 impl Session {
-    pub fn was_entry(&self, id: EntryId) -> Was<Entry> {
-        if let Some(e) = self.entries.iter().find(|e| e.id == id) {
-            Was::Live(e.clone())
-        } else if let Some(e) = self.trash.iter().find(|e| e.id == id) {
-            Was::Trashed(e.clone())
-        } else {
-            Was::Missing
-        }
-    }
-
     pub fn was_contact(&self, id: cleis_core::ContactId) -> Was<Contact> {
         if let Some(c) = self.contacts.iter().find(|c| c.id == id) {
             Was::Live(c.clone())
@@ -451,16 +337,6 @@ impl Session {
         push_step(&mut self.undo_records, &mut self.redo_records, step);
     }
 
-    /// These items as they are now, before a change.
-    /// The items picked with `id` when it is one of several picked (D-192), else `id` alone.
-    pub fn picked_with(&self, id: EntryId) -> Vec<EntryId> {
-        if self.picked.len() > 1 && self.picked.contains(&id) {
-            self.picked.iter().copied().collect()
-        } else {
-            vec![id]
-        }
-    }
-
     /// As [`Session::picked_with`], for contacts.
     pub fn picked_contacts_with(&self, id: cleis_core::ContactId) -> Vec<cleis_core::ContactId> {
         if self.picked_contacts.len() > 1 && self.picked_contacts.contains(&id) {
@@ -468,14 +344,6 @@ impl Session {
         } else {
             vec![id]
         }
-    }
-
-    pub fn remember_entries(&mut self, ids: &[EntryId]) {
-        let entries = ids.iter().map(|id| (*id, self.was_entry(*id))).collect();
-        self.remember(RecordStep {
-            entries,
-            ..Default::default()
-        });
     }
 
     /// The steps kept since the stack had `from` of them, made one (one action, one Ctrl+Z).
@@ -496,26 +364,18 @@ impl Session {
         if self.quiet_steps {
             return;
         }
-        let (entries, contacts) = match &f {
-            FolderStep::Deleted(info, _) => (
-                self.entries
-                    .iter()
-                    .chain(self.trash.iter())
-                    .filter(|e| e.space == info.id)
-                    .map(|e| (e.id, self.was_entry(e.id)))
-                    .collect(),
-                self.contacts
-                    .iter()
-                    .chain(self.contact_trash.iter())
-                    .filter(|c| c.space == info.id)
-                    .map(|c| (c.id, self.was_contact(c.id)))
-                    .collect(),
-            ),
-            _ => (vec![], vec![]),
+        let contacts = match &f {
+            FolderStep::Deleted(info, _) => self
+                .contacts
+                .iter()
+                .chain(self.contact_trash.iter())
+                .filter(|c| c.space == info.id)
+                .map(|c| (c.id, self.was_contact(c.id)))
+                .collect(),
+            _ => vec![],
         };
         let tab = self.tab;
         self.remember(RecordStep {
-            entries,
             contacts,
             folder: Some(f),
             tab: Some(tab),
@@ -536,105 +396,6 @@ impl Session {
     pub fn forget_records(&mut self) {
         self.undo_records.clear();
         self.redo_records.clear();
-    }
-
-    /// What an item's cell in column `c` is sorted by: as the table shows it (a formula's
-    /// result, whether it has a 2FA code, its folder's name); a secret only by being there.
-    fn entry_key(
-        &self,
-        i: usize,
-        c: &cleis_core::column::ColumnDef,
-    ) -> Option<cleis_core::column::SortKey> {
-        use cleis_core::column::{ColumnKind, SortKey};
-        let e = &self.entries[i];
-        match &c.kind {
-            ColumnKind::Formula { expr } => {
-                return e
-                    .compute(expr, &self.columns)
-                    .ok()
-                    .flatten()
-                    .map(|n| SortKey::Num(n.value));
-            }
-            ColumnKind::Totp => return e.totp.is_some().then_some(SortKey::Num(1.)),
-            ColumnKind::Secret if !c.builtin => {
-                return e.cell(c).is_some().then_some(SortKey::Num(1.));
-            }
-            _ => {}
-        }
-        if c.builtin && c.id.0 == "space" {
-            let (_, folder) = self.folder_label(e.space, false);
-            return SortKey::of(&cleis_core::column::Value::Text(folder), &c.kind);
-        }
-        e.cell(c).and_then(|v| SortKey::of(&v, &c.kind))
-    }
-
-    /// The order chosen in the list's menu (Sort by ▸, 26/11/2026); by name within ties.
-    fn sort(&self, v: &mut [usize]) {
-        use cleis_core::settings::SortBy;
-        use std::cmp::Reverse;
-        let name = |i: &usize| cleis_core::text::fold(&self.entries[*i].name);
-        // A column's heading clicked (03/12/2026): that column, up or down, by name within ties.
-        if let Some(cs) = &self.prefs.vault_sort
-            && let Some(c) = self
-                .columns
-                .iter()
-                .find(|c| c.table == cleis_core::column::Table::Vault && c.id.0 == cs.column)
-        {
-            let keys: std::collections::HashMap<usize, Option<cleis_core::column::SortKey>> =
-                v.iter().map(|i| (*i, self.entry_key(*i, c))).collect();
-            v.sort_by(|a, b| {
-                cleis_core::column::SortKey::order(&keys[a], &keys[b], cs.desc)
-                    .then_with(|| name(a).cmp(&name(b)))
-            });
-            return;
-        }
-        match self.prefs.sort_by {
-            SortBy::Name => v.sort_by_key(name),
-            SortBy::Edited => v.sort_by_key(|i| (Reverse(self.entries[*i].updated), name(i))),
-            // As the Price column shows it (D-121: several subscriptions added up).
-            SortBy::Price => {
-                let col = self
-                    .columns
-                    .iter()
-                    .find(|c| c.id.0 == "price" && c.table == cleis_core::column::Table::Vault);
-                v.sort_by_key(|i| {
-                    let e = &self.entries[*i];
-                    let y = match col.and_then(|c| e.cell(c)) {
-                        Some(cleis_core::column::Value::Money(m)) => Some(m.yearly_cents()),
-                        _ => None,
-                    };
-                    (Reverse(y), name(i))
-                })
-            }
-            // The nearest renewal first; without a date, last.
-            SortBy::Renewal => {
-                // D-121: the next date among the item's subscriptions.
-                let today = cleis_core::entry::today_days();
-                v.sort_by_key(|i| {
-                    let r = self.entries[*i].next_renewal_on(today);
-                    (r.is_none(), r, name(i))
-                })
-            }
-            SortBy::Manual => {
-                let pos = |i: &usize| {
-                    let id = self.entries[*i].id;
-                    self.prefs
-                        .item_order
-                        .iter()
-                        .position(|x| *x == id)
-                        .unwrap_or(usize::MAX)
-                };
-                v.sort_by_key(|i| (pos(i), name(i)));
-            }
-        }
-    }
-
-    /// Whether the vault list shows its folder lines (mockup 48a): All items, My vault, an
-    /// organization's section, as a table, when Preferences › Lists › Folder lines is on.
-    pub fn folder_lines(&self) -> bool {
-        self.prefs.folder_lines
-            && !self.vault_cards
-            && matches!(self.filter, Filter::All | Filter::Personal | Filter::Org(_))
     }
 
     /// Where each space's items come in a list with folder lines: the personal vault first (its
@@ -751,81 +512,10 @@ impl Session {
         }
     }
 
-    /// Whether a space belongs to vault `h` (`0`: personal, else `org_hash` of the key).
-    pub fn in_vault(&self, h: u64, space: cleis_core::SpaceId) -> bool {
-        if h == 0 {
-            self.scope_has(&Scope::Personal, space)
-        } else {
-            self.org_of(space)
-                .is_some_and(|o| org_hash(&o.m.key()) == h)
-        }
-    }
-
-    pub fn refilter(&mut self) {
-        let q = self.query.trim().to_owned();
-        let mut v: Vec<usize> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| match self.filter {
-                Filter::All => true,
-                Filter::Favorites => e.favorite,
-                Filter::RenewSoon => e.status() == cleis_core::Subscription::RenewSoon,
-                Filter::Space(s) => e.space == s,
-                Filter::Personal => self.scope_has(&Scope::Personal, e.space),
-                Filter::Org(h) => self
-                    .org_of(e.space)
-                    .is_some_and(|o| org_hash(&o.m.key()) == h),
-                Filter::FavoritesOf(h) => e.favorite && self.in_vault(h, e.space),
-                Filter::RenewSoonOf(h) => {
-                    e.status() == cleis_core::Subscription::RenewSoon && self.in_vault(h, e.space)
-                }
-                Filter::Trash => false,
-            })
-            .filter(|(_, e)| q.is_empty() || matches(&e.search_text(), &q))
-            .filter(|(_, e)| self.in_scope(e.space))
-            // Mockup 63: a locked part stays out of the lists.
-            .filter(|(_, e)| !self.hides("vault", e.space))
-            .filter(|(_, e)| self.vault_filter.keeps(e))
-            .map(|(i, _)| i)
-            .collect();
-        self.sort(&mut v);
-        // Mockup 48a: grouped by folder, each folder keeping the sort within it.
-        if self.folder_lines() {
-            let ranks = self.space_ranks(false);
-            v.sort_by_key(|i| {
-                ranks
-                    .get(&self.entries[*i].space)
-                    .copied()
-                    .unwrap_or((usize::MAX, usize::MAX))
-            });
-        }
-        self.visible = v;
-        // The trash view has its own list: the vault selection waits for the return.
-        if self.filter == Filter::Trash {
-            return;
-        }
-        // An item no longer listed is let go; nothing is chosen in its place (the panel on the
-        // right opens on a click or a search, 26/11/2026).
-        if self
-            .selected
-            .is_some_and(|s| !self.visible.iter().any(|i| self.entries[*i].id == s))
-        {
-            self.selected = None;
-        }
-        // A search does not open its best match in the panel (03/12/2026, user's request):
-        // the panel opens on a click, or on Enter in the search box.
-    }
-
     /// Minutes of inactivity before Cleis locks: this vault's own choice. An organization only
     /// hides its own spaces after its own delay (D-98).
     pub fn lock_after(&self) -> Option<u32> {
         self.prefs.lock_after_mins
-    }
-
-    /// Whether this item's password may be shown (an organization role may only copy and fill).
-    pub fn may_see(&self, e: &Entry) -> bool {
-        self.may(e.space, cleis_core::org::Perm::See)
     }
 
     /// What the member's role allows in `space`, narrowed there (D-101); everything in a
@@ -881,26 +571,6 @@ impl Session {
         )
     }
 
-    /// Where something new goes (27/11/2026): the folder shown; in an organization shown (its
-    /// tab, its section), its first folder this member may write in; otherwise the personal
-    /// vault. `None`: nowhere this member may add.
-    pub fn target_space(&self) -> Option<cleis_core::SpaceId> {
-        if let Filter::Space(sp) = self.filter {
-            return self.may(sp, cleis_core::org::Perm::Edit).then_some(sp);
-        }
-        match crate::screens::org::org_in_view(self) {
-            Some(o) => self
-                .spaces
-                .iter()
-                .filter(|sp| !sp.for_contacts && o.names.contains_key(&sp.id))
-                .map(|sp| sp.id)
-                .find(|sp| {
-                    o.can(cleis_core::org::Perm::Edit) && self.may(*sp, cleis_core::org::Perm::Edit)
-                }),
-            None => Some(self.vault.home_space()),
-        }
-    }
-
     /// The organization a space belongs to.
     pub fn org_of(&self, space: cleis_core::SpaceId) -> Option<&crate::org::OrgSession> {
         self.all_orgs().find(|o| o.names.contains_key(&space))
@@ -912,38 +582,9 @@ impl Session {
         10
     }
 
-    /// Whether an item of `space` is shown by the current scope (D-69).
-    pub fn in_scope(&self, space: cleis_core::SpaceId) -> bool {
-        self.scope_has(&self.scope, space)
-    }
-
-    /// Whether `space` is in the vault(s) `scope` names (vault tabs, Health filter).
-    pub fn scope_has(&self, scope: &Scope, space: cleis_core::SpaceId) -> bool {
-        match scope {
-            Scope::All => true,
-            Scope::Personal => self
-                .spaces
-                .iter()
-                .find(|x| x.id == space)
-                .is_some_and(|x| x.kind == cleis_store::SpaceKind::Personal),
-            Scope::Org(k) => self.org_of(space).is_some_and(|o| o.m.key() == *k),
-        }
-    }
-
     /// Whether a right-click menu is open on this row (outlined, not selected).
     pub fn aimed(&self, target: crate::screens::ctx::CtxTarget) -> bool {
         self.ctx.as_ref().is_some_and(|m| m.target == target)
-    }
-
-    /// Vaults in their own tabs: only with an organization, the personal vault alone needs no
-    /// tab of its own (27/11/2026).
-    pub fn vault_tabs(&self) -> bool {
-        self.prefs.vault_tabs && self.all_orgs().next().is_some()
-    }
-
-    pub fn selected_entry(&self) -> Option<&Entry> {
-        self.selected
-            .and_then(|id| self.entries.iter().find(|e| e.id == id))
     }
 }
 
@@ -1143,18 +784,6 @@ impl CleisApp {
             s.contacts_ui.menu = None;
             s.leaving_contact = Some(id);
             self.mark_leaving("contacts-inspector", cx);
-            cx.notify();
-        }
-    }
-
-    /// No item selected: the inspector closes (click in the void, its "×").
-    pub fn deselect(&mut self, cx: &mut Context<Self>) {
-        if let Some(s) = self.session()
-            && let Some(id) = s.selected.take()
-        {
-            s.reveal = false;
-            s.leaving_entry = Some(id);
-            self.mark_leaving("vault-inspector", cx);
             cx.notify();
         }
     }
@@ -1671,15 +1300,9 @@ impl CleisApp {
         let _ = std::fs::remove_file(std::path::PathBuf::from(bio));
         let load = || -> cleis_store::Result<_> {
             Ok((
-                vault.entries()?,
-                vault.trashed_entries()?,
                 vault.contacts()?,
                 vault.spaces()?,
-                {
-                    let mut c = vault.vault_columns()?;
-                    c.extend(vault.contact_columns()?);
-                    c
-                },
+                vault.contact_columns()?,
                 // A new vault keeps the language already shown (system's, or chosen) (U-9).
                 vault.saved_preferences()?.unwrap_or_else(|| Preferences {
                     language: crate::i18n::current_tag().into(),
@@ -1687,7 +1310,7 @@ impl CleisApp {
                 }),
             ))
         };
-        let (entries, trash, contacts, spaces, columns, prefs) = match load() {
+        let (contacts, spaces, columns, prefs) = match load() {
             Ok(x) => x,
             Err(e) => {
                 let mut u = Unlock::new(&self.path, window, cx);
@@ -1699,33 +1322,10 @@ impl CleisApp {
         };
         // The language first, so the boxes below get their placeholders in it.
         self.apply_appearance(&prefs, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-        self._subs =
-            vec![
-                cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
-                    let Phase::Main(s) = &mut this.phase else {
-                        return;
-                    };
-                    match ev {
-                        InputEvent::Change => {
-                            s.query = input.read(cx).value().to_string();
-                            s.refilter();
-                            cx.notify();
-                        }
-                        // Enter opens the first item found (03/12/2026).
-                        InputEvent::PressEnter { .. } if !s.query.is_empty() => {
-                            s.selected = s.visible.first().map(|i| s.entries[*i].id);
-                            cx.notify();
-                        }
-                        _ => {}
-                    }
-                }),
-            ];
+        self._subs = vec![];
         let contact_trash = vault.trashed_contacts().unwrap_or_default();
         let mut s = Session {
             vault,
-            entries,
-            trash,
             contacts,
             dups_seen: Default::default(),
             spaces,
@@ -1735,28 +1335,19 @@ impl CleisApp {
             undo_records: vec![],
             redo_records: vec![],
             quiet_steps: false,
-            picked: Default::default(),
             picked_contacts: Default::default(),
             prefs,
-            tab: Tab::Vault,
-            filter: Filter::All,
-            selected: None,
-            search,
-            query: String::new(),
-            reveal: false,
+            tab: Tab::Contacts,
             toast: None,
             hors_disque: None,
             promoted: Default::default(),
             given_everyone: Default::default(),
-            visible: vec![],
             selected_contact: None,
             settings_page: "Preferences",
             recording: None,
             keys_focus: cx.focus_handle(),
             main_focus: cx.focus_handle(),
             history_tab: false,
-            linked_tab: false,
-            link_contact_menu: false,
             confirm: None,
             label_to_delete: None,
             win_w: 1440.,
@@ -1779,17 +1370,13 @@ impl CleisApp {
             mailbox: Default::default(),
             billing: Default::default(),
             pref_menu: None,
-            vault_filter: Default::default(),
-            filter_menu: false,
             picked_move: false,
-            vault_cards: false,
             folder: None,
             folder_menu: None,
             customize: false,
             resize: None,
             panel_drag: None,
             leaving: Default::default(),
-            leaving_entry: None,
             tab_drag_x: None,
             leaving_contact: None,
             calendar: None,
@@ -1803,7 +1390,6 @@ impl CleisApp {
             device: crate::org::device_id(&self.path),
             essai: false,
             vault_name: None,
-            scope: Scope::All,
             join: Default::default(),
             join_subs: vec![],
             pin_setup: None,
@@ -1859,7 +1445,7 @@ impl CleisApp {
         }
         s.lang_fr = fr;
         s.contacts_ui.editor = None;
-        let mut boxes = vec![(s.search.clone(), "Search")];
+        let mut boxes = vec![];
         if let Some(i) = &s.contacts_ui.search {
             boxes.push((i.clone(), "Search"));
         }
@@ -1995,56 +1581,6 @@ impl CleisApp {
         .detach();
     }
 
-    /// [`Self::copy`] of an item's field; an organization's item is written to its log.
-    pub fn copy_of(&mut self, entry: EntryId, text: String, what: &str, cx: &mut Context<Self>) {
-        self.copy_of_from(entry, text, what, None, cx)
-    }
-
-    /// [`Self::copy_of`] asked from Quick Access over `fg` (14/12/2026): a locked part is
-    /// unlocked as for a fill, Cleis's window stays where it is.
-    pub fn copy_of_from(
-        &mut self,
-        entry: EntryId,
-        text: String,
-        what: &str,
-        _fg: Option<cleis_autofill::Foreground>,
-        cx: &mut Context<Self>,
-    ) {
-        // Audit L-4: the role's "Copy, fill" right.
-        if let Some(s) = self.session()
-            && s.entries
-                .iter()
-                .find(|e| e.id == entry)
-                .is_some_and(|e| !s.may(e.space, cleis_core::org::Perm::Fill))
-        {
-            s.toast = Some(tr("Your role does not allow copying this item").into());
-            cx.notify();
-            return;
-        }
-        if let Some(e) = self
-            .session()
-            .and_then(|s| s.entries.iter().find(|e| e.id == entry).cloned())
-        {
-            self.org_report(
-                cleis_core::org::Action::Copied,
-                &e,
-                &what.to_lowercase(),
-                cx,
-            );
-        }
-        // D-177: the organization asks that its items go away after the first paste.
-        let once = self.session().is_some_and(|s| {
-            s.prefs.clipboard_after_paste
-                || s.entries
-                    .iter()
-                    .find(|e| e.id == entry)
-                    .and_then(|e| s.org_of(e.space))
-                    .and_then(|o| o.policy())
-                    .is_some_and(|p| p.clear_after_paste)
-        });
-        self.copy_with(text, what, once, cx);
-    }
-
     pub fn touch_activity(&mut self) {
         if let Phase::Main(s) = &mut self.phase {
             s.last_activity = std::time::Instant::now();
@@ -2077,7 +1613,7 @@ impl Render for CleisApp {
             && let Phase::Main(s) = &self.phase
             && s.tab != tab
         {
-            self.open_tab(tab, None, cx);
+            self.open_tab(tab, cx);
         }
         let screen = match &self.phase {
             Phase::Welcome(_) => {

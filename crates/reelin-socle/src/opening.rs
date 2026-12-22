@@ -118,13 +118,6 @@ pub fn hello_available() -> bool {
 pub type HelloStandIn = fn(&[u8]) -> Result<Zeroizing<[u8; 32]>, String>;
 static STAND_IN: std::sync::Mutex<Option<HelloStandIn>> = std::sync::Mutex::new(None);
 
-/// Tests only: Windows Hello answered by `f` from now on in this process.
-pub fn set_hello_stand_in(f: Option<HelloStandIn>) {
-    if let Ok(mut s) = STAND_IN.lock() {
-        *s = f;
-    }
-}
-
 fn stand_in() -> Option<HelloStandIn> {
     STAND_IN.lock().ok().and_then(|s| *s)
 }

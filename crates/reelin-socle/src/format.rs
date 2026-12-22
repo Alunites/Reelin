@@ -1,11 +1,7 @@
 //! Display formatting (English locale for now; French at release).
 
-use crate::i18n::tr;
-use crate::theme::Tokens;
-use crate::ui::{Tone, chip};
 use cleis_core::formula::Num;
-use cleis_core::{Money, Period, Subscription};
-use gpui_kit::Div;
+use cleis_core::{Money, Period};
 
 fn group_thousands(n: i64) -> String {
     // French (D-183): a narrow no-break space between thousands, `1 679`.
@@ -81,15 +77,6 @@ pub fn cell(c: &cleis_core::library::Cell, kind: &cleis_core::library::FieldKind
     }
 }
 
-pub fn period_suffix(p: Period) -> &'static str {
-    crate::i18n::tr(match p {
-        Period::Month => " /mo",
-        Period::Quarter => " /qtr",
-        Period::Year => " /yr",
-        Period::OneTime => "",
-    })
-}
-
 pub fn period_long(p: Period) -> &'static str {
     crate::i18n::tr(match p {
         Period::Month => " / month",
@@ -112,18 +99,6 @@ pub fn num(n: &Num) -> String {
             }
         }
     }
-}
-
-pub fn subscription_chip(t: &Tokens, s: Subscription) -> Option<Div> {
-    let (tone, label) = match s {
-        Subscription::None => return None,
-        Subscription::Active => (Tone::Ok, tr("Active")),
-        Subscription::Free => (Tone::Neutral, tr("Free")),
-        Subscription::RenewSoon => (Tone::Warn, tr("Renew soon")),
-        Subscription::Pending => (Tone::Neutral, tr("Pending")),
-        Subscription::Off => (Tone::Neutral, tr("Off")),
-    };
-    Some(chip(t, tone, label, true))
 }
 
 #[cfg(test)]

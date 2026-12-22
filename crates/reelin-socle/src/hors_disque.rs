@@ -42,10 +42,10 @@ pub struct HorsDisque {
 
 /// Avant un tour de synchronisation de `cle` : une organisation d'un serveur dont des espaces
 /// sont encore dans le fichier commence à le quitter ; une organisation qui n'y est plus reste
-/// en mémoire tout de suite. Un dossier partagé (sans serveur) n'est pas concerné.
+/// en mémoire tout de suite.
 pub fn avant(s: &mut Session, cle: &str) {
     let Some(o) = s.org.as_ref() else { return };
-    if o.m.in_folder() || s.vault.is_volatile_org(cle) {
+    if s.vault.is_volatile_org(cle) {
         return;
     }
     match s.vault.org_spaces_on_disk(cle) {

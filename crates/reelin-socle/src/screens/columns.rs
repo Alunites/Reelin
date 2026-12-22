@@ -430,7 +430,6 @@ impl CleisApp {
                     table,
                 }),
             };
-            s.filter_menu = false;
         }
         cx.notify();
     }
@@ -439,8 +438,7 @@ impl CleisApp {
         let Some(s) = self.session() else { return };
         // Audit of 09/12 (bug 5): the columns as they were saved, for Ctrl+Z.
         if !s.quiet_steps {
-            let mut before = s.vault.vault_columns().unwrap_or_default();
-            before.extend(s.vault.contact_columns().unwrap_or_default());
+            let before = s.vault.contact_columns().unwrap_or_default();
             let same =
                 before.len() == s.columns.len() && before.iter().all(|c| s.columns.contains(c));
             if !same {
@@ -452,16 +450,15 @@ impl CleisApp {
                 });
             }
         }
-        let of = |t: Table| -> Vec<ColumnDef> {
-            s.columns.iter().filter(|c| c.table == t).cloned().collect()
-        };
-        let (vault_cols, contact_cols) = (of(Table::Vault), of(Table::Contacts));
+        let contact_cols: Vec<ColumnDef> = s
+            .columns
+            .iter()
+            .filter(|c| c.table == Table::Contacts)
+            .cloned()
+            .collect();
         // The inspector's boxes follow the custom columns.
         s.contacts_ui.editor = None;
-        let r = s
-            .vault
-            .set_vault_columns(&vault_cols)
-            .and_then(|()| s.vault.set_contact_columns(&contact_cols));
+        let r = s.vault.set_contact_columns(&contact_cols);
         if let Err(e) = r {
             s.toast = Some(crate::trf!("Columns not saved: {}", e).into());
         }
@@ -525,17 +522,6 @@ impl CleisApp {
         cx.notify();
     }
 
-    /// Fills the open form as in the mockup (screenshots only).
-    pub fn demo_new_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(n) = self.new_column_form() {
-            n.kind = 4;
-            let name = n.name.clone();
-            name.update(cx, |st, cx| {
-                st.set_value(tr("Cancellation date"), window, cx)
-            });
-        }
-    }
-
     fn create_column(&mut self, cx: &mut Context<Self>) {
         let Phase::Main(s) = &mut self.phase else {
             return;
@@ -554,13 +540,8 @@ impl CleisApp {
         let extra = n.extra.read(cx).value().to_string();
         let scope = if n.all_spaces {
             ColumnScope::AllSpaces
-        } else if table == Table::Contacts {
-            ColumnScope::Space(contacts_folder.unwrap_or_else(|| s.vault.home_space()))
         } else {
-            match s.filter {
-                crate::app::Filter::Space(sp) => ColumnScope::Space(sp),
-                _ => ColumnScope::Space(s.vault.home_space()),
-            }
+            ColumnScope::Space(contacts_folder.unwrap_or_else(|| s.vault.home_space()))
         };
         let result = kind_from(NEW_KINDS[n.kind].0, &extra, &s.prefs.currency)
             .and_then(|k| add_custom(&mut s.columns, table, &name, k, scope));

@@ -118,23 +118,6 @@ pub fn icon_button(id: impl Into<ElementId>, t: &Tokens, name: &str, small: bool
         .child(icon(name, 16., t.text_muted))
 }
 
-/// Mockups 81: the "⋯" shown on a row under the pointer: 22 px, rounded, its own fill under
-/// the pointer.
-pub fn hover_more(id: impl Into<ElementId>, t: &Tokens) -> Stateful<Div> {
-    let (fill, text) = (t.surface_active, t.text);
-    div()
-        .id(id)
-        .size(px(22.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(RADIUS_ROW)
-        .cursor_pointer()
-        .hover(move |d| d.bg(fill).text_color(text))
-        .child(icon("more", 14., t.text_muted))
-}
-
 /// A button inside a table cell (copy, open the site; mockup 46d): on a highlighted row its hover
 /// has to read, so a darker fill and the icon brightened; no outline, no colour.
 pub fn cell_button(id: impl Into<SharedString>, t: &Tokens, name: &str) -> Stateful<Div> {
@@ -196,57 +179,6 @@ pub fn chip(t: &Tokens, tone: Tone, label: impl Into<SharedString>, dot: bool) -
         .whitespace_nowrap()
         .when(dot, |d| d.child(div().size(px(6.)).rounded_full().bg(fg)))
         .child(crate::i18n::tr_owned(&label.into()))
-}
-
-/// Text and background of a sign-in label's colour (D-113): a charter colour by name, or one's
-/// own `#rrggbb` (text in that colour on a tint of it; darker on the light theme).
-pub fn label_colors(t: &Tokens, color: &str) -> (Hsla, Hsla) {
-    match color {
-        "set" => (t.set_text, t.set_bg),
-        "auto" => (t.auto_text, t.auto_bg),
-        "ok" => (t.success_text, t.success_text.opacity(0.14)),
-        "warn" => (t.warning_text, t.warning_bg),
-        "danger" => (t.danger_text, t.danger_bg),
-        hex => match crate::theme::parse_hex(hex) {
-            Some(c) => {
-                let mut fg: Hsla = c.into();
-                if t.mode == crate::theme::Mode::Light {
-                    fg.l = fg.l.min(0.42);
-                } else {
-                    fg.l = fg.l.max(0.62);
-                }
-                (fg, Hsla::from(c).opacity(0.16))
-            }
-            None => (t.text_muted, t.surface_active),
-        },
-    }
-}
-
-/// A sign-in label (D-113, mockup 50b): the chip in the password's place, its link icon first.
-pub fn sign_in_chip(t: &Tokens, l: &cleis_core::SignIn) -> Div {
-    let (fg, bg) = label_colors(t, &l.color);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(4.))
-        .h(px(20.))
-        .px(px(6.))
-        .max_w(px(150.))
-        .rounded(RADIUS_SM)
-        .bg(bg)
-        .text_color(fg)
-        .text_size(TEXT_XS)
-        .font_weight(W_MEDIUM)
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .child(icon("link", 11., fg))
-        .child(
-            div()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(l.label.clone()),
-        )
 }
 
 /// `.switch`: flat track with a thin handle (charter §6).
@@ -714,17 +646,6 @@ pub mod subs {
     pub fn flash(key: &str) {
         S.with(|s| s.borrow_mut().flash = Some((key.to_owned(), Instant::now())));
     }
-
-    /// The card highlighted now, if any (for the tests).
-    pub fn flashing() -> Option<String> {
-        S.with(|s| {
-            let s = s.borrow();
-            s.flash
-                .as_ref()
-                .filter(|(_, at)| alpha(at.elapsed()) > 0.)
-                .map(|(k, _)| k.clone())
-        })
-    }
 }
 
 /// A colour mark (request of 15/12/2026, 12:02, mockup 82a): a rounded bar, 12 × 7, in place of
@@ -894,33 +815,6 @@ pub fn photo_image(url: &str) -> Option<std::sync::Arc<gpui_kit::Image>> {
     })
 }
 
-/// TOTP countdown ring: a small conic fill approximated by a pie made of the
-/// remaining fraction (GPUI has no conic gradient; a bar reads just as well at 14 px).
-pub fn totp_ring(t: &Tokens, fraction: f32) -> AnyElement {
-    let low = fraction < 0.25;
-    let color = if low { t.warning_text } else { t.text_muted };
-    div()
-        .flex_none()
-        .size(px(14.))
-        .rounded_full()
-        .border_2()
-        .border_color(t.line_strong)
-        .relative()
-        .child(
-            div()
-                .absolute()
-                .left(px(-2.))
-                .bottom(px(-2.))
-                .w(px(14.))
-                .h(px(14. * fraction))
-                .rounded_b_full()
-                .bg(color)
-                .opacity(0.85),
-        )
-        .overflow_hidden()
-        .into_any_element()
-}
-
 /// `.kbd` key caps.
 pub fn keys(t: &Tokens, ks: &[&str]) -> Div {
     let mut d = div().flex().gap(px(3.));
@@ -1088,33 +982,6 @@ pub fn popup_below_left(el: impl IntoElement, box_h: gpui_kit::Pixels) -> impl I
     )
 }
 
-/// `el` under its parent, whatever the parent's height (D-183: a cell whose values take two
-/// lines; the picker covered the second one). The parent must be `relative`.
-pub fn popup_under(el: impl IntoElement) -> impl IntoElement {
-    let target = gpui_kit::Bounds::new(
-        gpui_kit::point(px(0.), px(0.)),
-        gpui_kit::size(px(0.), px(0.)),
-    );
-    div()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .w(px(0.))
-        .h(px(0.))
-        .child(
-            gpui_kit::deferred(
-                gpui_kit::anchored()
-                    .position_mode(gpui_kit::AnchoredPositionMode::Local)
-                    .anchor(gpui_kit::Anchor::TopLeft)
-                    .attach(target, gpui_kit::Anchor::BottomLeft)
-                    .offset(gpui_kit::point(px(0.), px(4.)))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(el),
-            )
-            .with_priority(2),
-        )
-}
-
 /// A tab shown (26/11/2026): slides in sideways from the side of the tab left, `dir` = -1 when the
 /// tab clicked is left of the one shown (the page moves right to left), +1 when it is right of it.
 pub fn tab_in(key: impl Into<SharedString>, dir: f32, el: Div) -> gpui_kit::AnimationElement<Div> {
@@ -1244,17 +1111,6 @@ impl Flip {
         self.0.borrow().came
     }
 
-    /// The whole area changes (another period, another view): its items appear with it, none
-    /// fades in on its own.
-    pub fn cold(&self) {
-        let mut st = self.0.borrow_mut();
-        st.at.clear();
-        st.gliding.clear();
-        st.born.clear();
-        st.going.clear();
-        st.warm = false;
-    }
-
     /// `key` is drawn while it goes away (since `at`): it fades out.
     pub fn leave(&self, key: &str, at: std::time::Instant) {
         self.sweep();
@@ -1292,34 +1148,6 @@ impl Flip {
         let me = self.clone();
         div()
             .w_full()
-            .child(
-                div()
-                    .relative()
-                    .left(off.x)
-                    .top(off.y)
-                    .when(o < 1., |d| d.opacity(o))
-                    .child(el),
-            )
-            .on_children_prepainted(move |b, _, _| {
-                if let Some(b) = b.first() {
-                    let natural = gpui_kit::point(b.origin.x - off.x, b.origin.y - off.y);
-                    me.0.borrow_mut()
-                        .seen
-                        .push((key.clone(), natural, slot.clone()));
-                }
-            })
-    }
-
-    /// The area the items' places are read in (its children prepainted after the items).
-    /// `item` for a thing in a row (a tab): as wide as it is.
-    pub fn item_inline(&self, key: impl Into<String>, slot: String, el: impl IntoElement) -> Div {
-        let key = key.into();
-        self.sweep();
-        let off = self.offset(&key);
-        let o = self.opacity(&key);
-        let me = self.clone();
-        div()
-            .flex_none()
             .child(
                 div()
                     .relative()
@@ -1454,18 +1282,6 @@ pub fn drop_in<E: Styled + IntoElement + 'static>(el: E) -> gpui_kit::AnimationE
     )
 }
 
-/// Something that replaces another in place (a preview, D-184): fades in. `key` changes with
-/// what is shown, so each new one fades in.
-pub fn fade_in(key: &str, el: Div) -> gpui_kit::AnimationElement<Div> {
-    use gpui_kit::AnimationExt;
-    el.with_animation(
-        ElementId::Name(key.to_owned().into()),
-        gpui_kit::Animation::new(std::time::Duration::from_millis(MENU_MS))
-            .with_easing(gpui_kit::ease_out_quint()),
-        |d, v| d.opacity(v),
-    )
-}
-
 /// A menu or popup opened: fades in and drops into place.
 pub fn menu_in(key: impl Into<SharedString>, el: Div) -> gpui_kit::AnimationElement<Div> {
     use gpui_kit::AnimationExt;
@@ -1490,30 +1306,6 @@ pub fn grip_pulse(id: impl Into<SharedString>, t: &Tokens, size: f32) -> impl In
                 .with_easing(gpui_kit::pulsating_between(0.35, 1.)),
             |d, v| d.opacity(v),
         )
-}
-
-/// A pill that is on or off (mockup 35j: the shortcuts of a vault).
-pub fn tag_toggle(id: impl Into<ElementId>, t: &Tokens, label: &str, on: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(4.))
-        .h(px(24.))
-        .px(px(8.))
-        .rounded_full()
-        .text_size(TEXT_SM)
-        .cursor_pointer()
-        .when(on, |d| d.bg(t.accent_soft).text_color(t.accent_text))
-        .when(!on, |d| {
-            d.border_1()
-                .border_color(t.line_strong)
-                .text_color(t.text_muted)
-                .hover(|d| d.bg(t.surface_hover))
-        })
-        .when(on, |d| d.child(icon("check", 12., t.accent_text)))
-        .child(crate::i18n::tr_owned(label))
 }
 
 /// A tooltip with a text already translated (`.tooltip(tip(tr("…")))`).
@@ -2154,64 +1946,6 @@ pub fn fold_head(
         }))
 }
 
-/// The heading of a panel pinned at the bottom of a sidebar (From Cleis, 01/12/2026): its
-/// arrow always shown, up while folded (the panel opens upward), down while open; the panel
-/// unrolls from the heading down. `key` in `Preferences::folded_sections` means open.
-pub fn panel_head(
-    id: impl Into<SharedString>,
-    key: &'static str,
-    label: &str,
-    open: bool,
-    t: &Tokens,
-    cx: &mut gpui_kit::Context<crate::app::CleisApp>,
-) -> Stateful<Div> {
-    let k = key.to_owned();
-    let id: SharedString = id.into();
-    let sid = id.to_string();
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .h(px(24.))
-        .px(px(10.))
-        .rounded(RADIUS_MD)
-        .cursor_pointer()
-        .text_size(TEXT_XS)
-        .font_weight(W_MEDIUM)
-        .text_color(t.text_muted)
-        .hover(|d| d.bg(t.surface_hover))
-        .child(crate::i18n::tr_owned(label))
-        .child(icon(
-            if open { "chevron" } else { "chevronU" },
-            12.,
-            t.text_muted,
-        ))
-        .child(div().flex_1())
-        .tooltip(tip(if open {
-            crate::i18n::tr("Click to fold")
-        } else {
-            crate::i18n::tr("Click to unfold")
-        }))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            // D-184: folded, its lines roll up rather than vanish; unfolded, they unroll
-            // (`fold_section`, keyed by the heading's id).
-            this.mark_leaving(
-                format!("{}-{sid}", if open { "fold" } else { "unfold" }),
-                cx,
-            );
-            let k = k.clone();
-            this.update_prefs(
-                |p| {
-                    if !p.folded_sections.remove(&k) {
-                        p.folded_sections.insert(k);
-                    }
-                },
-                cx,
-            );
-        }))
-}
-
 thread_local! {
     /// The height of each section's folders at the last frame they were drawn open (02/12/2026):
     /// what folding closes from, and unfolding opens to.
@@ -2450,24 +2184,6 @@ pub fn slide_layer(
     )
 }
 
-/// A message at the bottom (D-161): it rises 6 px while fading in (150 ms), and fades out over
-/// the last 250 ms of its `life`, then goes.
-pub fn toast_in(key: &str, life: std::time::Duration, el: Div) -> gpui_kit::AnimationElement<Div> {
-    use gpui_kit::AnimationExt;
-    let ms = life.as_millis().max(500) as f32;
-    let (fin, fout) = (150. / ms, 250. / ms);
-    el.relative().with_animation(
-        ElementId::Name(format!("toast-{key}").into()),
-        gpui_kit::Animation::new(life.max(std::time::Duration::from_millis(500))),
-        move |d, v| {
-            let up = (v / fin).min(1.);
-            let up = 1. - (1. - up).powi(3);
-            let down = ((1. - v) / fout).min(1.);
-            d.opacity(up * down).top(px((1. - up) * 6.))
-        },
-    )
-}
-
 /// A side window shown again (D-161): it slides in from its edge while fading in, 150 ms.
 /// How long a side window takes to go (01/12/2026).
 pub const LEAVE_MS: u64 = 180;
@@ -2559,58 +2275,6 @@ pub fn active_bg(t: &Tokens) -> gpui_kit::AnimationElement<Div> {
         )
 }
 
-/// Where the children of a row lay at the last frame (`slide_layer`'s measure, for drawings of
-/// their own: the top bar's tab outline, D-161), from the first child's left edge.
-pub fn row_places(key: &str) -> Option<Vec<(f32, f32)>> {
-    SEG_PLACES.with(|m| m.borrow().get(key).cloned())
-}
-
-/// Measures the children of a row from the `skip`-th on (`on_children_prepainted`).
-pub fn measure_row(
-    key: &str,
-    skip: usize,
-) -> impl Fn(Vec<gpui_kit::Bounds<gpui_kit::Pixels>>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static
-{
-    let k = key.to_owned();
-    move |bounds, window, _| {
-        let opts = bounds.get(skip..).unwrap_or_default();
-        let Some(first) = opts.first() else { return };
-        let x0 = f32::from(first.origin.x);
-        let v: Vec<(f32, f32)> = opts
-            .iter()
-            .map(|b| {
-                (
-                    (f32::from(b.origin.x) - x0).round(),
-                    f32::from(b.size.width).round(),
-                )
-            })
-            .collect();
-        let changed = SEG_PLACES.with(|m| {
-            let mut m = m.borrow_mut();
-            let old = m.insert(k.clone(), v.clone());
-            old.as_ref() != Some(&v)
-        });
-        if changed {
-            window.refresh();
-        }
-    }
-}
-
-/// The way of `key` to `to` (see `Moves::track`), kept with the sliding highlights.
-pub fn slide_track(key: &str, to: [f32; 2]) -> ([f32; 2], [f32; 2]) {
-    SEG_MOVES.with(|m| m.track(key, to))
-}
-
-/// A box to tick, 14 px (rows of a table, on / off entries of a menu); `some`: a part of the
-/// rows ticked (a dash).
-pub fn tick_box_some(t: &Tokens, on: bool, some: bool) -> Div {
-    tick_box_with(t, on, some, t.line_strong)
-}
-
-fn tick_box_with(t: &Tokens, on: bool, some: bool, _off_border: Hsla) -> Div {
-    tick_box_in(t, on, some, t.accent_text, t.bg)
-}
-
 /// The one checkbox of Cleis (mockup 71a, 10/12/2026): 16 px, 4 px corners; off, a faint
 /// border; on, filled, its tick growing in (D-161); some ticked, a dash.
 fn tick_box_in(t: &Tokens, on: bool, some: bool, fill: Hsla, ink: Hsla) -> Div {
@@ -2633,16 +2297,6 @@ fn tick_box_in(t: &Tokens, on: bool, some: bool, fill: Hsla, ink: Hsla) -> Div {
 /// The box of an on / off entry of a menu, or of any choice ticked.
 pub fn tick_box(t: &Tokens, on: bool) -> Div {
     tick_box_in(t, on, false, t.accent_text, t.bg)
-}
-
-/// The box in a calendar's or a person's colour (their row in the Calendar's sidebar).
-pub fn tick_box_coloured(t: &Tokens, on: bool, colour: Hsla) -> Div {
-    let ink = if colour.l > 0.62 {
-        t.bg
-    } else {
-        gpui_kit::white()
-    };
-    tick_box_in(t, on, false, colour, ink)
 }
 
 /// What Enter does on a line of a picker.
@@ -2800,76 +2454,6 @@ pub fn tool_frame(
         ))
 }
 
-/// The width button (D-184): `widen` or `narrow`, whichever a click does; when it changes, the new
-/// arrows open out (or close in) from the middle rather than swap at once.
-pub fn width_button(id: &'static str, t: &Tokens, wide: bool) -> Stateful<Div> {
-    use gpui_kit::AnimationExt;
-    let hover = t.surface_hover;
-    let text = t.text;
-    // 03/12/2026: the full-screen arrows of the media viewer (user's request).
-    let name = if wide { "shrink" } else { "expand" };
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(CONTROL_SM)
-        .rounded(RADIUS_MD)
-        .cursor_pointer()
-        .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(text))
-        .child(
-            svg()
-                .path(SharedString::from(format!("icons/{name}.svg")))
-                .size(px(16.))
-                .flex_none()
-                .text_color(t.text_muted)
-                .with_animation(
-                    ElementId::Name(format!("{id}-{name}").into()),
-                    gpui_kit::Animation::new(std::time::Duration::from_millis(MOVE_MS))
-                        .with_easing(gpui_kit::ease_out_quint()),
-                    move |d, v| {
-                        let from = if wide { 1.35 } else { 0.55 };
-                        let k = from + (1. - from) * v;
-                        d.with_transformation(gpui_kit::Transformation::scale(gpui_kit::size(
-                            k, 1.,
-                        )))
-                    },
-                ),
-        )
-}
-
-/// Diagonal stripes over a box (mockup 59d: someone's private event, "Busy"): put as the first
-/// child of a `relative`, `overflow_hidden` box.
-pub fn hatch(colour: Hsla) -> impl IntoElement {
-    gpui_kit::canvas(
-        |_, _, _| (),
-        move |b, _, window, _| {
-            use gpui_kit::{PathBuilder, point};
-            let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
-            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-            let mut pb = PathBuilder::stroke(px(1.5));
-            // Lines x + y = c, cut to the box.
-            let mut c = 3.;
-            while c < w + h {
-                let (ax, ay) = (c.min(w), c - c.min(w));
-                let (by, bx) = (c.min(h), c - c.min(h));
-                pb.move_to(point(px(x0 + ax), px(y0 + ay)));
-                pb.line_to(point(px(x0 + bx), px(y0 + by)));
-                c += 7.;
-            }
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, colour);
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 /// A scrolling area inside a page that scrolls too (07/12/2026): put on a parent of the area
 /// (`handle` tracks it), the wheel scrolls the area first and reaches the page only once the
 /// area is at its end. The area's own listener runs before this one (children first), so its
@@ -2887,46 +2471,6 @@ pub fn scroll_first<E: InteractiveElement>(el: E, handle: gpui_kit::ScrollHandle
             cx.stop_propagation();
         }
     })
-}
-
-/// A card's colour bar at its left edge, cut by the card's rounded corners (08/12/2026: a
-/// straight bar showed its square ends past them). Put in the card (`relative`), over its
-/// border: `radius` is the card's.
-pub fn left_bar(colour: Hsla, radius: f32, width: f32) -> impl IntoElement {
-    gpui_kit::canvas(
-        |_, _, _| (),
-        move |b, _, window, _| {
-            use gpui_kit::{PathBuilder, point};
-            let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
-            let h = f32::from(b.size.height);
-            let r = radius.min(h / 2.);
-            let edge = x0 + width;
-            let p = |x: f32, y: f32| point(px(x.min(edge)), px(y));
-            let mut pb = PathBuilder::fill();
-            // Down the left edge: the top arc from its top, then the bottom one.
-            let steps = 12;
-            let (cx, top_cy, bot_cy) = (x0 + r, y0 + r, y0 + h - r);
-            pb.move_to(p(edge, y0));
-            for i in 0..=steps {
-                let a = std::f32::consts::FRAC_PI_2 * i as f32 / steps as f32;
-                pb.line_to(p(cx - r * a.sin(), top_cy - r * a.cos()));
-            }
-            for i in 0..=steps {
-                let a = std::f32::consts::FRAC_PI_2 * i as f32 / steps as f32;
-                pb.line_to(p(cx - r * a.cos(), bot_cy + r * a.sin()));
-            }
-            pb.line_to(p(edge, y0 + h));
-            pb.close();
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, colour);
-            }
-        },
-    )
-    .absolute()
-    .top(px(-1.))
-    .bottom(px(-1.))
-    .left(px(-1.))
-    .right(px(-1.))
 }
 
 /// The rounded frame of a box whose children reach its corners (08/12/2026): GPUI clips

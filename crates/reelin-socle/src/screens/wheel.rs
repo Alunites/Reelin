@@ -212,27 +212,6 @@ pub fn render(w: &Wheel, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoEle
     popup_below(panel(w, t, cx), px(30.))
 }
 
-/// The popup at the left of its row, its middle level with it (the inspector's sign-in
-/// labels, D-113: the menu stays visible beside it).
-pub fn render_left(w: &Wheel, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
-    let target = gpui_kit::Bounds::new(
-        gpui_kit::point(px(0.), px(0.)),
-        gpui_kit::size(px(0.), px(0.)),
-    );
-    div().absolute().top_0().left_0().size(px(0.)).child(
-        gpui_kit::deferred(
-            gpui_kit::anchored()
-                .position_mode(gpui_kit::AnchoredPositionMode::Local)
-                .anchor(gpui_kit::Anchor::TopRight)
-                .attach(target, gpui_kit::Anchor::TopLeft)
-                .offset(gpui_kit::point(px(-12.), px(-150.)))
-                .snap_to_window_with_margin(px(8.))
-                .child(crate::ui::drop_in(div().child(panel(w, t, cx)))),
-        )
-        .with_priority(2),
-    )
-}
-
 /// The wheel, its brightness, its field and "Use".
 fn panel(w: &Wheel, t: &Tokens, cx: &mut Context<CleisApp>) -> impl IntoElement {
     use gpui_kit::{linear_color_stop, linear_gradient};

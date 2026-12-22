@@ -157,9 +157,7 @@ fn domains(e: &Entity<InputState>, cx: &Context<CleisApp>) -> Vec<String> {
 
 /// Whether this page shows the sending cards: a server's organization, and the Rules right.
 pub fn shown(s: &Session) -> bool {
-    s.org
-        .as_ref()
-        .is_some_and(|o| !o.m.in_folder() && o.can(Perm::Rules))
+    s.org.as_ref().is_some_and(|o| o.can(Perm::Rules))
 }
 
 thread_local! {
@@ -471,8 +469,7 @@ impl CleisApp {
             cx.spawn(async move |this, cx| {
                 let h = hello.await;
                 this.update(cx, |app, cx| {
-                    let admin =
-                        org_mut(app).is_some_and(|o| o.can(Perm::Admins) && !o.m.in_folder());
+                    let admin = org_mut(app).is_some_and(|o| o.can(Perm::Admins));
                     let mut ask = false;
                     if let (Some(h), Some(ui)) =
                         (h, org_mut(app).and_then(|o| o.ui.sending.as_mut()))
@@ -1105,7 +1102,7 @@ pub fn version_row(
 ) -> Option<Div> {
     let ui = o.ui.sending.as_ref()?;
     let v = ui.server_version.clone()?;
-    let admin = o.can(Perm::Admins) && !o.m.in_folder();
+    let admin = o.can(Perm::Admins);
     let newer = admin && crate::update::newer(latest, &v);
     let mut r = row(t, false)
         .child(div().flex_1().min_w_0().child(tr("Version")))

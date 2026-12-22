@@ -21,23 +21,6 @@ pub fn today() -> i64 {
     work::days(i64::from(d.year()), d.month(), d.day())
 }
 
-/// `Wed, Dec 2`.
-pub fn short_date(day: i64) -> String {
-    let (_, m, d) = work::ymd(day);
-    crate::trf!(
-        "{}, {} {}@@short date",
-        tr(work::WEEKDAYS[work::weekday(day) as usize]),
-        tr(month_short(m)),
-        d
-    )
-}
-
-fn month_short(m: u32) -> &'static str {
-    [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ][(m as usize + 11) % 12]
-}
-
 pub fn seg_button(
     id: &'static str,
     t: &Tokens,
@@ -97,25 +80,6 @@ impl SegBox {
     pub fn build(self, t: &Tokens) -> Div {
         crate::ui::slide_seg(&self.key, t, self.on, self.items)
     }
-}
-
-/// A row of a detail: its label on the left, its value.
-pub fn prop_row(t: &Tokens, label: &str, value: impl IntoElement) -> Div {
-    div()
-        .min_h(px(30.))
-        .px(px(14.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(
-            div()
-                .w(px(96.))
-                .flex_none()
-                .text_size(TEXT_SM)
-                .text_color(t.text_muted)
-                .child(label.to_owned()),
-        )
-        .child(div().flex_1().min_w_0().text_size(TEXT_SM).child(value))
 }
 
 /// Spaces in the order dragged in the sidebar, then by name.

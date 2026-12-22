@@ -15,8 +15,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, Hsla, SharedString, Stateful, Subscription, Window, deferred,
-    div, px,
+    AnyElement, Context, Div, Entity, Hsla, SharedString, Stateful, Subscription, Window, div, px,
 };
 use reelin_core::facturation::*;
 use std::cell::RefCell;
@@ -440,12 +439,6 @@ impl CleisApp {
     /// Makes the boxes the last render asked for, and fills those whose record changed.
     pub fn ensure_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
-        if !matches!(
-            s.tab,
-            Tab::Billing | Tab::Settings | Tab::Contacts | Tab::Calendar
-        ) {
-            return;
-        }
         let want = std::mem::take(&mut *s.billing.ui.boxes.want.borrow_mut());
         if want.is_empty() {
             self.bill_focus_box(window, cx);
@@ -4140,20 +4133,6 @@ impl CleisApp {
         });
     }
 
-    pub fn bill_add_activity(&mut self, cx: &mut Context<Self>) {
-        self.billing_do(cx, |s| {
-            let mut r = b::rates(s);
-            r.activities.push(Activity {
-                id: uid(),
-                name: tr("New activity").to_owned(),
-                icon: None,
-                unit: Unit::Day,
-                ..Default::default()
-            });
-            b::save(s, r, tr("New activity"))
-        });
-    }
-
     pub fn bill_delete_cost(&mut self, i: usize, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| match b::costs(s) {
             Some(mut c) if b::admin_space(s).is_some() && i < c.people.len() => {
@@ -4232,8 +4211,4 @@ fn field(t: &Tokens, label: &str, control: impl IntoElement) -> Div {
                 .child(crate::i18n::tr_owned(label)),
         )
         .child(div().flex_1().min_w_0().child(control))
-}
-
-pub fn deferred_menu(el: impl IntoElement) -> AnyElement {
-    deferred(el).with_priority(2).into_any_element()
 }
