@@ -95,6 +95,33 @@ impl Fichier {
     }
 }
 
+impl Piste {
+    /// Ouverte, mais sans date : elle attend d'être répartie.
+    pub fn en_reserve(&self) -> bool {
+        self.statut.ouverte() && self.echeance.is_none()
+    }
+}
+
+/// À qui on s'adresse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cible {
+    Agence,
+    Annonceur,
+    AncienClient,
+}
+
+impl Cible {
+    pub const TOUTES: [Cible; 3] = [Cible::Agence, Cible::Annonceur, Cible::AncienClient];
+    pub fn libelle(self) -> &'static str {
+        match self {
+            Cible::Agence => "Agence",
+            Cible::Annonceur => "Annonceur",
+            Cible::AncienClient => "Ancien client",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Societe {
@@ -107,9 +134,15 @@ pub struct Societe {
     pub note: String,
     /// Client : au moins un devis signé (passe alors dans Outlook, D-04).
     pub client: bool,
+    /// Agence, annonceur ou ancien client, quand on le sait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cible: Option<Cible>,
     /// D'où vient la fiche (D-57) ; absent : saisie dans l'app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origine: Option<Origine>,
+    /// L'import qui l'a créée (`r.import`), pour le défaire en entier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lot: Option<String>,
     pub modifie: i64,
 }
 fiche!(Societe, "r.company");
@@ -131,6 +164,9 @@ pub struct Personne {
     /// D'où vient la fiche (D-57) ; absent : saisie dans l'app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origine: Option<Origine>,
+    /// L'import qui l'a créée (`r.import`), pour le défaire en entier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lot: Option<String>,
     pub modifie: i64,
 }
 fiche!(Personne, "r.person");
@@ -224,9 +260,18 @@ pub struct Piste {
     /// Message préparé (invitation, message 2…), relu par un humain avant envoi.
     pub message: String,
     pub dossier: Option<String>,
+    /// Priorité reprise du fichier importé (« A », « 1 »…).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub priorite: String,
+    /// Remplie par une IA ou un import, pas encore relue par une personne.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub a_verifier: bool,
     /// D'où vient la piste (D-57) ; absent : saisie dans l'app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origine: Option<Origine>,
+    /// L'import qui l'a créée (`r.import`), pour le défaire en entier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lot: Option<String>,
     pub cree: i64,
     pub modifie: i64,
 }

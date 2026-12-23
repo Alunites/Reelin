@@ -250,12 +250,13 @@ pub fn preparer(
     contacts: &[Contact],
     prospection: SpaceId,
 ) -> AEcrire {
-    let existant = |id: &str| id_contact(id).and_then(|cid| contacts.iter().find(|c| c.id == cid));
+    let par_id: HashMap<ContactId, &Contact> = contacts.iter().map(|c| (c.id, c)).collect();
+    let existant = |id: &str| id_contact(id).and_then(|cid| par_id.get(&cid).copied());
     let mut out = AEcrire {
         contacts: vec![],
         a_partager: vec![],
     };
-    for (sorte, id, _) in notes.iter().filter(|(s, ..)| *s == "r.company") {
+    for (_, id, _) in notes.iter().filter(|(s, ..)| *s == "r.company") {
         let Some(so) = base.societes.get(id) else {
             continue;
         };
@@ -271,7 +272,6 @@ pub fn preparer(
                 }
             }
         }
-        let _ = sorte;
         out.contacts.push(c);
     }
     for (_, id, _) in notes.iter().filter(|(s, ..)| *s == "r.person") {

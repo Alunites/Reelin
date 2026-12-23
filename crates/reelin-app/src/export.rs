@@ -119,6 +119,8 @@ pub fn choisir_et_exporter(cx: &mut Context<ReelinApp>) {
 
 #[cfg(test)]
 mod tests {
+    use reelin_core::importation::{Correspondances, Plan, lire, reconnaitre};
+
     #[test]
     fn export_puis_import() {
         let mut b = reelin_core::Base::default();
@@ -129,9 +131,16 @@ mod tests {
             let f = dir.join(nom);
             let n = super::ecrire(&b, &f).unwrap();
             assert_eq!(n, b.pistes.len());
-            let relu = crate::import::lire_fichier(&f).unwrap();
-            assert_eq!(relu.len(), n, "{nom}");
-            assert!(relu.iter().any(|p| p.societe == "Atelier Lumen"));
+            let feuilles = crate::import::lire_fichier(&f).unwrap();
+            let appris = Correspondances::default();
+            let lecture = reconnaitre(&feuilles[0], &appris).unwrap();
+            assert!(lecture.inconnus.is_empty(), "{:?}", lecture.inconnus);
+            let lignes = lire(&feuilles[0], &lecture);
+            assert_eq!(lignes.len(), n, "{nom}");
+            assert!(lignes.iter().any(|p| p.societe == "Atelier Lumen"));
+            // Réimporté dans la même base : tout est déjà connu.
+            let plan = Plan::nouveau(&b, nom, lignes, appris, reelin_core::Origine::Import);
+            assert_eq!(plan.comptes().doublons, n, "{nom}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

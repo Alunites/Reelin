@@ -60,6 +60,9 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     reelin(&mut a, base.echanges.values());
     reelin(&mut a, base.faits.values());
     reelin(&mut a, base.dossiers.values());
+    reelin(&mut a, base.fichiers.values());
+    reelin(&mut a, base.lots.values());
+    reelin(&mut a, std::iter::once(&base.correspondances));
     for c in &s.contacts {
         if let Ok(v) = serde_json::to_value(c) {
             a.ajouter("contact", &c.id.to_string(), &c.space.to_string(), v);

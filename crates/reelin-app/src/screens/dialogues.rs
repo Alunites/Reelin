@@ -1,11 +1,11 @@
 //! Les boîtes de dialogue : nouvelle piste, nouveau dossier, propositions collées ou importées,
 //! réglages.
 
-use crate::app::{ChoixClient, Dialogue, ReelinApp, maintenant};
+use crate::app::{ChoixClient, Dialogue, ReelinApp};
 use crate::kit::{self, clic};
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, PathPromptOptions, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
 
@@ -265,145 +265,7 @@ pub fn render(
                 480.,
             )
         }
-        Dialogue::Coller {
-            texte,
-            marque,
-            propositions,
-            rapport,
-        } => {
-            let mut c = div().flex().flex_col().gap(px(8.));
-            c = c
-                .child(kit::label(t, "Marque"))
-                .child(choix_marque(app, t, marque.clone(), cx));
-            if propositions.is_empty() {
-                c = c
-                    .child(
-                        div()
-                            .id("coller-aide")
-                            .tooltip(ui::tip(
-                                "Une ligne par personne : Prénom NOM | Poste | Société | lien LinkedIn | note. Un tableau JSON est lu aussi.",
-                            ))
-                            .child(kit::faint(t, "Bloc préparé par le LLM, ou fichier Excel ou CSV")),
-                    )
-                    .child(div().h(px(220.)).child(Textarea::new(texte)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(clic(
-                                crate::app::bouton("importer", t, BtnKind::Default, "Importer un fichier"),
-                                cx,
-                                |_, _, cx| choisir_fichier(cx),
-                            ))
-                            .child(div().flex_1())
-                            .child(clic(
-                                crate::app::bouton("annuler", t, BtnKind::Ghost, "Annuler"),
-                                cx,
-                                |this, _, _| this.dialogue = None,
-                            ))
-                            .child(clic(
-                                crate::app::bouton("lire", t, BtnKind::Primary, "Lire le bloc"),
-                                cx,
-                                |this, _, cx| lire(this, None, cx),
-                            )),
-                    );
-            } else {
-                let n_ok = propositions.iter().filter(|p| p.refus.is_none()).count();
-                c = c.child(kit::faint(
-                    t,
-                    format!(
-                        "{} propositions, {} refusées par les règles. Chacune est relue avant d'entrer.",
-                        propositions.len(),
-                        propositions.len() - n_ok
-                    ),
-                ));
-                let mut l = div()
-                    .id("props")
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .border_1()
-                    .border_color(t.line)
-                    .rounded(RADIUS_LG);
-                for (i, p) in propositions.iter().enumerate() {
-                    let refus = p.refus.clone();
-                    l = l.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .border_b_1()
-                            .border_color(t.line)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().font_weight(W_MEDIUM).truncate().child(format!(
-                                        "{} {}",
-                                        p.prenom,
-                                        reelin_core::rules::nom(&p.nom)
-                                    )))
-                                    .child(kit::faint(
-                                        t,
-                                        [p.poste.as_str(), p.societe.as_str()]
-                                            .into_iter()
-                                            .filter(|s| !s.is_empty())
-                                            .collect::<Vec<_>>()
-                                            .join(" · "),
-                                    )),
-                            )
-                            .when_some(refus.clone(), |d, r| {
-                                d.child(ui::chip(t, Tone::Danger, r, false))
-                            })
-                            .when(refus.is_none(), |d| {
-                                d.child(clic(
-                                    ui::button(
-                                        SharedString::from(format!("ok-{i}")),
-                                        t,
-                                        BtnKind::Default,
-                                        true,
-                                    )
-                                    .child("Valider"),
-                                    cx,
-                                    move |this, _, cx| valider(this, i, cx),
-                                ))
-                                .child(clic(
-                                    ui::button(
-                                        SharedString::from(format!("no-{i}")),
-                                        t,
-                                        BtnKind::Ghost,
-                                        true,
-                                    )
-                                    .child("Écarter"),
-                                    cx,
-                                    move |this, _, _| {
-                                        if let Some(Dialogue::Coller { propositions, .. }) =
-                                            &mut this.dialogue
-                                            && i < propositions.len()
-                                        {
-                                            propositions.remove(i);
-                                        }
-                                    },
-                                ))
-                            }),
-                    );
-                }
-                c = c
-                    .child(l)
-                    .when_some(rapport.clone(), |d, r| d.child(kit::faint(t, r)))
-                    .child(div().flex().gap(px(8.)).child(div().flex_1()).child(clic(
-                        crate::app::bouton("fermer", t, BtnKind::Primary, "Terminé"),
-                        cx,
-                        |this, _, _| this.dialogue = None,
-                    )));
-            }
-            ("Propositions à valider", c, 620.)
-        }
+        Dialogue::Import(ui) => super::importer::corps(app, ui, t, cx),
         Dialogue::Rejointe { id, nom, habituel } => {
             let id = id.clone();
             let c = div()
@@ -608,113 +470,13 @@ fn choix_marque(
             )
             .child(m.nom.clone());
         r = r.child(clic(el, cx, move |this, _, _| {
-            let base = this.base.clone();
-            match &mut this.dialogue {
-                Some(Dialogue::NouvellePiste { marque, .. })
-                | Some(Dialogue::NouveauDossier { marque, .. }) => *marque = Some(id.clone()),
-                Some(Dialogue::Coller {
-                    marque,
-                    propositions,
-                    ..
-                }) => {
-                    *marque = Some(id.clone());
-                    crate::import::controler(&base, &id, propositions);
-                }
-                _ => {}
+            if let Some(
+                Dialogue::NouvellePiste { marque, .. } | Dialogue::NouveauDossier { marque, .. },
+            ) = &mut this.dialogue
+            {
+                *marque = Some(id.clone());
             }
         }));
     }
     r
-}
-
-fn lire(this: &mut ReelinApp, fichier: Option<std::path::PathBuf>, cx: &mut Context<ReelinApp>) {
-    let base = this.base.clone();
-    let Some(Dialogue::Coller {
-        texte,
-        marque,
-        propositions,
-        rapport,
-    }) = &mut this.dialogue
-    else {
-        return;
-    };
-    let mut props = match fichier {
-        Some(f) => match crate::import::lire_fichier(&f) {
-            Ok(p) => p,
-            Err(e) => {
-                *rapport = Some(format!("Fichier illisible : {e}"));
-                return;
-            }
-        },
-        None => crate::import::lire_bloc(&texte.read(cx).value()),
-    };
-    if props.is_empty() {
-        this.toast = Some("Aucune personne reconnue.".into());
-        return;
-    }
-    if let Some(m) = marque.as_deref() {
-        crate::import::controler(&base, m, &mut props);
-    }
-    *propositions = props;
-    *rapport = None;
-}
-
-fn valider(this: &mut ReelinApp, i: usize, cx: &mut Context<ReelinApp>) {
-    let Some(Dialogue::Coller {
-        marque,
-        propositions,
-        ..
-    }) = &this.dialogue
-    else {
-        return;
-    };
-    let (Some(m), Some(p)) = (marque.clone(), propositions.get(i).cloned()) else {
-        return;
-    };
-    let moi = this.base.moi.clone();
-    let today = this.aujourdhui.clone();
-    let r = crate::import::valider(&mut this.base, &p, &m, &moi, &today, maintenant());
-    this.enregistrer();
-    let base = this.base.clone();
-    if let Some(Dialogue::Coller {
-        propositions,
-        rapport,
-        ..
-    }) = &mut this.dialogue
-    {
-        match r {
-            Ok(_) => {
-                propositions.remove(i);
-                *rapport = Some(format!(
-                    "{} {} ajoutée en piste.",
-                    p.prenom,
-                    reelin_core::rules::nom(&p.nom)
-                ));
-            }
-            Err(e) => *rapport = Some(e.to_string()),
-        }
-        crate::import::controler(&base, &m, propositions);
-    }
-    cx.notify();
-}
-
-pub fn choisir_fichier(cx: &mut Context<ReelinApp>) {
-    let rx = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some("Importer".into()),
-    });
-    cx.spawn(async move |this, cx| {
-        if let Ok(Ok(Some(paths))) = rx.await
-            && let Some(p) = paths.into_iter().next()
-        {
-            this.update(cx, |this, cx| {
-                lire(this, Some(p), cx);
-                cx.notify();
-            })
-            .ok();
-        }
-    })
-    .detach();
 }

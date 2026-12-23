@@ -77,10 +77,10 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     on::<NewDossier>(cx, &view, window, |app, w, cx| {
         app.dialogue_nouveau_dossier(None, w, cx)
     });
-    on::<PasteProposals>(cx, &view, window, |app, w, cx| app.dialogue_coller(w, cx));
+    on::<PasteProposals>(cx, &view, window, |app, w, cx| app.dialogue_import(w, cx));
     on::<ImportFile>(cx, &view, window, |app, w, cx| {
-        app.dialogue_coller(w, cx);
-        crate::screens::dialogues::choisir_fichier(cx);
+        app.dialogue_import(w, cx);
+        crate::screens::importer::choisir_fichier(cx);
     });
     on::<ExportLeads>(cx, &view, window, |_, _, cx| {
         crate::export::choisir_et_exporter(cx)

@@ -11,6 +11,7 @@ pub mod couts;
 pub mod demo;
 pub mod facturation;
 pub mod ids;
+pub mod importation;
 pub mod jours;
 pub mod model;
 pub mod money;

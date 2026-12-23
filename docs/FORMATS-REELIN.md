@@ -19,7 +19,9 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.asset` | `reelin_core::Fichier` | Reelin | Fichier de l'habillage, un par emplacement (`logo-<marque>`, `police-<marque>`, `police-titres-<marque>`, `…-alunites`) : nom, type, contenu en base64, taille, police intégrable ou non (4 Mo au plus) |
 | `r.company` | `reelin_core::Societe` | Reelin | Compagne d'un contact société (secteur, client) |
 | `r.person` | `reelin_core::Personne` | Reelin | Compagne d'un contact personne (« Ne plus contacter » daté, définitif) |
+| `r.import` | `reelin_core::importation::Lot` | Reelin | Import d'un tableau : fichier, par qui, nombre de pistes, cases complétées sur les fiches existantes, dates de répartition, annulation |
 | `r.lead` | `reelin_core::Piste` | Reelin | Piste de prospection : personne, marque, statut, responsable et compte d'envoi (prénom affiché, identifiant de membre `responsable_id`, `envoi_id`), prochaine action, message |
+| `r.mapping` | `reelin_core::importation::Correspondances` | Reelin | Une seule fiche (`import`) : colonnes, statuts, marques et personnes appris aux imports précédents |
 | `r.activity` | `reelin_core::Echange` | Reelin | Échange daté, rattaché à une piste, une personne ou un dossier |
 | `r.fact` | `reelin_core::Fait` | Reelin | Fait sourcé, vérifié par un humain |
 | `r.dossier` | `reelin_core::Dossier` | Reelin | Suivi commercial d'un dossier : numéro (clé partagée avec Cleis), étape, marque, probabilité |
@@ -45,6 +47,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 - **21/12/2026** : fichier du catalogue (JSON format 1, Excel, CSV). Aucune sorte ne change.
 
+- **23/12/2026** : import de tableaux. Nouvelles sortes `r.import` et `r.mapping` ; `lot` sur `r.company`, `r.person`, `r.lead` ; `cible` sur `r.company` ; `priorite` et `a_verifier` sur `r.lead`. Tous écrits seulement quand ils servent : les fiches d'avant restent identiques.
 - **19/12/2026** : habillage des documents. Nouvelle sorte `r.asset` ; champ `habillage` sur `r.brand` et `r.settings`, absent tant qu'il est vide (les fiches d'avant gardent leur format) ; `legal_form` et `capital` sur la fiche `bset` de la facturation (format partagé avec Cleis), absents tant qu'ils sont vides.
 - **15/12/2026** : formats figés par les essais (D-57). Nouvelle sorte `r.emission` (numérotation des factures par le compteur du serveur, émission en deux temps).
 - **15/12/2026, soir** : `r.catalog`, `r.costs` et `r.order` passent dans `reelin-core` (même format). Identifiants de membres (D-57, A4) : `responsable_id` et `envoi_id` sur `r.lead`, `auteur_id` sur `r.activity`, `responsable_id` sur `r.dossier` ; écrits seulement quand ils sont connus (organisation), les fiches d'avant restent identiques ; la comparaison se fait par identifiant quand les deux côtés en ont un, sinon par prénom (`reelin_core::Qui`).

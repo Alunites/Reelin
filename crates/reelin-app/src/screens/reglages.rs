@@ -717,6 +717,7 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
                 ),
                 "mois",
             ));
+            c = c.children(super::importer::faits(app, t, cx));
         }
     }
     let c = c

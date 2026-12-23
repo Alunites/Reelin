@@ -1,6 +1,7 @@
 //! Toutes les fiches ouvertes par ce poste, et les opérations qui les changent. Chaque opération
 //! passe par les règles (`rules`) et note les fiches à enregistrer (`a_ecrire`).
 
+use crate::importation::{Correspondances, Lot};
 use crate::model::*;
 use crate::{Refus, new_id, rules};
 use std::collections::BTreeMap;
@@ -17,6 +18,11 @@ pub struct Base {
     pub dossiers: BTreeMap<String, Dossier>,
     /// Fichiers de l'habillage (logos, polices).
     pub fichiers: BTreeMap<String, Fichier>,
+    /// Imports de tableaux déjà faits, et les correspondances apprises.
+    pub lots: BTreeMap<String, Lot>,
+    pub correspondances: Correspondances,
+    /// Fiches retirées (import défait), à effacer du coffre : (sorte, id).
+    pub a_effacer: Vec<(&'static str, String)>,
     /// Fiches changées, à sceller et enregistrer : (sorte, id, contenu).
     pub a_ecrire: Vec<(&'static str, String, serde_json::Value)>,
     /// Qui agit (nom affiché), pour l'historique.
@@ -37,7 +43,6 @@ impl Base {
 
 fn note<T: Fiche>(out: &mut Vec<(&'static str, String, serde_json::Value)>, f: &T) {
     if let Ok(v) = serde_json::to_value(f) {
-        out.retain(|(s, i, _)| !(*s == T::SORTE && i == f.id()));
         out.push((T::SORTE, f.id().to_owned(), v));
     }
 }
@@ -59,6 +64,12 @@ impl Base {
             "r.fact" => put(&mut self.faits, v),
             "r.dossier" => put(&mut self.dossiers, v),
             "r.asset" => put(&mut self.fichiers, v),
+            "r.import" => put(&mut self.lots, v),
+            "r.mapping" => {
+                if let Ok(c) = serde_json::from_value(v) {
+                    self.correspondances = c;
+                }
+            }
             "r.settings" => {
                 if let Ok(r) = serde_json::from_value(v) {
                     self.reglages = r;
@@ -68,7 +79,7 @@ impl Base {
         }
     }
 
-    pub const SORTES: [&'static str; 9] = [
+    pub const SORTES: [&'static str; 11] = [
         "r.settings",
         "r.brand",
         "r.company",
@@ -78,10 +89,34 @@ impl Base {
         "r.fact",
         "r.dossier",
         "r.asset",
+        "r.import",
+        "r.mapping",
     ];
 
+    /// Si rien n'attend d'être écrit ni effacé.
+    pub fn a_jour(&self) -> bool {
+        self.a_ecrire.is_empty() && self.a_effacer.is_empty()
+    }
+
+    /// Les fiches à écrire, chacune une fois, dans son dernier état.
     pub fn prendre_a_ecrire(&mut self) -> Vec<(&'static str, String, serde_json::Value)> {
-        std::mem::take(&mut self.a_ecrire)
+        let mut vues = std::collections::HashSet::new();
+        let mut v = std::mem::take(&mut self.a_ecrire);
+        v.reverse();
+        v.retain(|(sorte, id, _)| vues.insert((*sorte, id.clone())));
+        v.reverse();
+        v
+    }
+
+    /// Note une fiche à écrire (déjà rangée par l'appelant).
+    pub(crate) fn noter_fiche<T: Fiche>(&mut self, f: &T) {
+        note(&mut self.a_ecrire, f);
+    }
+
+    /// Note une fiche à effacer ; ce qui restait à écrire d'elle est oublié.
+    pub(crate) fn effacer(&mut self, sorte: &'static str, id: String) {
+        self.a_ecrire.retain(|(s, i, _)| !(*s == sorte && *i == id));
+        self.a_effacer.push((sorte, id));
     }
 
     fn histo(

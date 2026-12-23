@@ -75,17 +75,28 @@ pub fn charger(
     Ok(vide)
 }
 
-/// Écrit les fiches de Reelin notées à écrire dans `space`, et rend les notes (les personnes et
-/// sociétés y sont, pour leurs contacts).
+/// Écrit les fiches de Reelin notées à écrire dans `space`, efface celles qui sont retirées, et
+/// rend les notes (les personnes et sociétés y sont, pour leurs contacts).
 pub fn ecrire_fiches(
     vault: &Vault,
     space: SpaceId,
     base: &mut Base,
 ) -> anyhow::Result<Vec<(&'static str, String, serde_json::Value)>> {
     let items = base.prendre_a_ecrire();
-    for (sorte, id, v) in &items {
-        let quand = v.get("modifie").and_then(|m| m.as_i64()).unwrap_or(0);
-        vault.put_reelin(sorte, id, space, quand, v)?;
+    let ecrire = || -> cleis_store::Result<()> {
+        for (sorte, id, v) in &items {
+            let quand = v.get("modifie").and_then(|m| m.as_i64()).unwrap_or(0);
+            vault.put_reelin(sorte, id, space, quand, v)?;
+        }
+        for (sorte, id) in &base.a_effacer {
+            vault.purge_reelin(sorte, id)?;
+        }
+        Ok(())
+    };
+    if let Err(e) = ecrire() {
+        // Rien n'est oublié : tout sera réessayé au prochain enregistrement.
+        base.a_ecrire = items;
+        return Err(e.into());
     }
     Ok(items)
 }
@@ -97,7 +108,7 @@ pub fn ecrire(
     base: &mut Base,
     cx: &mut gpui_kit::Context<reelin_socle::app::SocleApp>,
 ) -> anyhow::Result<usize> {
-    if base.a_ecrire.is_empty() {
+    if base.a_jour() {
         return Ok(0);
     }
     let prospection = app
@@ -113,12 +124,22 @@ pub fn ecrire(
         .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
     let notes = ecrire_fiches(&s.vault, space, base)?;
     let w = crate::contacts::preparer(base, &notes, &s.contacts, prospection);
+    // Une personne ou une société retirée emporte son contact.
+    let partis = base
+        .a_effacer
+        .iter()
+        .filter(|(sorte, _)| matches!(*sorte, "r.person" | "r.company"))
+        .filter_map(|(_, id)| crate::contacts::id_contact(id))
+        .collect();
+    let r = app
+        .reelin_put_contacts(w.contacts)
+        .and_then(|()| app.reelin_effacer_contacts(&partis));
     let n = notes.len();
-    for c in w.contacts {
-        if !app.reelin_put_contact(c) {
-            anyhow::bail!("contact non enregistré");
-        }
+    if let Err(e) = r {
+        base.a_ecrire = notes;
+        return Err(e.into());
     }
+    base.a_effacer.clear();
     if !w.a_partager.is_empty()
         && let Some(to) = app.reelin_dossier_partage()
     {
@@ -222,6 +243,64 @@ mod tests {
         assert_eq!(b2.dossiers, b.dossiers);
         assert_eq!(b2.personnes.len(), b.personnes.len());
         assert_eq!(b2.societes.len(), b.societes.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un gros import (retour du 23/12/2026 : « plusieurs centaines de contacts ») s'écrit puis
+    /// s'efface du coffre en un temps court.
+    #[test]
+    fn un_gros_import_dans_le_coffre() {
+        use reelin_core::importation::{Ligne, Plan, annuler, appliquer};
+        let dir = std::env::temp_dir().join(format!("reelin-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut v = Vault::create(
+            &dir.join("t.cleis"),
+            "x",
+            seamline_crypto::KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
+        let space = v.home_space();
+        let mut b = Base::default();
+        let marque = b.enregistrer_marque(
+            reelin_core::Marque {
+                nom: "Marque Une".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let lignes = (0..1_000)
+            .map(|i| Ligne {
+                numero: i,
+                prenom: "Test".into(),
+                nom: format!("Personne{i:04}"),
+                email: format!("p{i}@exemple.test"),
+                societe: format!("Société {}", i % 180),
+                ..Default::default()
+            })
+            .collect();
+        let mut p = Plan::nouveau(
+            &b,
+            "gros.csv",
+            lignes,
+            Default::default(),
+            Default::default(),
+        );
+        p.apprendre_marque(&b, "", &marque);
+        p.trancher_tout(&b, reelin_core::importation::Choix::Nouvelle);
+        let r = appliquer(&mut b, &p, &[], "2026-12-23", 10).unwrap();
+        assert_eq!(r.pistes, 1_000);
+        let debut = std::time::Instant::now();
+        let notes = ecrire_fiches(&v, space, &mut b).unwrap();
+        let w = crate::contacts::preparer(&b, &notes, &[], space);
+        v.put_contacts(&w.contacts).unwrap();
+        eprintln!("{} fiches écrites en {:?}", notes.len(), debut.elapsed());
+        assert!(debut.elapsed().as_secs() < 20, "{:?}", debut.elapsed());
+        annuler(&mut b, &r.lot, 20).unwrap();
+        ecrire_fiches(&v, space, &mut b).unwrap();
+        let mut relu = Base::default();
+        charger(&v, &[], &mut relu).unwrap();
+        assert!(relu.pistes.is_empty() && relu.personnes.is_empty() && relu.societes.is_empty());
+        assert!(relu.lots[&r.lot].annule.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

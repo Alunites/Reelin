@@ -118,6 +118,26 @@ pub fn centre(
         .when(opposee, |d| {
             d.child(ui::chip(t, Tone::Danger, "Ne plus contacter", true))
         })
+        .when(l.a_verifier, |d| {
+            let pid = piste.to_owned();
+            d.child(
+                clic(
+                    crate::app::bouton("verifiee", t, BtnKind::Primary, "Fiche vérifiée"),
+                    cx,
+                    move |this, _, cx| {
+                        let Some(mut l) = this.base.pistes.get(&pid).cloned() else {
+                            return;
+                        };
+                        l.a_verifier = false;
+                        let r = this.base.modifier_piste(l, maintenant());
+                        this.apres(r, cx);
+                    },
+                )
+                .tooltip(ui::tip(
+                    "Remplie par une IA ou un import : confirmez la personne, la société et le message",
+                )),
+            )
+        })
         .child(clic(
             crate::app::bouton(
                 "ouvrir-dossier",

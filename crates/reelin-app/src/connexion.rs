@@ -177,8 +177,14 @@ pub fn oublier_carte(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) {
 
 fn chemin(demo: bool) -> PathBuf {
     if demo {
-        return std::env::temp_dir()
-            .join(format!("reelin-facturation-{}.cleis", std::process::id()));
+        // Un coffre par ouverture : deux démonstrations du même processus (les essais) ne se
+        // marchent pas dessus.
+        static OUVERTURES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = OUVERTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return std::env::temp_dir().join(format!(
+            "reelin-facturation-{}-{n}.cleis",
+            std::process::id()
+        ));
     }
     directories::ProjectDirs::from("fr", "Alunites", "Reelin")
         .map(|d| d.data_dir().join("reelin-facturation-test.cleis"))

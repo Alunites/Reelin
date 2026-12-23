@@ -64,5 +64,15 @@ r.company: {"client":false,"id":"s8","modifie":0,"nom":"","note":"","origine":"i
 r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
 r.fact: {"id":"f8","modifie":0,"origine":"ia","personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
 r.fact vide: {"id":"","modifie":0,"personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
-sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier", "r.asset"]
+r.company: {"cible":"ancien_client","client":false,"id":"s10","lot":"i1","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
+r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
+r.person: {"email":"","id":"p10","linkedin":"","lot":"i1","modifie":0,"nom":"","opposee":null,"poste":"","prenom":"","societe":null,"telephone":""}
+r.person vide: {"email":"","id":"","linkedin":"","modifie":0,"nom":"","opposee":null,"poste":"","prenom":"","societe":null,"telephone":""}
+r.lead: {"a_verifier":true,"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l10","lot":"i1","marque":"","message":"","modifie":0,"personne":"","priorite":"A","responsable":"","statut":"a_inviter"}
+r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
+r.import: {"annule":15,"completees":[{"champ":"poste","personne":"p1","valeur":"DG"}],"cree":14,"fichier":"tableau.xlsx","id":"i1","modifie":15,"par":"Alex","pistes":3}
+r.import vide: {"annule":null,"completees":[],"cree":0,"fichier":"","id":"","modifie":0,"par":"","pistes":0}
+r.mapping: {"colonnes":{"qui":"responsable"},"id":"import","marques":{"m":"m1"},"modifie":16,"personnes":{"cam":"Camille"},"statuts":{"vu":"en_discussion"}}
+r.mapping vide: {"colonnes":{},"id":"import","marques":{},"modifie":0,"personnes":{},"statuts":{}}
+sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier", "r.asset", "r.import", "r.mapping"]
 pistes chargées: ["l3"]

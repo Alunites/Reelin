@@ -78,8 +78,6 @@ impl Onglet {
         v
     }
 
-    /// `dragged` posé à la place de `cible` (glissé de gauche à droite : après elle ; de droite
-    /// à gauche : avant elle).
     /// L'onglet glissé, posé avant `avant` (`None` : à la fin).
     pub fn inserer(ordre: &[Onglet], glisse: Onglet, avant: Option<Onglet>) -> Vec<Onglet> {
         let mut v: Vec<Onglet> = ordre.iter().copied().filter(|o| *o != glisse).collect();
@@ -118,6 +116,10 @@ pub enum FiltrePistes {
     Toutes,
     Miennes,
     Marque(String),
+    /// Ouvertes sans date : à répartir.
+    Reserve,
+    /// Remplies par une IA ou un import, à relire.
+    AVerifier,
     Dormants,
     Opposees,
 }
@@ -203,12 +205,8 @@ pub enum Dialogue {
         piste: Option<String>,
         erreur: Option<String>,
     },
-    Coller {
-        texte: Entity<TextareaState>,
-        marque: Option<String>,
-        propositions: Vec<crate::import::Proposition>,
-        rapport: Option<String>,
-    },
+    /// Un fichier ou un bloc collé, relu avant d'entrer.
+    Import(Box<crate::screens::importer::ImportUi>),
     Reglages {
         premier: Entity<InputState>,
         dormant: Entity<InputState>,
@@ -246,6 +244,8 @@ pub struct ReelinApp {
     pub charge: bool,
     /// Essai de l'export complet demandé au lancement (D-57, étape 11).
     pub exporter: Option<String>,
+    /// La dernière relecture du coffre (synchronisation) prise en compte.
+    pub relectures: u64,
     /// Pour ne relire les contacts de Cleis que lorsqu'ils changent.
     pub empreinte_contacts: (usize, i64),
     pub onglet: Onglet,
@@ -368,6 +368,7 @@ impl ReelinApp {
                     {
                         this.charger_session(cx);
                     }
+                    this.relire_fiches(cx);
                     if let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase {
                         let e = crate::contacts::empreinte(&s.contacts);
                         if e != this.empreinte_contacts {
@@ -403,6 +404,7 @@ impl ReelinApp {
             fiche_entreprise: crate::entreprise::fiche(&crate::entreprise::coffre_actif()),
             charge: false,
             exporter: o.exporter.clone(),
+            relectures: 0,
             empreinte_contacts,
             onglet: o
                 .onglet
@@ -471,7 +473,7 @@ impl ReelinApp {
         }
         match o.menu.as_deref() {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
-            Some("coller") => app.dialogue_coller(window, cx),
+            Some("coller") => app.dialogue_import(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
             Some("entreprises") => {
                 app.ouvrir_page_reglages(crate::screens::reglages::ORGANISATIONS, window, cx)
@@ -1298,12 +1300,57 @@ impl ReelinApp {
             // Essai sans fenêtre : fin immédiate, rien d'autre à enregistrer.
             std::process::exit(0);
         }
-        self.empreinte_contacts = match &c.read(cx).phase {
-            reelin_socle::app::Phase::Main(s) => crate::contacts::empreinte(&s.contacts),
-            _ => Default::default(),
-        };
+        if let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase {
+            self.empreinte_contacts = crate::contacts::empreinte(&s.contacts);
+            self.relectures = s.relectures;
+        }
         self.vue_facturation(cx);
         cx.notify();
+    }
+
+    /// Après une synchronisation : les fiches de Reelin écrites par les collègues sont relues (ce
+    /// qui attendait ici est écrit d'abord).
+    fn relire_fiches(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.cleis.clone().filter(|_| self.charge) else {
+            return;
+        };
+        let compte = match &c.read(cx).phase {
+            reelin_socle::app::Phase::Main(s) => s.relectures,
+            _ => return,
+        };
+        if compte == self.relectures {
+            return;
+        }
+        self.relectures = compte;
+        self.ecrire(cx);
+        let mut base = Base {
+            moi: self.base.moi.clone(),
+            moi_id: self.base.moi_id.clone(),
+            ..Default::default()
+        };
+        let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase else {
+            return;
+        };
+        match crate::store::charger(&s.vault, &s.contacts, &mut base) {
+            Ok(_) if self.base.a_jour() => {
+                self.base = base;
+                self.fermer_piste_disparue();
+            }
+            // Une écriture a échoué : on garde ce qui est à l'écran, rien n'est perdu.
+            Ok(_) => {}
+            Err(e) => self.toast = Some(format!("Relecture impossible : {e}")),
+        }
+    }
+
+    /// Referme la fiche ouverte si sa piste n'existe plus (import annulé, ici ou ailleurs).
+    pub fn fermer_piste_disparue(&mut self) {
+        if let Some(p) = &self.piste
+            && !self.base.pistes.contains_key(p)
+        {
+            self.piste = None;
+            self.fiche = None;
+            self.message = None;
+        }
     }
 
     pub fn vue_facturation(&mut self, cx: &mut Context<Self>) {
@@ -1335,21 +1382,19 @@ impl ReelinApp {
         }
     }
 
-    /// Enregistre ce qui a changé, ou affiche le refus.
+    /// Après une opération sur la base : redessine (ce qui a changé est alors écrit), ou affiche
+    /// le refus.
     pub fn apres(&mut self, r: Result<(), Refus>, cx: &mut Context<Self>) {
-        match r {
-            Ok(()) => self.enregistrer(),
-            Err(e) => self.toast = Some(e.to_string()),
+        if let Err(e) = r {
+            self.toast = Some(e.to_string());
         }
         cx.notify();
     }
 
-    /// Les fiches changées sont écrites dans la session de Cleis au prochain dessin (`ecrire`).
-    pub fn enregistrer(&mut self) {}
-
-    /// Écrit ce qui a changé (fiches de Reelin, contacts) dans le coffre de la session.
+    /// Écrit ce qui a changé (fiches de Reelin, contacts) dans le coffre de la session ; appelé
+    /// à chaque dessin.
     pub fn ecrire(&mut self, cx: &mut Context<Self>) {
-        if self.base.a_ecrire.is_empty() {
+        if self.base.a_jour() {
             return;
         }
         let Some(c) = self.cleis.clone() else {
@@ -1595,15 +1640,12 @@ impl ReelinApp {
         })();
         match res {
             Ok(id) => {
-                self.enregistrer();
                 self.dialogue = None;
                 self.onglet = Onglet::Prospection;
                 self.ouvrir_piste(&id, window, cx);
                 self.toast = Some("Piste créée".into());
             }
             Err(e) => {
-                // Ce qui a pu être créé avant le refus (société) reste : on l'enregistre.
-                self.enregistrer();
                 if let Some(Dialogue::NouvellePiste { erreur, .. }) = &mut self.dialogue {
                     *erreur = Some(e.to_string());
                 }
@@ -1880,21 +1922,6 @@ impl ReelinApp {
         cx.notify();
     }
 
-    pub fn dialogue_coller(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let texte = cx.new(|cx| TextareaState::new(window, cx).auto_grow(10, 16));
-        texte.update(cx, |s, cx| s.focus(window, cx));
-        let marque = match &self.filtre_pistes {
-            FiltrePistes::Marque(m) => Some(m.clone()),
-            _ => self.base.marques.values().next().map(|m| m.id.clone()),
-        };
-        self.dialogue = Some(Dialogue::Coller {
-            texte,
-            marque,
-            propositions: vec![],
-            rapport: None,
-        });
-    }
-
     pub fn dialogue_reglages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let champ = |v: String, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
@@ -2080,14 +2107,12 @@ impl ReelinApp {
                     crate::store::ecrire_moi(&m);
                     reelin_core::demo::rafraichir(&mut self.base, maintenant());
                 }
-                self.enregistrer();
                 if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.reglages {
                     *erreur = None;
                 }
                 self.toast = Some("Réglages enregistrés".into());
             }
             Err(e) => {
-                self.enregistrer();
                 if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.reglages {
                     *erreur = Some(e.to_string());
                 }
@@ -2097,7 +2122,7 @@ impl ReelinApp {
     }
 
     pub fn piste_visible(&self, l: &reelin_core::Piste, cx: &Context<Self>) -> bool {
-        let q = self.recherche.read(cx).value().to_lowercase();
+        let q = reelin_core::texte::fold(&self.recherche.read(cx).value());
         let ok_filtre = match &self.filtre_pistes {
             FiltrePistes::Toutes => true,
             FiltrePistes::Miennes => self
@@ -2105,6 +2130,8 @@ impl ReelinApp {
                 .qui()
                 .est(&l.responsable, l.responsable_id.as_deref()),
             FiltrePistes::Marque(m) => &l.marque == m,
+            FiltrePistes::Reserve => l.en_reserve(),
+            FiltrePistes::AVerifier => l.a_verifier,
             FiltrePistes::Dormants | FiltrePistes::Opposees => true,
         };
         if !ok_filtre {
@@ -2115,13 +2142,12 @@ impl ReelinApp {
         }
         let p = self.base.personnes.get(&l.personne);
         let societe = p.and_then(|p| p.societe.as_deref());
-        let texte = format!(
+        let texte = reelin_core::texte::fold(&format!(
             "{} {} {}",
             p.map(|p| p.nom_complet()).unwrap_or_default(),
             p.map(|p| p.poste.clone()).unwrap_or_default(),
             self.base.nom_societe(societe)
-        )
-        .to_lowercase();
+        ));
         q.split_whitespace().all(|w| texte.contains(w))
     }
 }

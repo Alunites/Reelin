@@ -354,19 +354,41 @@ impl SocleApp {
             .map(|sp| sp.id)
     }
 
-    /// Enregistre un contact (nouveau ou modifié) et le range dans la liste de la session.
-    pub fn reelin_put_contact(&mut self, c: Contact) -> bool {
+    /// Enregistre des contacts (nouveaux ou modifiés) d'un seul geste, et les range dans la liste
+    /// de la session.
+    pub fn reelin_put_contacts(&mut self, cs: Vec<Contact>) -> cleis_store::Result<()> {
         let Some(s) = self.session() else {
-            return false;
+            return Ok(());
         };
-        if s.vault.put_contact(&c).is_err() {
-            return false;
+        s.vault.put_contacts(&cs)?;
+        let places: std::collections::HashMap<ContactId, usize> = s
+            .contacts
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id, i))
+            .collect();
+        for c in cs {
+            match places.get(&c.id) {
+                Some(i) => s.contacts[*i] = c,
+                None => s.contacts.push(c),
+            }
         }
-        match s.contacts.iter_mut().find(|x| x.id == c.id) {
-            Some(x) => *x = c,
-            None => s.contacts.push(c),
+        Ok(())
+    }
+
+    /// Efface pour de bon des contacts (import défait).
+    pub fn reelin_effacer_contacts(
+        &mut self,
+        ids: &std::collections::HashSet<ContactId>,
+    ) -> cleis_store::Result<()> {
+        let Some(s) = self.session() else {
+            return Ok(());
+        };
+        for id in ids {
+            s.vault.purge_contact(*id)?;
         }
-        true
+        s.contacts.retain(|c| !ids.contains(&c.id));
+        Ok(())
     }
 
     /// Déplace des contacts vers un autre dossier (règles et annulation de Cleis).

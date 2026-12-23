@@ -42,6 +42,9 @@ pub fn render(
         .filter(|p| p.opposee.is_some())
         .count();
 
+    let reserve = app.base.pistes.values().filter(|l| l.en_reserve()).count();
+    let a_verifier = app.base.pistes.values().filter(|l| l.a_verifier).count();
+
     let mut side = kit::sidebar(t);
     let items: Vec<(String, FiltrePistes, String, usize)> = vec![
         (
@@ -55,6 +58,18 @@ pub fn render(
             FiltrePistes::Miennes,
             "Mes pistes".into(),
             miennes,
+        ),
+        (
+            "p-reserve".into(),
+            FiltrePistes::Reserve,
+            "En réserve".into(),
+            reserve,
+        ),
+        (
+            "p-verifier".into(),
+            FiltrePistes::AVerifier,
+            "À vérifier".into(),
+            a_verifier,
         ),
         (
             "p-dormants".into(),
@@ -71,6 +86,10 @@ pub fn render(
     ];
     for (id, f, label, n) in items {
         let active = app.filtre_pistes == f;
+        // Ces deux-là ne se montrent que s'il y a de quoi faire.
+        if n == 0 && !active && matches!(f, FiltrePistes::Reserve | FiltrePistes::AVerifier) {
+            continue;
+        }
         let item = kit::side_item(id, t, label, Some(n.to_string()), None, active);
         side = side.child(clic(item, cx, move |this, _, _| {
             this.filtre_pistes = f.clone()
@@ -104,15 +123,16 @@ pub fn render(
         FiltrePistes::Toutes => "Toutes les pistes".to_owned(),
         FiltrePistes::Miennes => "Mes pistes".to_owned(),
         FiltrePistes::Marque(m) => app.base.nom_marque(m),
+        FiltrePistes::Reserve => "En réserve".to_owned(),
+        FiltrePistes::AVerifier => "À vérifier".to_owned(),
         FiltrePistes::Dormants => "Clients dormants".to_owned(),
         FiltrePistes::Opposees => "Ne plus contacter".to_owned(),
     };
-    let pistes: Vec<Piste> = app
+    let pistes: Vec<&Piste> = app
         .base
         .pistes
         .values()
         .filter(|l| app.piste_visible(l, cx))
-        .cloned()
         .collect();
     let visibles = pistes.iter().filter(|l| l.statut.ouverte()).count();
 
@@ -160,12 +180,12 @@ pub fn render(
         )
         .child(
             clic(
-                crate::app::bouton("coller", t, BtnKind::Default, "Propositions"),
+                crate::app::bouton("coller", t, BtnKind::Default, "Importer"),
                 cx,
-                |this, window, cx| this.dialogue_coller(window, cx),
+                |this, window, cx| this.dialogue_import(window, cx),
             )
             .tooltip(ui::tip(
-                "Bloc préparé par un LLM : chaque proposition est relue avant d'entrer",
+                "Un tableau Excel ou CSV, ou un bloc préparé par une IA ; tout est relu avant d'entrer",
             )),
         )
         .child(clic(
@@ -177,8 +197,8 @@ pub fn render(
     let corps: gpui_kit::AnyElement = match app.filtre_pistes {
         FiltrePistes::Dormants => liste_societes(app, t, &dormants).into_any_element(),
         FiltrePistes::Opposees => liste_opposees(app, t).into_any_element(),
-        _ if app.colonnes => colonnes(app, t, &pistes, cx).into_any_element(),
-        _ => liste(app, t, &pistes, cx).into_any_element(),
+        _ if app.colonnes => colonnes(&pistes, t, cx).into_any_element(),
+        _ => liste(&pistes, t, cx).into_any_element(),
     };
     let center = div()
         .flex_1()
@@ -186,6 +206,7 @@ pub fn render(
         .flex()
         .flex_col()
         .child(header)
+        .children(repartir(app, t, cx))
         .child(div().flex_1().min_h_0().flex().flex_col().child(corps));
     let row = div().size_full().flex().child(side);
     match app
@@ -263,7 +284,10 @@ fn carte(app: &ReelinApp, t: &Tokens, l: &Piste, cx: &mut Context<ReelinApp>) ->
                 .items_center()
                 .gap(px(6.))
                 .child(ui::chip(t, Tone::Neutral, l.responsable.clone(), false))
-                .when(!l.message.trim().is_empty(), |d| {
+                .when(l.a_verifier, |d| {
+                    d.child(ui::chip(t, Tone::Warn, "à vérifier", false))
+                })
+                .when(!l.a_verifier && !l.message.trim().is_empty(), |d| {
                     d.child(ui::chip(t, Tone::Auto, "message prêt", false))
                 })
                 .child(div().flex_1())
@@ -282,12 +306,32 @@ fn carte(app: &ReelinApp, t: &Tokens, l: &Piste, cx: &mut Context<ReelinApp>) ->
     })
 }
 
-fn colonnes(
-    app: &ReelinApp,
-    t: &Tokens,
-    pistes: &[Piste],
+/// Une liste dont seules les lignes à l'écran sont dessinées : des centaines de pistes importées
+/// restent fluides.
+fn defilante(
+    id: String,
+    ids: Vec<String>,
+    dessin: fn(&ReelinApp, &Tokens, &Piste, &mut Context<ReelinApp>) -> gpui_kit::AnyElement,
     cx: &mut Context<ReelinApp>,
 ) -> impl IntoElement {
+    gpui_kit::uniform_list(
+        SharedString::from(id),
+        ids.len(),
+        cx.processor(
+            move |this: &mut ReelinApp, vus: std::ops::Range<usize>, _, cx| {
+                let Some(t) = this.cleis.as_ref().map(|c| c.read(cx).tokens(cx).clone()) else {
+                    return vec![];
+                };
+                vus.filter_map(|i| this.base.pistes.get(ids.get(i)?))
+                    .map(|l| dessin(this, &t, l, cx))
+                    .collect()
+            },
+        ),
+    )
+    .flex_1()
+}
+
+fn colonnes(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
     let mut row = div()
         .id("colonnes")
         .flex_1()
@@ -298,53 +342,65 @@ fn colonnes(
         .pb(px(20.))
         .overflow_x_scroll();
     for s in Statut::COLONNES {
-        let mut cartes: Vec<&Piste> = pistes.iter().filter(|l| l.statut == s).collect();
-        cartes.sort_by(|a, b| a.echeance.cmp(&b.echeance).then(b.modifie.cmp(&a.modifie)));
-        let n = cartes.len();
-        let mut col = div()
-            .id(SharedString::from(format!("col-{s:?}")))
-            .flex_none()
-            .w(px(232.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(4.))
-                    .text_size(TEXT_SM)
-                    .font_weight(W_MEDIUM)
-                    .text_color(t.text_muted)
-                    .child(s.libelle())
-                    .child(div().flex_1())
-                    .child(
+        let mut cartes: Vec<&&Piste> = pistes.iter().filter(|l| l.statut == s).collect();
+        // Sans date en dernier : la réserve ne passe pas devant ce qui est prévu.
+        cartes.sort_by(|a, b| {
+            let cle = |l: &Piste| (l.echeance.is_none(), l.echeance.clone());
+            cle(a).cmp(&cle(b)).then(b.modifie.cmp(&a.modifie))
+        });
+        let ids: Vec<String> = cartes.iter().map(|l| l.id.clone()).collect();
+        row = row.child(
+            div()
+                .flex_none()
+                .w(px(232.))
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(28.))
+                        .px(px(4.))
+                        .text_size(TEXT_SM)
+                        .font_weight(W_MEDIUM)
+                        .text_color(t.text_muted)
+                        .child(s.libelle())
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_size(TEXT_XS)
+                                .text_color(t.text_faint)
+                                .child(ids.len().to_string()),
+                        ),
+                )
+                .child(defilante(
+                    format!("col-{s:?}"),
+                    ids,
+                    |app, t, l, cx| {
                         div()
-                            .text_size(TEXT_XS)
-                            .text_color(t.text_faint)
-                            .child(n.to_string()),
-                    ),
-            );
-        for l in cartes.into_iter().take(60) {
-            col = col.child(carte(app, t, l, cx));
-        }
-        row = row.child(col);
+                            .id(SharedString::from(format!("cc-{}", l.id)))
+                            .w_full()
+                            .pb(px(6.))
+                            .child(carte(app, t, l, cx))
+                            .into_any_element()
+                    },
+                    cx,
+                )),
+        );
     }
     row
 }
 
-fn liste(
-    app: &ReelinApp,
-    t: &Tokens,
-    pistes: &[Piste],
-    cx: &mut Context<ReelinApp>,
-) -> impl IntoElement {
-    let mut v: Vec<&Piste> = pistes.iter().collect();
-    v.sort_by(|a, b| a.statut.cmp(&b.statut).then(a.echeance.cmp(&b.echeance)));
+fn liste(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
+    let mut v: Vec<&&Piste> = pistes.iter().collect();
+    v.sort_by(|a, b| {
+        let cle = |l: &Piste| (l.statut, l.echeance.is_none(), l.echeance.clone());
+        cle(a).cmp(&cle(b))
+    });
+    let ids = v.iter().map(|l| l.id.clone()).collect();
     let entete = div()
         .flex()
         .items_center()
@@ -361,66 +417,6 @@ fn liste(
         .child(div().w(px(110.)).child("Étape"))
         .child(div().w(px(100.)).child("Responsable"))
         .child(div().flex_1().child("Prochaine action"));
-    let mut corps = div()
-        .id("liste-pistes")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col();
-    for l in v {
-        let p = app.base.personnes.get(&l.personne);
-        let m = app.base.marques.get(&l.marque);
-        let selected = app.piste.as_deref() == Some(l.id.as_str());
-        let id = l.id.clone();
-        let el =
-            div()
-                .id(SharedString::from(format!("l-{}", l.id)))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .h(px(36.))
-                .px(px(14.))
-                .border_b_1()
-                .border_color(t.line)
-                .when(selected, |d| d.bg(t.selection))
-                .when(!selected, |d| d.hover(|s| s.bg(t.surface_hover)))
-                .child(
-                    div()
-                        .w(px(200.))
-                        .truncate()
-                        .child(p.map(|p| p.nom_complet()).unwrap_or_default()),
-                )
-                .child(
-                    div()
-                        .w(px(180.))
-                        .truncate()
-                        .text_color(t.text_muted)
-                        .child(app.base.nom_societe(p.and_then(|p| p.societe.as_deref()))),
-                )
-                .child(
-                    div()
-                        .w(px(120.))
-                        .when_some(m, |d, m| d.child(kit::brand_chip(t, &m.nom, &m.couleur))),
-                )
-                .child(div().w(px(110.)).child(l.statut.libelle()))
-                .child(
-                    div()
-                        .w(px(100.))
-                        .text_color(t.text_muted)
-                        .child(l.responsable.clone()),
-                )
-                .child(div().flex_1().truncate().text_color(t.text_muted).child(
-                    match &l.echeance {
-                        Some(e) => format!("{}, {}", l.action, date_courte(e, app.annee)),
-                        None => l.action.clone(),
-                    },
-                ));
-        corps = corps.child(clic(el, cx, move |this, window, cx| {
-            this.garder_message(cx);
-            this.ouvrir_piste(&id, window, cx);
-        }));
-    }
     div()
         .flex_1()
         .min_h_0()
@@ -433,7 +429,123 @@ fn liste(
         .flex()
         .flex_col()
         .child(entete)
-        .child(corps)
+        .child(defilante("liste-pistes".into(), ids, rangee, cx))
+}
+
+fn rangee(
+    app: &ReelinApp,
+    t: &Tokens,
+    l: &Piste,
+    cx: &mut Context<ReelinApp>,
+) -> gpui_kit::AnyElement {
+    let p = app.base.personnes.get(&l.personne);
+    let m = app.base.marques.get(&l.marque);
+    let selected = app.piste.as_deref() == Some(l.id.as_str());
+    let id = l.id.clone();
+    let el = div()
+        .id(SharedString::from(format!("l-{}", l.id)))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .h(px(36.))
+        .px(px(14.))
+        .border_b_1()
+        .border_color(t.line)
+        .when(selected, |d| d.bg(t.selection))
+        .when(!selected, |d| d.hover(|s| s.bg(t.surface_hover)))
+        .child(
+            div()
+                .w(px(200.))
+                .truncate()
+                .child(p.map(|p| p.nom_complet()).unwrap_or_default()),
+        )
+        .child(
+            div()
+                .w(px(180.))
+                .truncate()
+                .text_color(t.text_muted)
+                .child(app.base.nom_societe(p.and_then(|p| p.societe.as_deref()))),
+        )
+        .child(
+            div()
+                .w(px(120.))
+                .when_some(m, |d, m| d.child(kit::brand_chip(t, &m.nom, &m.couleur))),
+        )
+        .child(div().w(px(110.)).child(l.statut.libelle()))
+        .child(
+            div()
+                .w(px(100.))
+                .text_color(t.text_muted)
+                .child(l.responsable.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .truncate()
+                .text_color(t.text_muted)
+                .child(match &l.echeance {
+                    Some(e) => format!("{}, {}", l.action, date_courte(e, app.annee)),
+                    None => l.action.clone(),
+                }),
+        );
+    clic(el, cx, move |this, window, cx| {
+        this.garder_message(cx);
+        this.ouvrir_piste(&id, window, cx);
+    })
+    .into_any_element()
+}
+
+/// Répartir sa réserve sur les jours ouvrés à venir, au rythme choisi.
+fn repartir(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
+    let qui = app.base.qui();
+    let ids: Vec<String> = app
+        .base
+        .pistes
+        .values()
+        .filter(|l| l.en_reserve() && qui.est(&l.responsable, l.responsable_id.as_deref()))
+        .map(|l| l.id.clone())
+        .collect();
+    if app.filtre_pistes != FiltrePistes::Reserve || ids.is_empty() {
+        return None;
+    }
+    let mut d = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(20.))
+        .pb(px(12.))
+        .child(kit::faint(
+            t,
+            format!("Répartir les {} miennes, par jour ouvré :", ids.len()),
+        ));
+    for n in [5usize, 10, 20] {
+        let ids = ids.clone();
+        d = d.child(clic(
+            crate::app::bouton(
+                ["rep-5", "rep-10", "rep-20"][n / 10],
+                t,
+                BtnKind::Default,
+                &n.to_string(),
+            ),
+            cx,
+            move |this, _, cx| {
+                let jour = this.aujourdhui.clone();
+                let r = reelin_core::importation::programmer(
+                    &mut this.base,
+                    ids.clone(),
+                    n,
+                    &jour,
+                    crate::app::maintenant(),
+                );
+                if let Ok(faites) = &r {
+                    this.toast = Some(format!("{faites} pistes réparties, {n} par jour ouvré"));
+                }
+                this.apres(r.map(|_| ()), cx);
+            },
+        ));
+    }
+    Some(d)
 }
 
 fn liste_societes(app: &ReelinApp, t: &Tokens, ids: &[String]) -> impl IntoElement {

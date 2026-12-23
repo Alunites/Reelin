@@ -1,6 +1,7 @@
 //! Petits éléments communs aux écrans, dans la charte de Cleis.
 
 use crate::app::ReelinApp;
+use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, Div, Hsla, SharedString, Stateful, Window, div, px};
 use reelin_socle::theme::*;
@@ -8,17 +9,20 @@ use reelin_socle::ui::{W_MEDIUM, W_STRONG};
 
 pub type Clic = Box<dyn Fn(&mut ReelinApp, &mut Window, &mut Context<ReelinApp>) + 'static>;
 
-/// Un clic qui agit sur l'app puis redessine.
-pub fn clic(
+/// Un clic qui agit sur l'app puis redessine. L'élément est vu des essais automatiques (sans
+/// effet dans l'app livrée).
+pub fn clic<F: Fn(&mut ReelinApp, &mut Window, &mut Context<ReelinApp>) + 'static>(
     el: Stateful<Div>,
     cx: &mut Context<ReelinApp>,
-    f: impl Fn(&mut ReelinApp, &mut Window, &mut Context<ReelinApp>) + 'static,
-) -> Stateful<Div> {
+    f: F,
+) -> impl StatefulInteractiveElement + Styled + ParentElement + FluentBuilder + IntoElement + use<F>
+{
     el.cursor_pointer()
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             f(this, window, cx);
             cx.notify();
         }))
+        .test_support()
 }
 
 /// Ligne de la barre latérale : libellé, compteur à droite.

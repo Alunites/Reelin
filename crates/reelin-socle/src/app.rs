@@ -290,6 +290,9 @@ pub struct Session {
     pub orgs_idle: Vec<crate::org::OrgSession>,
     /// Reelin (D-60): a test company. Its PDFs say "ESSAI" and nothing is sent outside.
     pub essai: bool,
+    /// Reelin : combien de fois tout a été relu du coffre (synchronisation) ; ses propres fiches
+    /// sont relues quand ce compteur change.
+    pub relectures: u64,
     /// Preferences › Vaults: the personal vault's name box, and its subscription.
     pub vault_name: Option<(Entity<InputState>, Subscription)>,
     /// Personal folders (D-62): the dialog open, the folder whose menu is open.
@@ -1430,6 +1433,7 @@ impl SocleApp {
             orgs_idle: vec![],
             device: crate::org::device_id(&self.path),
             essai: false,
+            relectures: 0,
             vault_name: None,
             join: Default::default(),
             join_subs: vec![],
@@ -1664,6 +1668,7 @@ impl Render for SocleApp {
 
 /// Reads everything again from the vault (after the organization's server brought changes).
 pub fn reload(s: &mut Session) -> cleis_store::Result<()> {
+    s.relectures += 1;
     // The box being typed in stays (and keeps the keyboard) unless the contact itself changed
     // elsewhere.
     let contact_at = s

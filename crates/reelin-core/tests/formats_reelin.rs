@@ -6,6 +6,7 @@
 //! Régénérer (seulement quand un format change volontairement, noté dans
 //! `docs/FORMATS-REELIN.md`) : `REELIN_FIGER=1 cargo test -p reelin-core --test formats_reelin`.
 
+use reelin_core::importation::{Champ, Complement, Correspondances, Lot, Traduit};
 use reelin_core::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -73,7 +74,9 @@ fn rapport() -> String {
             site: "https://example-societe.com".into(),
             note: "Note".into(),
             client: true,
+            cible: None,
             origine: None,
+            lot: None,
             modifie: 2,
         },
     );
@@ -90,6 +93,7 @@ fn rapport() -> String {
             linkedin: "https://www.linkedin.com/in/exemple-demo".into(),
             opposee: Some(3),
             origine: None,
+            lot: None,
             modifie: 4,
         },
     );
@@ -109,7 +113,10 @@ fn rapport() -> String {
                 echeance: Some("2027-01-15".into()),
                 message: "Bonjour".into(),
                 dossier: Some("d1".into()),
+                priorite: String::new(),
+                a_verifier: false,
                 origine: None,
+                lot: None,
                 cree: 5,
                 modifie: 6,
             },
@@ -294,6 +301,64 @@ fn rapport() -> String {
             id: "f8".into(),
             origine: Some(Origine::Ia),
             ..Default::default()
+        },
+    );
+    // Imports de tableaux (23/12/2026) : champs écrits seulement quand ils servent.
+    let lot = Some("i1".to_string());
+    ligne(
+        &mut r,
+        &Societe {
+            id: "s10".into(),
+            cible: Some(Cible::AncienClient),
+            lot: lot.clone(),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Personne {
+            id: "p10".into(),
+            lot: lot.clone(),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Piste {
+            id: "l10".into(),
+            priorite: "A".into(),
+            a_verifier: true,
+            lot,
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Lot {
+            id: "i1".into(),
+            fichier: "tableau.xlsx".into(),
+            par: "Alex".into(),
+            pistes: 3,
+            completees: vec![Complement {
+                personne: "p1".into(),
+                champ: "poste".into(),
+                valeur: "DG".into(),
+            }],
+            annule: Some(15),
+            reparti: vec![],
+            cree: 14,
+            modifie: 15,
+        },
+    );
+    ligne(
+        &mut r,
+        &Correspondances {
+            id: "import".into(),
+            colonnes: [("qui".to_string(), Champ::Responsable)].into(),
+            statuts: [("vu".to_string(), Traduit::EnDiscussion)].into(),
+            marques: [("m".to_string(), "m1".to_string())].into(),
+            personnes: [("cam".to_string(), "Camille".to_string())].into(),
+            modifie: 16,
         },
     );
     writeln!(r, "sortes chargées: {:?}", Base::SORTES).unwrap();
