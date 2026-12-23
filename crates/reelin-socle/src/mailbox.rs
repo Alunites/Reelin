@@ -475,7 +475,7 @@ impl SocleApp {
         let pending = match cloud::prepare_scoped(c, &e, "", false, &scopes) {
             Ok(p) => p,
             Err(err) => {
-                self.toast_for(err, 6, cx);
+                self.toast(err, cx);
                 return;
             }
         };

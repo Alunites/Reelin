@@ -197,7 +197,9 @@ fn organisation_hors_du_disque(cx: &mut TestAppContext) {
         assert!(s.hors_disque.is_none(), "rien à déplacer");
     });
     let espace = app
-        .update(cx, |a, cx| a.org_new_space_quiet("Général".into(), cx))
+        .update(cx, |a, cx| {
+            a.org_new_contacts_space("Général".into(), false, cx)
+        })
         .expect("l'espace de l'organisation");
     synchroniser(cx, &app);
     ecrire(cx, &app, espace, "Exemple Hébergement");

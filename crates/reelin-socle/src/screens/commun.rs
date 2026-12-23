@@ -107,13 +107,10 @@ pub fn ordered<'a>(
 /// groups of the list do.
 pub fn fold_icon(
     key: &str,
-    ico: &str,
     folded: bool,
-    active: bool,
     t: &Tokens,
     cx: &mut Context<SocleApp>,
 ) -> impl IntoElement {
-    let _ = (ico, active);
     let k = key.to_owned();
     let g: SharedString = format!("{key}-fold").into();
     let arrow = |name: &str| {

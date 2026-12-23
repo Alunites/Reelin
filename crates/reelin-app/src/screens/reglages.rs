@@ -32,7 +32,7 @@ pub fn render(
     cx: &mut Context<ReelinApp>,
 ) -> AnyElement {
     let Some(cleis) = app.cleis.clone() else {
-        return crate::screens::a_venir(app, t).into_any_element();
+        return crate::screens::sans_coffre(app, t).into_any_element();
     };
     let page = match &cleis.read(cx).phase {
         reelin_socle::app::Phase::Main(s) => s.settings_page,

@@ -104,7 +104,7 @@ impl SocleApp {
                 Err(e) => {
                     app.update.installing = false;
                     app.update.confirm = false;
-                    app.toast_for(crate::trf!("Update not installed: {}", e), 8, cx);
+                    app.toast(crate::trf!("Update not installed: {}", e), cx);
                 }
             })
             .ok();

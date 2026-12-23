@@ -8,9 +8,11 @@ use crate::app::Onglet;
 use crate::entreprise::Lieu;
 use cleis_core::org::AccessWith;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, Window};
+use gpui_kit::{AnyElement, Context, Entity, Window, div, px};
 use reelin_socle::app::{Phase, SocleApp, Tab};
 use reelin_socle::hors_disque::{Etape, HorsDisque};
+use reelin_socle::i18n::tr_dynamic;
+use reelin_socle::ui::{self, NoDrag};
 use std::path::PathBuf;
 
 /// Où en est la connexion à l'entreprise.
@@ -360,12 +362,29 @@ pub fn dialogues(
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> Vec<AnyElement> {
+    use reelin_socle::screens::{folders, org, pin, security, trash};
+    use reelin_socle::ui::dialog_in;
     cleis.update(cx, |app, cx| {
         let t = app.tokens(cx).clone();
-        match app.session() {
-            Some(s) => reelin_socle::screens::main::reelin_dialogs(s, &t, window, cx),
-            None => vec![],
-        }
+        let Some(s) = app.session() else {
+            return vec![];
+        };
+        let confirmer = s.confirm.as_ref().map(|c| trash::dialog(c, &t, cx));
+        let securite = s
+            .security
+            .dialog
+            .as_ref()
+            .map(|d| security::dialog(d, &t, cx));
+        [
+            confirmer.map(|d| dialog_in("dlg-confirm", d).into_any_element()),
+            securite.map(|d| dialog_in("dlg-security", d).into_any_element()),
+            org::dialog(s, &t, cx).map(|d| dialog_in("dlg-org", d).into_any_element()),
+            folders::dialog(s, &t, cx).map(|d| dialog_in("dlg-folder", d).into_any_element()),
+            pin::setup_dialog(s, &t, window, cx).map(|d| d.into_any_element()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     })
 }
 
@@ -374,8 +393,34 @@ pub fn dialogues(
 pub fn voyant(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) -> Option<AnyElement> {
     cleis.update(cx, |app, cx| {
         let t = app.tokens(cx).clone();
-        let s = app.session()?;
-        s.org.as_ref()?;
-        Some(reelin_socle::screens::main::sync_status(s, &t, cx).into_any_element())
+        let o = app.session()?.org.as_ref()?;
+        let adresse = &o.m.address;
+        let (couleur, texte) = if o.busy && o.local.last_ok.is_none() {
+            (t.text_faint, format!("Connexion à {adresse}"))
+        } else if o.error.is_some() || o.offline_locked {
+            let raison = o.error.as_ref().map(|e| tr_dynamic(e));
+            let raison = raison.map(|e| format!(" : {e}")).unwrap_or_default();
+            (t.warning_text, format!("{adresse} non joint{raison}"))
+        } else {
+            let quand = o.local.last_ok.map_or(String::new(), |ts| {
+                let il_y_a = reelin_socle::format::when(ts, cleis_core::now());
+                format!(" · {il_y_a}")
+            });
+            (t.success_text, format!("Synchronisé avec {adresse}{quand}"))
+        };
+        Some(
+            div()
+                .id("sync-status")
+                .no_drag()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(ui::tip(texte))
+                .on_click(cx.listener(|this, _, _, cx| this.org_sync(None, cx)))
+                .child(div().size(px(6.)).rounded_full().bg(couleur))
+                .into_any_element(),
+        )
     })
 }

@@ -5,6 +5,7 @@
 pub mod app;
 pub mod archive;
 pub mod captures;
+pub mod clavier;
 pub mod connexion;
 pub mod contacts;
 pub mod entreprise;

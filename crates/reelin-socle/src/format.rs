@@ -1,6 +1,5 @@
 //! Display formatting (English locale for now; French at release).
 
-use cleis_core::formula::Num;
 use cleis_core::{Money, Period};
 
 fn group_thousands(n: i64) -> String {
@@ -86,46 +85,15 @@ pub fn period_long(p: Period) -> &'static str {
     })
 }
 
-pub fn num(n: &Num) -> String {
-    match &n.currency {
-        Some(c) => money_cents((n.value * 100.0).round() as i64, c),
-        None => {
-            if n.value.fract() == 0.0 {
-                group_thousands(n.value as i64)
-            } else if crate::i18n::is_french() {
-                format!("{:.2}", n.value).replace('.', ",")
-            } else {
-                format!("{:.2}", n.value)
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backup_seconds_before_am_pm() {
-        let s = backup_name_seconds("2026-11-28-101501");
-        assert!(s.ends_with(":01 AM") || s.ends_with(":01 PM"), "{s}");
-        assert!(!s.contains("M:"), "{s}");
-    }
 
     #[test]
     fn money_format() {
         assert_eq!(money_cents(167_976, "EUR"), "€1,679.76");
         assert_eq!(money_cents(999, "USD"), "$9.99");
         assert_eq!(money_cents(-50, "EUR"), "-€0.50");
-        assert_eq!(
-            num(&Num {
-                value: 720.0,
-                currency: Some("EUR".into()),
-                per_year: None
-            }),
-            "€720.00"
-        );
-        assert_eq!(num(&Num::plain(1234.0)), "1,234");
     }
 }
 
@@ -154,20 +122,6 @@ pub fn backup_name(name: &str) -> String {
     match parse() {
         Some(ts) => date_time(ts),
         None => crate::i18n::tr_owned(name),
-    }
-}
-
-/// The same with its seconds, for two backups of the same minute.
-pub fn backup_name_seconds(name: &str) -> String {
-    // Audit of 09/12 (bug 6): the seconds go after the minutes, before AM / PM
-    // (`10:15:01 AM`, not `10:15 AM:01`).
-    let Some(sec) = name.get(15..17).filter(|_| name.len() == 17) else {
-        return backup_name(name);
-    };
-    let full = backup_name(name);
-    match full.rsplit_once(' ') {
-        Some((head, ap)) if ap == "AM" || ap == "PM" => format!("{head}:{sec} {ap}"),
-        _ => format!("{full}:{sec}"),
     }
 }
 
@@ -295,18 +249,6 @@ fn one_decimal(v: f64) -> String {
     }
 }
 
-/// `20261125-091200` for file names.
-pub fn stamp(ts: i64) -> String {
-    let (y, m, d) = civil(ts.div_euclid(86_400));
-    let s = ts.rem_euclid(86_400);
-    format!(
-        "{y}{m:02}{d:02}-{:02}{:02}{:02}",
-        s / 3600,
-        s % 3600 / 60,
-        s % 60
-    )
-}
-
 #[cfg(test)]
 mod time_tests {
     #[test]
@@ -323,6 +265,5 @@ mod time_tests {
         assert_eq!(super::when(now - 3600, now), "Today, 11:00 AM");
         assert_eq!(super::when(now - 86_400, now), "Yesterday, 12:00 PM");
         assert_eq!(super::size(2048), "2 KB");
-        assert_eq!(super::stamp(1_795_564_800), "20261125-000000");
     }
 }

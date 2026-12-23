@@ -825,10 +825,6 @@ impl OrgSession {
             })
     }
 
-    pub fn policy(&self) -> Option<&Policy> {
-        self.state.as_ref().map(|s| &s.policy)
-    }
-
     pub fn member_name(&self, id: MemberId) -> String {
         self.state
             .as_ref()
@@ -1793,7 +1789,7 @@ impl SocleApp {
                         o.again = true;
                     }
                     if let Err(e) = &r {
-                        app.toast_for(e.clone(), 6, cx);
+                        app.toast(e.clone(), cx);
                     }
                     then(app, r, cx);
                 });
@@ -2631,19 +2627,6 @@ impl SocleApp {
         )
     }
 
-    /// A space made by an import (D-102): usable at once, the list stays where it is.
-    pub fn org_new_space_quiet(&mut self, name: String, cx: &mut Context<Self>) -> Option<SpaceId> {
-        self.org_create_space(
-            name,
-            // 01/12/2026: end-to-end by default; only members hold the key.
-            SpaceMode::EndToEnd,
-            false,
-            (false, false, false),
-            false,
-            cx,
-        )
-    }
-
     /// A contacts folder of the organization (27/11/2026), or its "Uncategorized" space
     /// (`unfiled`, given to every member). Returns the new space, usable at once.
     pub fn org_new_contacts_space(
@@ -3197,9 +3180,8 @@ impl SocleApp {
                     if i.intact {
                         app.toast(crate::trf!("Log intact · {} events", i.checked), cx);
                     } else {
-                        app.toast_for(
+                        app.toast(
                             crate::trf!("Log altered: {}", i.problem.unwrap_or_default()),
-                            8,
                             cx,
                         );
                     }

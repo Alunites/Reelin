@@ -132,7 +132,7 @@ fn enregistrer_regles(this: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
         })
     } else {
         Err(
-            "Quelqu'un vient de changer ces règles. Copie ton texte, rouvre la page, et reprends."
+            "Quelqu'un vient de changer ces règles. Copiez votre texte, rouvrez la page, et reprenez."
                 .into(),
         )
     };
@@ -982,7 +982,7 @@ pub fn personnel(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
                                     crate::pont::configuration(),
                                 ));
                                 this.toast =
-                                    Some("Configuration copiée, à coller dans ton application".into());
+                                    Some("Configuration copiée, à coller dans votre application".into());
                             },
                         )
                         .tooltip(ui::tip("Pour une autre application que Claude")),

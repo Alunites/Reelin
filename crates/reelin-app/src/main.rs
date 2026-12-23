@@ -77,10 +77,8 @@ fn main() {
             });
             match opened {
                 Ok((h, v)) => {
-                    // La barre de menus du Mac (Préférences, Fichier, Affichage…).
-                    if cfg!(target_os = "macos") {
-                        cx.defer(move |cx| reelin_app::menu::install(cx, v, h));
-                    }
+                    // Les raccourcis, et la barre de menus du Mac.
+                    cx.defer(move |cx| reelin_app::menu::install(cx, v, h));
                 }
                 Err(e) => {
                     eprintln!("reelin: fenêtre : {e}");

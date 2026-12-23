@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
-use reelin_core::{Base, Refus, rules};
+use reelin_core::{Base, Refus};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, NoDrag, W_MEDIUM};
 
@@ -290,6 +290,8 @@ pub struct ReelinApp {
     pub annee: i64,
     // Ma journée
     pub filtre_jour: FiltreJour,
+    /// Pistes montrées dans « Ma journée ».
+    pub jour_pistes: usize,
     // Prospection
     pub filtre_pistes: FiltrePistes,
     pub colonnes: bool,
@@ -311,6 +313,9 @@ pub struct ReelinApp {
     // Dossiers
     pub dialogue: Option<Dialogue>,
     pub toast: Option<String>,
+    /// Le message montré, et ce qui l'effacera.
+    pub toast_vu: Option<String>,
+    pub toast_fin: Option<gpui_kit::Task<()>>,
     pub erreur_store: Option<String>,
     /// Une version plus récente publiée (mises à jour comme dans Cleis).
     pub mise_a_jour: Option<reelin_socle::update::Release>,
@@ -463,6 +468,7 @@ impl ReelinApp {
             aujourdhui,
             annee,
             filtre_jour: FiltreJour::Tout,
+            jour_pistes: crate::screens::journee::PISTES,
             filtre_pistes: FiltrePistes::MonTableau,
             colonnes: true,
             piste: None,
@@ -478,6 +484,8 @@ impl ReelinApp {
             ia_ui: None,
             dialogue: None,
             toast: None,
+            toast_vu: None,
+            toast_fin: None,
             erreur_store,
             cleis,
             mise_a_jour: None,
@@ -1260,14 +1268,15 @@ impl ReelinApp {
                 .map(|(_, st)| st.read(cx).value().trim().to_string())
                 .unwrap_or_default()
         };
-        let (prenom, nom, poste, societe, email, linkedin) = (
-            get("prenom"),
-            get("nom"),
-            get("poste"),
-            get("societe"),
-            get("email"),
-            get("linkedin"),
-        );
+        let ligne = reelin_core::importation::Ligne {
+            prenom: get("prenom"),
+            nom: get("nom"),
+            poste: get("poste"),
+            societe: get("societe"),
+            email: get("email"),
+            linkedin: get("linkedin"),
+            ..Default::default()
+        };
         let Some(marque) = marque.clone() else {
             if let Some(Dialogue::NouvellePiste { erreur, .. }) = &mut self.dialogue {
                 *erreur =
@@ -1276,70 +1285,13 @@ impl ReelinApp {
             cx.notify();
             return;
         };
-        let quand = maintenant();
-        let res: Result<String, Refus> = (|| {
-            if nom.is_empty() {
-                return Err(Refus::Champ("Le NOM est obligatoire.".into()));
-            }
-            let societe_id = if societe.is_empty() {
-                None
-            } else if let Some(s) = self
-                .base
-                .societes
-                .values()
-                .find(|s| s.nom.eq_ignore_ascii_case(&societe))
-            {
-                Some(s.id.clone())
-            } else {
-                Some(self.base.enregistrer_societe(
-                    reelin_core::Societe {
-                        nom: societe.clone(),
-                        ..Default::default()
-                    },
-                    quand,
-                )?)
-            };
-            // Même personne déjà connue (même nom, prénom et société) : on la reprend.
-            let existante = self
-                .base
-                .personnes
-                .values()
-                .find(|p| {
-                    p.nom == rules::nom(&nom)
-                        && p.prenom == rules::prenom(&prenom)
-                        && p.societe == societe_id
-                })
-                .map(|p| p.id.clone());
-            let personne = match existante {
-                Some(id) => id,
-                None => self.base.enregistrer_personne(
-                    reelin_core::Personne {
-                        prenom,
-                        nom,
-                        poste,
-                        societe: societe_id,
-                        email,
-                        linkedin,
-                        ..Default::default()
-                    },
-                    quand,
-                )?,
-            };
-            self.base.nouvelle_piste(
-                reelin_core::Piste {
-                    personne,
-                    marque,
-                    responsable: self.base.moi.clone(),
-                    responsable_id: self.base.moi_id.clone(),
-                    envoi: self.base.moi.clone(),
-                    envoi_id: self.base.moi_id.clone(),
-                    action: "Inviter".into(),
-                    echeance: Some(self.aujourdhui.clone()),
-                    ..Default::default()
-                },
-                quand,
-            )
-        })();
+        let res = reelin_core::importation::ouvrir_piste(
+            &mut self.base,
+            &ligne,
+            marque,
+            &self.aujourdhui,
+            maintenant(),
+        );
         match res {
             Ok(id) => {
                 self.dialogue = None;
@@ -1973,7 +1925,7 @@ impl Render for ReelinApp {
                 }
                 Onglet::Contacts => match &self.cleis {
                     Some(c) => crate::facturation::contacts(c, window, cx),
-                    None => crate::screens::a_venir(self, &t).into_any_element(),
+                    None => crate::screens::sans_coffre(self, &t).into_any_element(),
                 },
                 Onglet::Dossiers => match self.cleis.clone() {
                     Some(c) => {
@@ -2010,7 +1962,7 @@ impl Render for ReelinApp {
                         });
                         crate::facturation::vue(&c, window, cx)
                     }
-                    None => crate::screens::a_venir(self, &t).into_any_element(),
+                    None => crate::screens::sans_coffre(self, &t).into_any_element(),
                 },
                 Onglet::Pilotage => {
                     crate::screens::pilotage::render(self, &t, window, cx).into_any_element()
@@ -2018,14 +1970,7 @@ impl Render for ReelinApp {
             }
         };
         let dialogue = crate::screens::dialogues::render(self, &t, window, cx);
-        // Les messages de la facturation (socle de Cleis : « PDF enregistré », erreurs…) sont
-        // montrés comme ceux de Reelin (18/12/2026 : ils ne s'affichaient nulle part).
-        let toast = self.toast.clone().or_else(|| {
-            self.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
-                reelin_socle::app::Phase::Main(s) => s.toast.as_ref().map(|m| m.to_string()),
-                _ => None,
-            })
-        });
+        let toast = self.message(cx);
         div()
             .size_full()
             // L'inactivité (verrouillage du coffre, code redemandé par l'organisation) se compte
@@ -2076,17 +2021,9 @@ impl Render for ReelinApp {
                                         .border_color(t.line_strong)
                                         .text_size(TEXT_SM)
                                         .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toast = None;
-                                            if let Some(c) = this.cleis.clone() {
-                                                c.update(cx, |a, _| {
-                                                    if let Some(s) = a.session() {
-                                                        s.toast = None;
-                                                    }
-                                                });
-                                            }
-                                            cx.notify();
-                                        }))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.effacer_message(cx)),
+                                        )
                                         .child(msg),
                                 ),
                         )

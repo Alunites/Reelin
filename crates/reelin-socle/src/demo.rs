@@ -413,159 +413,6 @@ pub fn org(s: &mut crate::app::Session) {
         detail: LogDetail::Everything,
         ..Default::default()
     };
-    let mut events = vec![];
-    let ev =
-        |seq: u64, at: i64, who: usize, action: Action, item: &str, space: &str, device: &str| {
-            Event {
-                seq,
-                at,
-                member: Some(members[who].id),
-                device: device.into(),
-                action,
-                space: (!space.is_empty()).then(|| sp(space)),
-                item: None,
-                detail: (!item.is_empty())
-                    .then(|| {
-                        let (i, f) = item.split_once(" · ").unwrap_or((item, ""));
-                        serde_json::to_vec(&EventDetail {
-                            item: i.into(),
-                            field: f.into(),
-                        })
-                        .ok()
-                    })
-                    .flatten()
-                    .and_then(|d| {
-                        // Accounting is reserved: its details go to the Super Admin key.
-                        let k = if space == "Accounting" {
-                            &super_kp
-                        } else {
-                            &org_kp
-                        };
-                        seamline_crypto::seal_to(&k.public(), DETAIL_CONTEXT, &d).ok()
-                    }),
-                note: String::new(),
-            }
-        };
-    let h = |hh: i64, mm: i64| today + hh * 3600 + mm * 60;
-    let y = |hh: i64, mm: i64| today - 86_400 + hh * 3600 + mm * 60;
-    events.push(ev(
-        214,
-        h(11, 31),
-        1,
-        Action::Copied,
-        "Figma · password",
-        "Design",
-        "PC-HUGO · Windows 11",
-    ));
-    events.push(ev(
-        213,
-        h(11, 29),
-        4,
-        Action::Filled,
-        "Canva",
-        "Interns",
-        "MAC-TOM · macOS 14",
-    ));
-    events.push(ev(
-        212,
-        h(10, 58),
-        2,
-        Action::Viewed,
-        "Bank — business portal",
-        "Accounting",
-        "PC-INES · Windows 11",
-    ));
-    events.push(ev(
-        211,
-        h(10, 47),
-        1,
-        Action::SignedIn,
-        "",
-        "",
-        "PC-HUGO · Windows 11",
-    ));
-    events.push(ev(
-        210,
-        h(9, 40),
-        0,
-        Action::Edited,
-        "OVHcloud · password",
-        "Dev",
-        "MAC-LEA · macOS 15",
-    ));
-    events.push(ev(
-        209,
-        h(9, 38),
-        0,
-        Action::Created,
-        "Webflow",
-        "Design",
-        "MAC-LEA · macOS 15",
-    ));
-    events.push(ev(
-        208,
-        y(18, 2),
-        0,
-        // Audit L-15: as the app records it (vCard export of shared contacts).
-        Action::Exported,
-        "5 contacts",
-        "General",
-        "MAC-LEA · macOS 15",
-    ));
-    events.push(ev(
-        207,
-        y(17, 30),
-        2,
-        Action::Copied,
-        "Microsoft 365 · username",
-        "Accounting",
-        "PC-INES · Windows 11",
-    ));
-    events.push(ev(
-        206,
-        y(16, 12),
-        1,
-        Action::Deleted,
-        "Old hosting",
-        "Dev",
-        "PC-HUGO · Windows 11",
-    ));
-    events.push(ev(
-        205,
-        y(15, 44),
-        4,
-        Action::Filled,
-        "Google Workspace",
-        "Interns",
-        "MAC-TOM · macOS 14",
-    ));
-    events.push(ev(
-        204,
-        y(11, 20),
-        3,
-        Action::Viewed,
-        "Slack",
-        "General",
-        "PC-SARAH · Windows 10",
-    ));
-    events.push(ev(
-        203,
-        y(9, 5),
-        1,
-        Action::Edited,
-        "GitHub · 2FA code",
-        "Dev",
-        "PC-HUGO · Windows 11",
-    ));
-    events.push(ev(
-        202,
-        today - 4 * 86_400 + 9 * 3600 + 3 * 60,
-        4,
-        Action::SignedIn,
-        "",
-        "",
-        "MAC-TOM · macOS 14",
-    ));
     let me = members[0].clone();
     let st = State {
         org: OrgInfo {
@@ -605,7 +452,7 @@ pub fn org(s: &mut crate::app::Session) {
             checked: 214,
             intact: true,
             problem: None,
-            at: h(11, 30).min(now),
+            at: (today + 11 * 3600 + 30 * 60).min(now),
         }),
         events: 214,
         methods: vec![Method::AuthenticatorApp, Method::Google],
@@ -646,8 +493,6 @@ pub fn org(s: &mut crate::app::Session) {
                 current: false,
             },
         ]),
-        log: Some(LogPage { total: 214, events }),
-        log_days: Some(7),
         ..Default::default()
     };
     s.org = Some(crate::org::OrgSession {

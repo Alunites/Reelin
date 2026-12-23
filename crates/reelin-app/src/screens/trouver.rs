@@ -181,7 +181,7 @@ fn accueil(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     if v.is_empty() && reliee && droit {
         c = c.child(kit::bloc(t).child(kit::faint(
             t,
-            "Pas encore de recherche. Tu peux aussi partir d'un objectif, dans « Mon tableau ».",
+            "Pas encore de recherche. Vous pouvez aussi partir d'un objectif, dans « Mon tableau ».",
         )));
     }
     for r in v {
@@ -356,7 +356,7 @@ fn recherche(
     if attend {
         liste = liste.child(attente(
             t,
-            "L'IA cherche et vérifie ses sources : une à trois minutes. Tu peux continuer ailleurs.",
+            "L'IA cherche et vérifie ses sources : une à trois minutes. Vous pouvez continuer ailleurs.",
         ));
     } else if r.propositions.is_empty() {
         liste = liste.child(kit::faint(t, "Aucune société pour l'instant."));
@@ -724,7 +724,7 @@ fn contact(
                 ),
         )
         .map(|d| match c.sort {
-            Sort::Garde => d.child(ui::chip(t, Tone::Ok, "Dans tes pistes", false)),
+            Sort::Garde => d.child(ui::chip(t, Tone::Ok, "Dans vos pistes", false)),
             Sort::Ecarte => d.child(ui::chip(t, Tone::Neutral, "Écartée", false)),
             Sort::Attente => d
                 .child(clic(

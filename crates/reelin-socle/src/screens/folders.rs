@@ -273,7 +273,24 @@ pub fn edit_row(
 
 impl SocleApp {}
 
-fn contacts_home(s: &Session, id: SpaceId) -> Option<SpaceId> {
+impl SocleApp {
+    /// Un autre nom à un dossier de contacts, de l'organisation ou du poste.
+    pub(super) fn renommer_dossier(&mut self, id: SpaceId, name: String, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        if s.org_of(id).is_some() {
+            self.org_rename_space(id, name, cx);
+            return;
+        }
+        if let Err(e) = s.vault.rename_space(id, &name) {
+            s.toast = Some(crate::trf!("Not done: {}", e).into());
+        }
+        let _ = crate::app::reload(s);
+        s.vault_name = None;
+        cx.notify();
+    }
+}
+
+pub(super) fn contacts_home(s: &Session, id: SpaceId) -> Option<SpaceId> {
     let sp = s.spaces.iter().find(|x| x.id == id)?;
     if !sp.for_contacts {
         return None;

@@ -14,7 +14,7 @@ env:
   RUSTFLAGS: -D warnings
 
 # Le modèle et ses règles seulement : rapide. L'app (GPUI) est construite et essayée dans la
-# session, puis sur le Mac (outils/mac.sh), pour ne pas user les minutes gratuites de GitHub.
+# session, et l'image à installer se fait sur le Mac (outils/mac.sh), pour ne pas user les minutes gratuites de GitHub.
 jobs:
   coeur:
     runs-on: ubuntu-latest

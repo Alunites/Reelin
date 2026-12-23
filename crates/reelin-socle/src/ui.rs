@@ -1114,21 +1114,6 @@ impl Flip {
         }
     }
 
-    /// How many items came into its areas so far (essays: a redraw adds none).
-    pub fn came(&self) -> usize {
-        self.0.borrow().came
-    }
-
-    /// `key` is drawn while it goes away (since `at`): it fades out.
-    pub fn leave(&self, key: &str, at: std::time::Instant) {
-        self.sweep();
-        self.0
-            .borrow_mut()
-            .going
-            .entry(key.to_owned())
-            .or_insert(at);
-    }
-
     /// How opaque `key` is now: fading in when it just came, out when it goes.
     fn opacity(&self, key: &str) -> f32 {
         let mut st = self.0.borrow_mut();
@@ -2363,13 +2348,6 @@ impl KeyNav {
     /// The lines last drawn were drawn for `key` (a search typed and Enter at once: not yet).
     pub fn is_for(&self, key: &str) -> bool {
         *self.query.borrow() == key && !self.acts.borrow().is_empty()
-    }
-
-    /// A picker closed: the next one starts at its top.
-    pub fn reset(&self) {
-        self.sel.set(0);
-        self.query.borrow_mut().clear();
-        self.acts.borrow_mut().clear();
     }
 }
 

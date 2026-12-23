@@ -124,22 +124,6 @@ impl Endpoints {
         }
     }
 
-    /// A stand-in serving every path from one address (`/authorize`, `/token`, the API).
-    pub fn stand_in(c: Cloud, base: &str) -> Self {
-        Self {
-            auth: format!("{base}/authorize"),
-            token: format!("{base}/token"),
-            api: base.into(),
-            client_id: format!("cleis-test-{}", c.name().to_lowercase()),
-            secret: if c == Cloud::Google {
-                "test-secret".into()
-            } else {
-                String::new()
-            },
-            revoke: format!("{base}/revoke"),
-        }
-    }
-
     /// Google needs its secret, which only the release builds carry.
     pub fn usable(&self, c: Cloud) -> bool {
         !self.client_id.is_empty() && (c == Cloud::Microsoft || !self.secret.is_empty())
@@ -169,13 +153,6 @@ impl CloudHosts {
             Cloud::Google => &self.google,
         }
     }
-
-    pub fn stand_in(base: &str) -> Self {
-        Self {
-            microsoft: Endpoints::stand_in(Cloud::Microsoft, base),
-            google: Endpoints::stand_in(Cloud::Google, base),
-        }
-    }
 }
 
 fn agent() -> ureq::Agent {
@@ -198,7 +175,6 @@ fn checked(url: &str) -> Result<(), String> {
 
 /// A sign-in waiting for the browser.
 pub struct Pending {
-    pub cloud: Cloud,
     /// The provider's page, opened in the browser.
     pub url: String,
     listener: TcpListener,
@@ -208,12 +184,6 @@ pub struct Pending {
     endpoints: Endpoints,
     /// Set when the person cancels: the wait stops.
     pub cancel: Arc<AtomicBool>,
-}
-
-/// The loopback listener and the provider's address (no network). `custom` (D-110): the vault
-/// goes to a folder the person chooses (Google: its folder picker opens after the sign-in).
-pub fn prepare(cloud: Cloud, e: &Endpoints, hint: &str, custom: bool) -> Result<Pending, String> {
-    prepare_scoped(cloud, e, hint, custom, &cloud.all_scopes(custom))
 }
 
 /// The same with the access asked given (D-163: Outlook's calendars, `Calendars.ReadWrite`,
@@ -256,7 +226,6 @@ pub fn prepare_scoped(
         url.push_str(&format!("&login_hint={}", pct(hint)));
     }
     Ok(Pending {
-        cloud,
         url,
         listener,
         redirect,
@@ -280,9 +249,6 @@ pub struct Grant {
     pub account: String,
     /// Google's folder picker (D-110): the ids of what was picked.
     pub picked: Vec<String>,
-    /// The access granted, as the provider lists it (`scope`, spaces between); empty when the
-    /// answer does not say.
-    pub scopes: String,
     /// The account's organization (mockup 73d): Microsoft's tenant id (`tid`), Google's
     /// domain (`hd`); empty for a personal account or when the ID token does not say.
     pub tenant: String,
@@ -329,7 +295,6 @@ fn grant_of(v: &serde_json::Value, old_refresh: &str) -> Result<Grant, String> {
         expires,
         account,
         picked: vec![],
-        scopes: v["scope"].as_str().unwrap_or_default().to_owned(),
         tenant,
     })
 }
@@ -374,24 +339,6 @@ pub fn finish(p: Pending) -> Result<Grant, String> {
     }
     g.picked = picked;
     Ok(g)
-}
-
-/// A new access token from the refresh token (no browser); `custom`: the place is in a folder
-/// the person chose (D-110), with the wider access asked for it.
-pub fn refresh(
-    c: Cloud,
-    e: &Endpoints,
-    refresh_token: &str,
-    custom: bool,
-) -> Result<Grant, String> {
-    let mut form = format!(
-        "grant_type=refresh_token&refresh_token={}",
-        pct(refresh_token)
-    );
-    if c == Cloud::Microsoft {
-        form.push_str(&format!("&scope={}", pct(c.scopes(custom))));
-    }
-    grant_of(&post_token(e, form)?, refresh_token)
 }
 
 /// A new Microsoft access token for the access given (D-163: the calendars).
@@ -472,24 +419,6 @@ pub fn refresh_google(e: &Endpoints, refresh_token: &str) -> Result<Grant, Strin
         pct(refresh_token)
     );
     grant_of(&post_token(e, form)?, refresh_token)
-}
-
-/// Takes Cleis' access away from the account (Google; every computer).
-pub fn revoke(e: &Endpoints, token: &str) -> Result<(), String> {
-    if e.revoke.is_empty() || token.is_empty() {
-        return Ok(());
-    }
-    checked(&e.revoke)?;
-    let r = agent()
-        .post(&e.revoke)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .send(format!("token={}", pct(token)).as_bytes())
-        .map_err(|err| err.to_string())?;
-    if r.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("{} ({})", e.revoke, r.status()))
-    }
 }
 
 fn call(

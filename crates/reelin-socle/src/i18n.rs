@@ -19,9 +19,6 @@ static FR: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Languages offered: `(tag, name in that language)`.
-pub const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("fr", "Français")];
-
 /// Sets the language from a BCP 47 tag (`en`, `fr`, `fr-FR`); anything else is English.
 pub fn set_language(tag: &str) {
     let fr = tag

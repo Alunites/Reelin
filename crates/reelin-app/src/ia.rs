@@ -376,7 +376,7 @@ impl ReelinApp {
                     .clone();
                 if l.message != *avant {
                     return Err(Refus::Champ(
-                        "Tu as écrit entre-temps : ton message est gardé.".into(),
+                        "Vous avez écrit entre-temps : votre message est gardé.".into(),
                     ));
                 }
                 l.message = m;

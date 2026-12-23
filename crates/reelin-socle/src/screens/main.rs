@@ -1,6 +1,5 @@
-//! Ce que Reelin garde de la fenêtre principale de Cleis : le voyant de connexion, les lignes de
-//! dossier et la barre de sélection des contacts, l'ouverture d'un onglet et les dialogues de la
-//! session (Reelin dessine lui-même ses onglets).
+//! Ce que Reelin garde de la fenêtre principale de Cleis : les lignes de dossier et la barre de
+//! sélection des contacts, et l'ouverture d'un onglet.
 
 use crate::app::{Session, SocleApp, Tab};
 use crate::i18n::tr;
@@ -8,92 +7,16 @@ use crate::theme::*;
 use crate::ui::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use gpui_kit::{Context, Div, SharedString, div, px};
 
-/// Top bar: where the vault lives and whether it is in step (mockup: "Synced"). Also drawn by
-/// Reelin in its own title bar.
-pub fn sync_status(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> impl IntoElement {
-    let (dot, label, tip_text): (gpui_kit::Hsla, String, String) = match &s.org {
-        // Mockup 37d: the dot alone; its tooltip names the connection ("Local").
-        None => (t.success_text, String::new(), tr("Local").into()),
-        Some(o) if o.busy && o.local.last_ok.is_none() => (
-            t.text_faint,
-            String::new(),
-            crate::trf!("Reaching {}", o.m.address),
-        ),
-        Some(o) if o.error.is_some() || o.offline_locked => (
-            t.warning_text,
-            String::new(),
-            crate::trf!(
-                "{} not reached{}",
-                o.m.address,
-                o.error
-                    .as_ref()
-                    .map(|e| format!(": {}", crate::i18n::tr_dynamic(e)))
-                    .unwrap_or_default()
-            ),
-        ),
-        Some(o) => (
-            t.success_text,
-            String::new(),
-            o.local.last_ok.map_or(String::new(), |ts| {
-                crate::trf!(
-                    "Synced with {} · {}",
-                    o.m.address,
-                    crate::format::when(ts, cleis_core::now())
-                )
-            }),
-        ),
-    };
-    let tip_text: SharedString = tip_text.into();
-    div()
-        .id("sync-status")
-        .no_drag()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_size(TEXT_SM)
-        .text_color(t.text_muted)
-        .cursor_pointer()
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tip_text.clone()).build(window, cx)
-        })
-        // A target large enough to point at, the dot in its middle.
-        .child(
-            div()
-                .size(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(px(6.)).rounded_full().bg(dot)),
-        )
-        .when(!label.is_empty(), |d| d.child(label))
-        .when(s.org.is_some(), |d| {
-            d.on_click(cx.listener(|this, _, _, cx| this.org_sync(None, cx)))
-        })
-}
-
-/// A row of a list with folder lines (mockups 48a, 48d): a folder's line, with its item count,
-/// or one of its items.
-#[derive(Clone)]
-pub enum ListRow<T> {
-    Folder(cleis_core::SpaceId, usize),
-    Entry(T),
-    /// D-123 (mockups 53c, 53d): items of the same name in a folder, on one line; its key
-    /// (`<space>/<folded name>`), its items, open.
-    Group(String, Vec<T>, bool),
-    /// An item of an open group, under its line.
-    Child(T),
-}
-
-/// A folder's line (mockups 48a, 49b): the folder's name, then at the right the vault's name
-/// when the list holds several vaults and the count, on a lighter background than the items.
-/// Right-click: the folder's menu.
 /// The key of a list's folder line in `Preferences::folded_sections` (D-161).
 pub fn line_key(space: cleis_core::SpaceId) -> String {
     format!("fl-{space}")
 }
 
+/// A folder's line (mockups 48a, 49b): the folder's name, then at the right the vault's name
+/// when the list holds several vaults and the count, on a lighter background than the items.
+/// Right-click: the folder's menu.
 #[allow(clippy::too_many_arguments)]
 pub fn folder_line(
     space: cleis_core::SpaceId,
@@ -470,37 +393,4 @@ impl SocleApp {
         s.toast = Some(crate::trf!("{} moved to the trash", n).into());
         cx.notify();
     }
-}
-
-/// Reelin (D-55) : les dialogues de la session que la vue principale de Cleis pose au-dessus de
-/// tout, pour Reelin qui dessine ses propres écrans : confirmation, sécurité (clé de
-/// récupération du coffre créé), organisation (invitations, espaces, accès), dossiers, PIN.
-pub fn reelin_dialogs(
-    s: &Session,
-    t: &Tokens,
-    window: &mut Window,
-    cx: &mut Context<SocleApp>,
-) -> Vec<gpui_kit::AnyElement> {
-    let mut out: Vec<gpui_kit::AnyElement> = vec![];
-    if let Some(c) = s.confirm.as_ref() {
-        out.push(
-            crate::ui::dialog_in("dlg-confirm", super::trash::dialog(c, t, cx)).into_any_element(),
-        );
-    }
-    if let Some(dlg) = s.security.dialog.as_ref() {
-        out.push(
-            crate::ui::dialog_in("dlg-security", super::security::dialog(dlg, t, cx))
-                .into_any_element(),
-        );
-    }
-    if let Some(dlg) = super::org::dialog(s, t, cx) {
-        out.push(crate::ui::dialog_in("dlg-org", dlg).into_any_element());
-    }
-    if let Some(dlg) = super::folders::dialog(s, t, cx) {
-        out.push(crate::ui::dialog_in("dlg-folder", dlg).into_any_element());
-    }
-    if let Some(dlg) = super::pin::setup_dialog(s, t, window, cx) {
-        out.push(dlg.into_any_element());
-    }
-    out
 }

@@ -307,7 +307,7 @@ impl Base {
         let moi = u64::from(self.droits.plafond_personne) * 10_000;
         if self.ma_depense(aujourdhui) + estime > moi {
             return Err(Refus::Champ(
-                "Ton plafond de la semaine serait dépassé.".into(),
+                "Votre plafond de la semaine serait dépassé.".into(),
             ));
         }
         Ok(())

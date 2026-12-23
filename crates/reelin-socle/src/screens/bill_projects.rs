@@ -650,9 +650,6 @@ fn columns_menu(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyEleme
 // ------------------------------------------------------------------ the cockpit (70b)
 
 pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
-    let st = b::settings(s);
-    let cur = st.currency.clone();
-    let mad = st.minutes_a_day();
     let Some(p) = b::projects(s).into_iter().find(|p| p.page == page) else {
         return div()
             .p(px(24.))
@@ -672,7 +669,6 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
     };
     let client = b::contact_name(s, p.client);
     let tab = s.billing.ui.proj_tab;
-    let quote = f.quote.and_then(|q| b::quote(s, q));
     let new_invoice_open = s.billing.ui.menu == Some(Menu::Pick(Field::NewInvoice(page)));
     let head =
         div()
@@ -799,7 +795,6 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
         ProjTab::Invoices => invoices_of(s, page, t, cx).into_any_element(),
         ProjTab::Files => files_of(s, page, t, cx).into_any_element(),
     };
-    let _ = (quote, mad, cur);
     div()
         .flex_1()
         .min_h_0()

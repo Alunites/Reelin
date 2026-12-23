@@ -254,11 +254,6 @@ pub fn ecrire_coffre(id: &str) -> anyhow::Result<()> {
     })
 }
 
-/// Le vrai coffre choisi existe déjà sur ce poste.
-pub fn coffre_reel_existe() -> bool {
-    chemin_reel().exists()
-}
-
 /// Un identifiant libre pour un coffre de plus : 2, 3…
 pub fn nouvel_id() -> String {
     nouvel_id_dans(&dossier_donnees())

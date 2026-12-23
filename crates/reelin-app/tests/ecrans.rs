@@ -387,3 +387,119 @@ fn les_exports_s_ecrivent(cx: &mut TestAppContext) {
         );
     });
 }
+
+fn cmd(touche: &str) -> String {
+    let m = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{m}-{touche}")
+}
+
+/// Ctrl+Z, Ctrl+Maj+Z et Échap au clavier ; un message s'efface seul.
+#[gpui_kit::test]
+fn annuler_fermer_et_messages(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir_sur("dossiers", Some("devis"), cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    let id = session(&app, cx, |s| match s.billing.ui.view {
+        reelin_socle::screens::billing::View::Quote(id) => id,
+        v => panic!("{v:?}"),
+    });
+    let remise = |app: &Entity<ReelinApp>, cx: &mut TestAppContext| {
+        session(app, cx, |s| b::quote(s, id).unwrap().remise)
+    };
+    let avant = remise(&app, cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let mut q = b::quote(s, id).unwrap().clone();
+            q.remise = avant + 500;
+            b::save(s, q, "essai")
+        })
+    });
+    let touche = |k: &str, cx: &mut TestAppContext| {
+        cx.simulate_keystrokes(h, k);
+        cx.run_until_parked();
+    };
+    touche(&cmd("z"), cx);
+    assert_eq!(remise(&app, cx), avant, "annulé");
+    assert!(app.read_with(cx, |a, _| a.toast_vu.is_some()));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    cx.run_until_parked();
+    assert!(
+        app.read_with(cx, |a, _| a.toast_vu.is_none()),
+        "effacé seul"
+    );
+    touche(&cmd("shift-z"), cx);
+    assert_eq!(remise(&app, cx), avant + 500, "refait");
+
+    app.update(cx, |a, cx| {
+        a.menu_entreprise = true;
+        cx.notify();
+    });
+    touche("escape", cx);
+    assert!(!app.read_with(cx, |a, _| a.menu_entreprise));
+    touche(&cmd("n"), cx);
+    assert!(app.read_with(cx, |a, _| a.dialogue.is_some()));
+    touche("escape", cx);
+    assert!(app.read_with(cx, |a, _| a.dialogue.is_none()));
+}
+
+/// Un contact mis à la corbeille revient avec Ctrl+Z.
+#[gpui_kit::test]
+fn annuler_dans_les_contacts(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir("contacts", cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    let n = session(&app, cx, |s| s.contacts.len());
+    let id = session(&app, cx, |s| s.contacts[0].id);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        a.session().unwrap().picked_contacts.insert(id);
+        a.picked_trash(cx);
+    });
+    assert_eq!(session(&app, cx, |s| s.contacts.len()), n - 1);
+    cx.simulate_keystrokes(h, &cmd("z"));
+    cx.run_until_parked();
+    session(&app, cx, |s| {
+        assert_eq!(s.contacts.len(), n);
+        assert!(s.contact_trash.iter().all(|c| c.id != id));
+    });
+}
+
+/// Un gros import ne ralentit pas « Ma journée » : elle se montre par morceaux.
+#[gpui_kit::test]
+fn une_longue_journee_se_montre_par_morceaux(cx: &mut TestAppContext) {
+    use reelin_core::importation::{Ligne, ouvrir_piste};
+    let (h, app) = ouvrir("journee", cx);
+    app.update(cx, |a, cx| {
+        let marque = a.base.marques.keys().next().unwrap().clone();
+        for i in 0..70 {
+            let l = Ligne {
+                nom: format!("ESSAI {i}"),
+                ..Default::default()
+            };
+            let jour = a.aujourdhui.clone();
+            ouvrir_piste(&mut a.base, &l, marque.clone(), &jour, 1).unwrap();
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let suite = |cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("j-suite").is_some()
+        })
+        .unwrap()
+    };
+    assert!(suite(cx));
+    // Sous le bas de la fenêtre : on avance d'un morceau comme le ferait le clic.
+    app.update(cx, |a, cx| {
+        a.jour_pistes += reelin_app::screens::journee::PISTES;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!suite(cx));
+}

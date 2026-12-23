@@ -9,6 +9,9 @@ use reelin_core::rules::{Action, actions_du_jour, date_courte};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, Tone, W_MEDIUM};
 
+/// Pistes montrées d'un coup : une journée en contient rarement plus, un gros import si.
+pub const PISTES: usize = 50;
+
 pub fn render(
     app: &mut ReelinApp,
     t: &Tokens,
@@ -60,7 +63,10 @@ pub fn render(
             (warn && count > 0).then_some(t.warning_text),
             app.filtre_jour == f,
         );
-        side = side.child(clic(item, cx, move |this, _, _| this.filtre_jour = f));
+        side = side.child(clic(item, cx, move |this, _, _| {
+            this.filtre_jour = f;
+            this.jour_pistes = PISTES;
+        }));
     }
     side = side
         .child(div().flex_1())
@@ -102,11 +108,24 @@ pub fn render(
             "message prêt à relire",
             pistes.len(),
         ));
-        for a in &pistes {
+        for a in pistes.iter().take(app.jour_pistes) {
             let Action::Piste { piste, retard } = a else {
                 continue;
             };
             liste = liste.child(ligne_piste(app, t, piste, *retard, cx));
+        }
+        let reste = pistes.len().saturating_sub(app.jour_pistes);
+        if reste > 0 {
+            let suite = div()
+                .id("j-suite")
+                .px(px(16.))
+                .py(px(10.))
+                .border_t_1()
+                .border_color(t.line)
+                .text_color(t.text_muted)
+                .hover(|d| d.bg(t.surface_hover))
+                .child(format!("Montrer la suite ({reste})"));
+            liste = liste.child(clic(suite, cx, |this, _, _| this.jour_pistes += PISTES));
         }
     }
     if !dossiers.is_empty() {

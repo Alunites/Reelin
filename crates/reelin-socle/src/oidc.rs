@@ -121,11 +121,6 @@ pub fn prepare(p: &Provider, auth: &str, token: &str, hint: &str) -> Result<Pend
     })
 }
 
-/// `code` from the browser's request line, once `state` matches.
-pub fn parse_callback(line: &str, state: &str) -> Result<String, String> {
-    parse_callback_full(line, state).map(|(code, _)| code)
-}
-
 /// The same, with the other parameters of the answer (Google's picker adds
 /// `picked_file_ids`, D-110).
 pub fn parse_callback_full(
@@ -297,12 +292,14 @@ mod tests {
         assert!(u.contains("login_hint=lea%40example-studio.com"));
         let st = pending.state.clone();
         assert_eq!(
-            parse_callback(&format!("GET /?state={st}&code=4%2F0Ab HTTP/1.1"), &st).unwrap(),
+            parse_callback_full(&format!("GET /?state={st}&code=4%2F0Ab HTTP/1.1"), &st)
+                .unwrap()
+                .0,
             "4/0Ab"
         );
-        assert!(parse_callback("GET /?state=other&code=x HTTP/1.1", &st).is_err());
+        assert!(parse_callback_full("GET /?state=other&code=x HTTP/1.1", &st).is_err());
         assert_eq!(
-            parse_callback("GET /?error=access_denied HTTP/1.1", &st).unwrap_err(),
+            parse_callback_full("GET /?error=access_denied HTTP/1.1", &st).unwrap_err(),
             "access_denied"
         );
     }

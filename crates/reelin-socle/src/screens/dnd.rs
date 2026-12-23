@@ -5,33 +5,11 @@ use crate::app::{Session, SocleApp};
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::ColumnId;
+use cleis_core::SpaceId;
 use cleis_core::column::{ColumnDef, Table};
-use cleis_core::{EntryId, SpaceId};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-
-/// An item of the vault being dragged.
-#[derive(Clone)]
-pub struct DraggedEntry {
-    pub id: EntryId,
-    pub name: SharedString,
-    /// Its place in the list: dropped further down it goes after the target, else before.
-    pub ix: usize,
-    /// The items picked with it (D-192): dragged together onto a folder; empty for one item.
-    pub more: Vec<EntryId>,
-}
-
-impl DraggedEntry {
-    /// Every item it carries.
-    pub fn all(&self) -> Vec<EntryId> {
-        if self.more.len() > 1 {
-            self.more.clone()
-        } else {
-            vec![self.id]
-        }
-    }
-}
 
 /// A contact being dragged onto a folder of the contacts' sidebar.
 #[derive(Clone)]
@@ -76,7 +54,7 @@ pub fn contact_ghost(
 pub struct DraggedSpace {
     pub id: SpaceId,
     pub name: SharedString,
-    /// Its place in the sidebar (see `DraggedEntry::ix`).
+    /// Its place in the sidebar : dropped further down it goes after the target, else before.
     pub ix: usize,
 }
 

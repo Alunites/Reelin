@@ -346,19 +346,20 @@ fn relayer(chemin: &Path, mut entree: impl BufRead, mut sortie: impl Write) {
             presentation = Some(ligne.clone());
             fil = None;
         }
-        let deja = fil.is_some();
-        if fil.is_none() {
-            fil = Fil::ouvrir(chemin, presentation.as_deref().filter(|_| !bonjour));
-        }
-        let mut r = fil.as_mut().and_then(|f| f.porter(&ligne, question));
-        // Reelin a redémarré : une seule reprise. Rejouer un ajout est sans danger, un contact
-        // déjà connu est refusé.
-        if r.is_none() && deja {
-            fil = Fil::ouvrir(chemin, presentation.as_deref().filter(|_| !bonjour));
+        // Reelin a redémarré, ou la liaison a sauté : une seule reprise. Rejouer un ajout est sans
+        // danger, un contact déjà connu est refusé.
+        let mut r = None;
+        for _ in 0..2 {
+            if fil.is_none() {
+                fil = Fil::ouvrir(chemin, presentation.as_deref().filter(|_| !bonjour));
+            }
             r = fil.as_mut().and_then(|f| f.porter(&ligne, question));
+            if r.is_some() {
+                break;
+            }
+            fil = None;
         }
         if r.is_none() {
-            fil = None;
             r = sans_reelin(
                 &ligne,
                 "Reelin n'est pas ouvert sur ce poste : demande à la personne de l'ouvrir.",
@@ -424,7 +425,7 @@ mod tests {
         });
         let v = passer(&chemin, &[BONJOUR, PRET, APPEL]);
         assert_eq!(v.len(), 2);
-        assert_eq!(v[1]["result"]["isError"], false);
+        assert_eq!(v[1]["result"]["isError"], false, "{v:?}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

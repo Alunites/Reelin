@@ -22,7 +22,6 @@ pub enum OrgMenu {
     Spaces(MemberId),
     More(MemberId),
     Policy(&'static str),
-    Log(&'static str),
     InviteRole,
 }
 
@@ -165,14 +164,6 @@ pub struct OrgUi {
     /// Encryption page: modes chosen but not applied yet.
     pub changes: Vec<(SpaceId, SpaceMode)>,
     pub search: Option<Entity<InputState>>,
-    pub log_search: Option<Entity<InputState>>,
-    pub log: Option<LogPage>,
-    pub log_busy: bool,
-    pub log_member: Option<MemberId>,
-    pub log_action: Option<Action>,
-    pub log_space: Option<SpaceId>,
-    /// Last N days (None: all kept).
-    pub log_days: Option<u32>,
     /// Settings › Devices, as last fetched.
     pub devices: Option<Vec<DeviceView>>,
     pub devices_busy: bool,
@@ -194,8 +185,6 @@ pub struct OrgUi {
     pub access_pw: Option<AccessPwForm>,
     /// Settings › Server › E-mail, SMS, Sign-in (mockup 57, D-187).
     pub sending: Option<super::sending::SendingUi>,
-    /// D-181: this organization moved and the app followed: where it is now, and when.
-    pub moved_to: Option<(String, i64)>,
     /// Mockup 62 (D-200): the addresses tried, and whether each answered.
     pub reach: std::collections::BTreeMap<String, bool>,
     /// The address box adds one on this computer (Add an address…) rather than changing it.
@@ -3583,18 +3572,13 @@ impl SocleApp {
         }
         let Some(s) = self.session() else { return };
         if let Some(o) = s.org.as_ref()
-            && (o.ui.search.is_none() || o.ui.log_search.is_none())
+            && o.ui.search.is_none()
         {
             let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-            let log_search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
-            let subs = vec![
-                cx.observe(&search, |_, _, cx| cx.notify()),
-                cx.observe(&log_search, |_, _, cx| cx.notify()),
-            ];
+            let sub = cx.observe(&search, |_, _, cx| cx.notify());
             if let Some(o) = self.session().and_then(|s| s.org.as_mut()) {
                 o.ui.search = Some(search);
-                o.ui.log_search = Some(log_search);
-                o.ui.subs.extend(subs);
+                o.ui.subs.push(sub);
             }
         }
     }
@@ -3837,24 +3821,6 @@ impl SocleApp {
 }
 
 // ---------- Profile, Devices, Spaces (mockups 26–28, D-60) ----------
-
-pub fn profile(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(16.))
-        .child(head(t, "Profile"))
-        .children({
-            // D-249: Identity beside the account key.
-            let mut v = profile_sections(s, t, cx);
-            if v.len() == 2 {
-                let b = v.pop().unwrap_or_else(div);
-                let a = v.pop().unwrap_or_else(div);
-                v.push(crate::ui::two(a, b));
-            }
-            v
-        })
-}
 
 /// What the organization knows of you (was Settings › Profile): in Settings › Account since
 /// 27/11/2026 (mockup 39b), one place for the account.
@@ -4840,11 +4806,3 @@ impl SocleApp {
         .detach();
     }
 }
-
-/// What a line of Activity opens (audit of 09/12, point 29).
-#[derive(Clone, Copy)]
-pub enum LogTarget {
-    Contact(cleis_core::ContactId),
-}
-
-impl SocleApp {}

@@ -1,5 +1,8 @@
-//! La barre de menus du Mac, sur le modèle de Cleis (socle, `mac_menu.rs`) : Reelin, Fichier,
-//! Édition, Affichage, Fenêtre, Aide. Raccourcis habituels : Cmd , (Préférences), Cmd Q, Cmd H.
+//! Les raccourcis du clavier (Cmd sur Mac, Ctrl ailleurs), et la barre de menus du Mac, sur le
+//! modèle de Cleis : Reelin, Fichier, Édition, Affichage, Fenêtre, Aide.
+//!
+//! Annuler, Rétablir et Échap passent d'abord par la case où l'on écrit ; sans case, ou si elle
+//! n'en a rien fait, ils arrivent ici.
 
 use crate::app::{Onglet, ReelinApp};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -33,23 +36,47 @@ gpui_kit::actions!(
         Minimize,
         Zoom,
         Help,
+        Search,
+        Close,
     ]
 );
 
+/// Cmd sur Mac, Ctrl ailleurs.
+macro_rules! touche {
+    ($t:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $t)
+        } else {
+            concat!("ctrl-", $t)
+        }
+    };
+}
+
 pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     cx.bind_keys([
-        KeyBinding::new("cmd-,", Preferences, None),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-h", Hide, None),
-        KeyBinding::new("alt-cmd-h", HideOthers, None),
-        KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("cmd-n", NewLead, None),
-        KeyBinding::new("shift-cmd-n", NewDossier, None),
-        KeyBinding::new("cmd-1", ShowDay, None),
-        KeyBinding::new("cmd-2", ShowProspection, None),
-        KeyBinding::new("cmd-3", ShowContacts, None),
-        KeyBinding::new("cmd-4", ShowDossiers, None),
+        KeyBinding::new(touche!(","), Preferences, None),
+        KeyBinding::new(touche!("n"), NewLead, None),
+        KeyBinding::new(touche!("shift-n"), NewDossier, None),
+        KeyBinding::new(touche!("f"), Search, None),
+        KeyBinding::new(touche!("1"), ShowDay, None),
+        KeyBinding::new(touche!("2"), ShowProspection, None),
+        KeyBinding::new(touche!("3"), ShowContacts, None),
+        KeyBinding::new(touche!("4"), ShowDossiers, None),
+        KeyBinding::new(touche!("5"), ShowDashboard, None),
+        KeyBinding::new(touche!("z"), Undo, None),
+        KeyBinding::new(touche!("shift-z"), Redo, None),
+        KeyBinding::new("escape", Close, None),
     ]);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-h", Hide, None),
+            KeyBinding::new("alt-cmd-h", HideOthers, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+        ]);
+    } else {
+        cx.bind_keys([KeyBinding::new("ctrl-y", Redo, None)]);
+    }
     fn on<A: gpui_kit::Action>(
         cx: &mut App,
         view: &Entity<ReelinApp>,
@@ -59,11 +86,14 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
         let view = view.clone();
         cx.on_action(move |_: &A, cx: &mut App| {
             let view = view.clone();
-            let _ = window.update(cx, |_, w, cx| {
-                w.activate_window();
-                view.update(cx, |app, cx| {
-                    f(app, w, cx);
-                    cx.notify();
+            // Au clavier, la fenêtre est déjà prise : juste après.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, w, cx| {
+                    w.activate_window();
+                    view.update(cx, |app, cx| {
+                        f(app, w, cx);
+                        cx.notify();
+                    });
                 });
             });
         });
@@ -72,18 +102,40 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     on::<About>(cx, &view, window, |app, w, cx| app.a_propos(w, cx));
     on::<CheckUpdates>(cx, &view, window, |app, _, cx| app.rechercher_version(cx));
     on::<NewLead>(cx, &view, window, |app, w, cx| {
-        app.dialogue_nouvelle_piste(w, cx)
+        if app.ouvert(Onglet::Prospection, cx) {
+            app.dialogue_nouvelle_piste(w, cx)
+        }
     });
     on::<NewDossier>(cx, &view, window, |app, w, cx| {
-        app.dialogue_nouveau_dossier(None, w, cx)
+        if app.ouvert(Onglet::Dossiers, cx) {
+            app.dialogue_nouveau_dossier(None, w, cx)
+        }
     });
-    on::<PasteProposals>(cx, &view, window, |app, w, cx| app.dialogue_import(w, cx));
+    on::<PasteProposals>(cx, &view, window, |app, w, cx| {
+        if app.ouvert(Onglet::Prospection, cx) {
+            app.dialogue_import(w, cx)
+        }
+    });
     on::<ImportFile>(cx, &view, window, |app, w, cx| {
-        app.dialogue_import(w, cx);
-        crate::screens::importer::choisir_fichier(cx);
+        if app.ouvert(Onglet::Prospection, cx) {
+            app.dialogue_import(w, cx);
+            crate::screens::importer::choisir_fichier(cx);
+        }
     });
-    on::<ExportLeads>(cx, &view, window, |_, _, cx| {
-        crate::export::choisir_et_exporter(cx)
+    on::<ExportLeads>(cx, &view, window, |app, _, cx| {
+        if app.ouvert(Onglet::Prospection, cx) {
+            crate::export::choisir_et_exporter(cx)
+        }
+    });
+    on::<Undo>(cx, &view, window, |app, _, cx| app.annuler(false, cx));
+    on::<Redo>(cx, &view, window, |app, _, cx| app.annuler(true, cx));
+    on::<Search>(cx, &view, window, |app, w, cx| app.vers_recherche(w, cx));
+    // Rien à fermer : la touche continue vers ce qui l'attend (un nom en cours d'écriture…).
+    let v = view.clone();
+    cx.on_action(move |_: &Close, cx: &mut App| {
+        if !v.update(cx, |app, cx| app.echap(cx)) {
+            cx.propagate();
+        }
     });
     fn aller(app: &mut ReelinApp, o: Onglet, cx: &mut Context<ReelinApp>) {
         app.garder_message(cx);
@@ -118,7 +170,9 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
     cx.on_action(|_: &Help, cx: &mut App| cx.open_url("https://github.com/Alunites/Reelin"));
-    cx.set_menus(menus());
+    if cfg!(target_os = "macos") {
+        cx.set_menus(menus());
+    }
 }
 
 pub fn menus() -> Vec<Menu> {
@@ -153,6 +207,8 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::os_action("Copier", Copy, OsAction::Copy),
             MenuItem::os_action("Coller", Paste, OsAction::Paste),
             MenuItem::os_action("Tout sélectionner", SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Rechercher", Search),
         ]),
         Menu::new("Affichage").items([
             MenuItem::action("Ma journée", ShowDay),

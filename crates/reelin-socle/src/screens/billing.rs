@@ -1,6 +1,6 @@
 //! Billing tab (lot 70, D-245): its sidebar, Overview (70j), the clients and freelancers, the
 //! boxes typed in (made at the next render), the menus and dialogs. Projects (70a, 70b) are in
-//! `bill_projects.rs`, quotes, invoices and purchases (70c-70e) in `bill_docs.rs`, Rates & costs
+//! `bill_projects.rs`, quotes, invoices and purchases (70c-70e) in `bill_docs.rs`, activities and costs
 //! (70i), Settings › Billing (70h) and a contact's Billing tab (70g) in `bill_rates.rs`.
 
 use crate::app::{Session, SocleApp, Tab};
@@ -109,7 +109,6 @@ impl Liste {
 pub enum Period {
     Month,
     Quarter,
-    HalfYear,
     #[default]
     Year,
 }
@@ -119,7 +118,6 @@ impl Period {
         match self {
             Period::Month => "Month",
             Period::Quarter => "Quadrimestre",
-            Period::HalfYear => "Half-year",
             Period::Year => "Exercice",
         }
     }
@@ -135,7 +133,6 @@ impl Period {
         let months: i64 = match self {
             Period::Month => 1,
             Period::Quarter => 4,
-            Period::HalfYear => 6,
             Period::Year => 12,
         };
         let debut = i64::from(debut.clamp(1, 12));
@@ -1753,7 +1750,6 @@ impl SocleApp {
                 }
             }
             Field::NewInvoice(pg) => {
-                drop(k.clone());
                 let r = super::bill_docs::new_invoice_for(s, pg, &k);
                 if let Ok(Some(id)) = &r {
                     s.billing.ui.view = View::Invoices;
@@ -3311,36 +3307,7 @@ pub fn on_right(
     super::ctx::on_right(super::ctx::CtxTarget::Bill(target), cx)
 }
 
-impl SocleApp {
-    /// Reminders of the invoices overdue (70j): one e-mail each, from the account signed in.
-    pub fn bill_send_reminders(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        let today = super::commun::today();
-        let late: Vec<DocId> = b::invoices(s)
-            .into_iter()
-            .filter(|i| i.late(today).is_some())
-            .map(|i| i.id)
-            .collect();
-        for id in late {
-            let Some(s) = self.session() else { return };
-            let Some(inv) = b::invoice(s, id) else {
-                continue;
-            };
-            let to = if inv.client.person_email.is_empty() {
-                inv.client.email.clone()
-            } else {
-                inv.client.person_email.clone()
-            };
-            let subject = crate::trf!("Reminder: invoice {}", inv.number);
-            let body = crate::trf!(
-                "Invoice {} was due on {}. Thank you for paying it at your earliest convenience.",
-                inv.number,
-                b::short_day(inv.due)
-            );
-            self.bill_send(id, to, subject, body, cx);
-        }
-    }
-}
+impl SocleApp {}
 
 /// A label and its control, in a dialog.
 fn field(t: &Tokens, label: &str, control: impl IntoElement) -> Div {

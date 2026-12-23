@@ -105,10 +105,6 @@ impl Archive {
             contenu,
         });
     }
-    /// Les fiches d'une sorte.
-    pub fn de_sorte<'a>(&'a self, sorte: &'a str) -> impl Iterator<Item = &'a Ligne> + 'a {
-        self.fiches.iter().filter(move |l| l.sorte == sorte)
-    }
     /// En JSON (l'app le chiffre ensuite).
     pub fn en_json(&self) -> Result<Vec<u8>, Refus> {
         serde_json::to_vec(self).map_err(|e| Refus::Champ(e.to_string()))

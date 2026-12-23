@@ -126,34 +126,6 @@ pub fn faint(t: &Tokens, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Grille « libellé : valeur » d'une fiche.
-pub fn facts(t: &Tokens, rows: Vec<(&str, String, Option<Hsla>)>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .children(rows.into_iter().map(|(k, v, c)| {
-            div()
-                .flex()
-                .gap(px(8.))
-                .text_size(TEXT_SM)
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(104.))
-                        .text_color(t.text_muted)
-                        .child(k.to_owned()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(c.unwrap_or(t.text))
-                        .child(if v.is_empty() { "—".to_owned() } else { v }),
-                )
-        }))
-}
-
 /// Couleur d'une marque (`#rrggbb`), ou le texte atténué.
 pub fn brand_color(t: &Tokens, hex: &str) -> Hsla {
     parse_hex(hex).map(Hsla::from).unwrap_or(t.text_muted)

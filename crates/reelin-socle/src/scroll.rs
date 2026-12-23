@@ -140,16 +140,6 @@ pub fn area(
         )
 }
 
-/// The vault's list (a uniform list) with its bar and the middle click.
-pub fn list_area(
-    scrolls: &Scrolls,
-    list: impl IntoElement,
-    t: &Tokens,
-    cx: &mut Context<SocleApp>,
-) -> Div {
-    uniform_area(&scrolls.list, list, t, cx)
-}
-
 /// A uniform list with its bar and middle-click scrolling (`handle` tracks it).
 pub fn uniform_area(
     handle: &UniformListScrollHandle,

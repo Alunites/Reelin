@@ -203,15 +203,6 @@ pub fn known_space(s: &Session) -> Option<SpaceId> {
     })
 }
 
-/// Whether the Billing tab may be offered: a member of the Billing space, or an admin who can
-/// make it (none yet).
-pub fn offered(s: &Session) -> bool {
-    space(s).is_some()
-        || s.org
-            .as_ref()
-            .is_some_and(|o| o.can(cleis_core::org::Perm::Manage) && known_space(s).is_none())
-}
-
 /// The admins' space of the organization shown, when this vault opens it.
 pub fn admin_space(s: &Session) -> Option<SpaceId> {
     let o = s.org.as_ref()?;

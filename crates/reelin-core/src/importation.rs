@@ -1272,6 +1272,82 @@ pub fn appliquer(
     Ok(bilan)
 }
 
+/// Ouvre la piste d'une personne tapée à la main, pour qui la tape. Une personne déjà connue
+/// est reprise (mêmes règles que l'import) et ses cases vides sont remplies.
+pub fn ouvrir_piste(
+    base: &mut Base,
+    l: &Ligne,
+    marque: String,
+    aujourdhui: &str,
+    quand: i64,
+) -> Result<String, Refus> {
+    if l.nom.trim().is_empty() {
+        return Err(Refus::Champ("Le NOM est obligatoire.".into()));
+    }
+    let connue = Annuaire::de(base).chercher(l).and_then(|d| match d.avec {
+        Avec::Base(id) => Some((id, d.certain, d.pourquoi)),
+        Avec::Fichier(_) => None,
+    });
+    let personne = match connue {
+        Some((id, certain, pourquoi)) if certain || pourquoi == "même nom, même société" => {
+            rules::peut_ouvrir_piste(base, &id, &marque, None)?;
+            completer(base, &id, l, &mut Lot::default(), quand)?;
+            id
+        }
+        // Un doute ne contourne pas un refus de contact.
+        Some((id, _, pourquoi))
+            if pourquoi != "même nom, autre société"
+                && base.personnes.get(&id).is_some_and(|p| p.opposee.is_some()) =>
+        {
+            return Err(Refus::Champ(format!(
+                "{} a demandé à ne plus être contacté : {pourquoi}.",
+                base.nom_personne(&id)
+            )));
+        }
+        _ => {
+            let c = cle_societe(&l.societe);
+            let connue = base.societes.values().find(|s| cle_societe(&s.nom) == c);
+            let societe = match connue {
+                _ if l.societe.trim().is_empty() => None,
+                Some(s) => Some(s.id.clone()),
+                None => Some(base.enregistrer_societe(
+                    Societe {
+                        nom: l.societe.clone(),
+                        ..Default::default()
+                    },
+                    quand,
+                )?),
+            };
+            base.enregistrer_personne(
+                Personne {
+                    prenom: l.prenom.clone(),
+                    nom: l.nom.clone(),
+                    poste: l.poste.clone(),
+                    societe,
+                    email: l.email.clone(),
+                    linkedin: l.linkedin.clone(),
+                    ..Default::default()
+                },
+                quand,
+            )?
+        }
+    };
+    base.nouvelle_piste(
+        Piste {
+            personne,
+            marque,
+            responsable: base.moi.clone(),
+            responsable_id: base.moi_id.clone(),
+            envoi: base.moi.clone(),
+            envoi_id: base.moi_id.clone(),
+            action: "Inviter".into(),
+            echeance: Some(aujourdhui.to_owned()),
+            ..Default::default()
+        },
+        quand,
+    )
+}
+
 /// Ouvre un lot vide, pour des ajouts qui viendront un à un.
 pub fn ouvrir_lot(base: &mut Base, nom: &str, quand: i64) -> String {
     let lot = Lot {
@@ -1802,6 +1878,33 @@ Ouvrir|Sam|Marque Une|Roche|Inès|Carré|||||Perdu||||";
         );
         assert!(annuler(&mut b, &r.lot, 4_000).is_err());
         assert!(b.a_effacer.iter().any(|(s, _)| *s == "r.person"));
+    }
+
+    #[test]
+    fn a_la_main_les_memes_regles_que_l_import() {
+        let (mut b, une) = base();
+        let l = |prenom: &str, nom: &str, societe: &str, email: &str| Ligne {
+            prenom: prenom.into(),
+            nom: nom.into(),
+            societe: societe.into(),
+            email: email.into(),
+            ..Default::default()
+        };
+        let ouvrir = |b: &mut Base, l: &Ligne| ouvrir_piste(b, l, une.clone(), "2026-12-23", 9);
+        let p = ouvrir(&mut b, &l("Zoé", "Élan", "Atelier Test SAS", "")).unwrap();
+        let zoe = b.pistes[&p].personne.clone();
+        b.changer_statut(&p, Statut::SansSuite, 10).unwrap();
+        // Sans accent ni forme juridique : la même, et son e-mail se remplit.
+        let p = ouvrir(&mut b, &l("Zoe", "ELAN", "atelier test", "z@exemple.test")).unwrap();
+        assert_eq!(b.pistes[&p].personne, zoe);
+        assert_eq!((b.personnes.len(), b.societes.len()), (1, 1));
+        assert_eq!(b.personnes[&zoe].email, "z@exemple.test");
+        // « Ne plus contacter » tient, même tapé autrement ; un homonyme ailleurs passe.
+        b.ne_plus_contacter(&zoe, 11).unwrap();
+        assert!(ouvrir(&mut b, &l("Zoe", "Elan", "Atelier Test", "")).is_err());
+        assert!(ouvrir(&mut b, &l("Zoe", "Elan", "", "")).is_err());
+        assert!(ouvrir(&mut b, &l("Zoe", "Elan", "Tout Autre", "")).is_ok());
+        assert!(ouvrir(&mut b, &l("Zoe", " ", "", "")).is_err());
     }
 
     #[test]

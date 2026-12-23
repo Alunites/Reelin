@@ -1,4 +1,4 @@
-//! Reelin : Tarifs et coûts, le catalogue des activités (D-43, D-44, maquettes du 13/12/2026).
+//! Reelin : le catalogue des activités (D-43, D-44, maquettes du 13/12/2026).
 //!
 //! Sous-page de Dossiers (navigation B) : sa colonne donne « ‹ Dossiers », l'arbre des dossiers
 //! d'activités, puis les réglages de facturation. La page montre la liste (recherche, tri, prix

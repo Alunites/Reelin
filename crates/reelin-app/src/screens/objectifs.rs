@@ -124,7 +124,7 @@ impl ReelinApp {
         };
         if ui.mode == Mode::Recherche {
             if o.marque.is_none() {
-                return Err("Choisis la marque.".into());
+                return Err("Choisissez la marque.".into());
             }
             let titre = [o.secteur.as_str(), o.zone.as_str()]
                 .into_iter()
@@ -165,10 +165,10 @@ impl ReelinApp {
             return Ok(None);
         }
         if ui.pour.is_empty() {
-            return Err("Choisis au moins une personne.".into());
+            return Err("Choisissez au moins une personne.".into());
         }
         if o.marque.is_none() {
-            return Err("Choisis la marque.".into());
+            return Err("Choisissez la marque.".into());
         }
         let mut a_moi = None;
         for p in ui.pour.clone() {
@@ -260,7 +260,7 @@ pub fn corps(
                 d.child(kit::faint(
                     t,
                     format!(
-                        "Donné par {} : ta proposition lui est montrée, l'objectif change quand elle est acceptée.",
+                        "Donné par {} : votre proposition lui est montrée, l'objectif change quand elle est acceptée.",
                         o.par
                     ),
                 ))
@@ -902,7 +902,7 @@ pub fn equipe(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .child(kit::faint(
                     t,
                     if partage {
-                        "Tes objectifs apparaissent dans « Mon tableau » de chacun."
+                        "Vos objectifs apparaissent dans « Mon tableau » de chacun."
                     } else {
                         "Privé pour l'instant."
                     },

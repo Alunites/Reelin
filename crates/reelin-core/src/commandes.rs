@@ -75,11 +75,7 @@ pub struct Commande {
     pub modifie: i64,
 }
 
-impl Commande {
-    pub fn ttc(&self) -> i64 {
-        self.ht + self.ht * self.tva as i64 / 10_000
-    }
-}
+impl Commande {}
 
 /// Le numéro suivant de l'année de `jour` parmi `existantes`.
 pub fn prochain_numero(existantes: &[Commande], jour: i64) -> String {
@@ -133,16 +129,10 @@ mod tests {
     }
 
     #[test]
-    fn etapes_et_montants() {
+    fn etapes() {
         assert_eq!(Statut::Brouillon.suivant(), Statut::Envoyee);
         assert_eq!(Statut::Recue.suivant(), Statut::Recue);
         assert_eq!(Statut::Facturee.suivant(), Statut::Facturee);
         assert!(Statut::Confirmee.engagee() && !Statut::Facturee.engagee());
-        let c = Commande {
-            ht: 100_000,
-            tva: 2_000,
-            ..Default::default()
-        };
-        assert_eq!(c.ttc(), 120_000);
     }
 }

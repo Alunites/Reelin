@@ -64,7 +64,6 @@ pub enum ConfirmAction {
 }
 
 pub struct Welcome {
-    pub step: u8,
     pub password: Entity<InputState>,
     pub confirm: Entity<InputState>,
     pub error: Option<SharedString>,
@@ -229,10 +228,6 @@ pub struct Session {
     pub given_everyone: std::collections::HashSet<(cleis_core::MemberId, cleis_core::SpaceId)>,
     pub selected_contact: Option<cleis_core::ContactId>,
     pub settings_page: &'static str,
-    /// Shortcut being recorded in Settings › Autofill (`"qa"` or `"best"`).
-    pub recording: Option<&'static str>,
-    /// Takes the keyboard while a shortcut is recorded.
-    pub keys_focus: gpui_kit::FocusHandle,
     /// Main window shortcuts (Ctrl+L lock, Ctrl+F search) when no field has the focus.
     pub main_focus: gpui_kit::FocusHandle,
     /// Inspector on its History tab.
@@ -644,10 +639,6 @@ pub struct SocleApp {
     pub opened: Vec<String>,
     /// Published versions (D-74).
     pub update: crate::screens::update::UpdateState,
-    /// The message at the bottom whose removal is planned (see [`Self::watch_toast`]).
-    toast_seen: Option<SharedString>,
-    /// How long the message shown stays (D-161: it fades out at the end).
-    pub toast_life: Duration,
     _ticker: Task<()>,
     pub(crate) _subs: Vec<Subscription>,
     /// The main window coming in front or leaving it (Hello asked by itself when locked).
@@ -743,8 +734,6 @@ impl SocleApp {
                 pre: true,
                 ..Default::default()
             },
-            toast_seen: None,
-            toast_life: Duration::from_millis(4000),
             cloud_hosts: Default::default(),
             mail_stand_in: None,
             menus_closed_at: None,
@@ -833,7 +822,6 @@ impl SocleApp {
         ];
         self._subs.extend(subs);
         self.phase = Phase::Welcome(Box::new(Welcome {
-            step: 0,
             password,
             confirm,
             error: None,
@@ -1101,7 +1089,7 @@ impl SocleApp {
                             Some(crate::screens::security::SecDialog::RecoveryKey(key));
                     }
                     if let Some(e) = failed {
-                        this.toast_for(crate::trf!("Not joined: {}", e), 8, cx);
+                        this.toast(crate::trf!("Not joined: {}", e), cx);
                         if let Some(s) = this.session() {
                             s.tab = Tab::Settings;
                             s.settings_page = "Organization";
@@ -1389,8 +1377,6 @@ impl SocleApp {
             given_everyone: Default::default(),
             selected_contact: None,
             settings_page: "Preferences",
-            recording: None,
-            keys_focus: cx.focus_handle(),
             main_focus: cx.focus_handle(),
             history_tab: false,
             confirm: None,
@@ -1490,55 +1476,12 @@ impl SocleApp {
         cx.notify();
     }
 
-    /// Short message at the bottom of the main window.
+    /// Short message at the bottom of the window; Reelin shows it, then clears it.
     pub fn toast(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.toast_for(msg, 4, cx);
-    }
-
-    /// [`Self::toast`] kept on screen `secs` seconds (errors stay longer).
-    pub fn toast_for(&mut self, msg: impl Into<SharedString>, secs: u64, cx: &mut Context<Self>) {
-        let Phase::Main(s) = &mut self.phase else {
-            return;
-        };
-        let msg: SharedString = crate::i18n::tr_dynamic(&msg.into()).into();
-        s.toast = Some(msg.clone());
-        self.clear_toast_after(msg, Duration::from_secs(secs), cx);
-    }
-
-    /// Plans the removal of a message set directly in `Session::toast` (render calls it): a
-    /// confirmation such as "Saved" goes after 1.5 s, anything else after 4 s.
-    pub fn watch_toast(&mut self, cx: &mut Context<Self>) {
-        let Phase::Main(s) = &self.phase else { return };
-        let Some(msg) = s.toast.clone() else {
-            self.toast_seen = None;
-            return;
-        };
-        if self.toast_seen.as_ref() == Some(&msg) {
-            return;
+        if let Phase::Main(s) = &mut self.phase {
+            s.toast = Some(crate::i18n::tr_dynamic(&msg.into()).into());
+            cx.notify();
         }
-        let short = [tr("Saved"), tr("Copied")].contains(&msg.as_ref());
-        let after = Duration::from_millis(if short { 1500 } else { 4000 });
-        self.clear_toast_after(msg, after, cx);
-    }
-
-    fn clear_toast_after(&mut self, msg: SharedString, after: Duration, cx: &mut Context<Self>) {
-        self.toast_seen = Some(msg.clone());
-        self.toast_life = after;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(after).await;
-            this.update(cx, |this, cx| {
-                if let Phase::Main(s) = &mut this.phase
-                    && s.toast.as_ref() == Some(&msg)
-                {
-                    s.toast = None;
-                    this.toast_seen = None;
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Copies a secret and clears the clipboard after the preference delay, if unchanged.

@@ -916,7 +916,7 @@ impl SocleApp {
                         });
                         this.toast(crate::trf!("Sent to {}", to), cx);
                     }
-                    Err(e) => this.toast_for(e, 8, cx),
+                    Err(e) => this.toast(e, cx),
                 }
             })
             .ok();
@@ -3095,7 +3095,6 @@ fn accord_devis(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) 
 /// The mentions of a quote or a draft invoice (70c): operation, VAT on debits, terms.
 #[allow(clippy::too_many_arguments)]
 fn mentions(
-    s: &Session,
     id: DocId,
     op: Operation,
     debits: bool,
@@ -3104,7 +3103,6 @@ fn mentions(
     t: &Tokens,
     cx: &mut Context<SocleApp>,
 ) -> Div {
-    let _ = s;
     let sel = match op {
         Operation::Goods => 0,
         Operation::Services => 1,
@@ -3274,7 +3272,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                         }))
                         .test_support(),
                 )
-                .when(more_open, |d| d.child(quote_more(s, q, t, cx))),
+                .when(more_open, |d| d.child(quote_more(q, t, cx))),
         );
     let top = div()
         .h(px(48.))
@@ -3541,7 +3539,6 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                         .child(div().h(px(1.)).bg(t.line))
                 })
                 .child(mentions(
-                    s,
                     id,
                     q.operation,
                     q.vat_on_debits,
@@ -3742,8 +3739,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
     )
 }
 
-fn quote_more(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
-    let _ = s;
+fn quote_more(q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let id = q.id;
     let mut m = menu_box(t).id("bq-more-menu").min_w(px(200.)).occlude();
     let item = |idk: &'static str, ico: &'static str, label: &str, danger: bool| {
@@ -4009,7 +4005,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                         }))
                         .test_support(),
                 )
-                .when(more_open, |d| d.child(invoice_more(s, i, t, cx)))
+                .when(more_open, |d| d.child(invoice_more(i, t, cx)))
                 .when(state_open, |d| {
                     d.child(pick_menu(s, Field::InvoiceState(id), t, cx))
                 }),
@@ -4097,8 +4093,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                     .flex()
                     .justify_between()
                     .child(
-                        mentions(s, id, i.operation, i.vat_on_debits, true, div(), t, cx)
-                            .w(px(320.)),
+                        mentions(id, i.operation, i.vat_on_debits, true, div(), t, cx).w(px(320.)),
                     )
                     .child(totals_block(s, &i.lines, None, (0, None), t)),
             );
@@ -4353,8 +4348,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
         ))
 }
 
-fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
-    let _ = s;
+fn invoice_more(i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let id = i.id;
     let mut m = menu_box(t).id("binv-more-menu").min_w(px(200.)).occlude();
     let item = |idk: &'static str, ico: &'static str, label: &str, danger: bool| {

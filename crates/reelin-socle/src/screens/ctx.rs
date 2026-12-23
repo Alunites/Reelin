@@ -132,11 +132,6 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// The keys of a shortcut inside Cleis, as chosen (mockup 38); none: not shown.
-fn keys_of(s: &Session, name: &str) -> String {
-    s.prefs.app_key(name)
-}
-
 /// A row with an optional shortcut on the right.
 pub(crate) fn item(
     id: impl Into<SharedString>,
@@ -504,14 +499,7 @@ fn contacts_void_menu(
 ) -> (Div, Option<(f32, Div)>) {
     let mut r = Rows::new(t);
     r.row(act(
-        item(
-            "cx-new-contact",
-            t,
-            "plus",
-            tr("New contact"),
-            Some(&*keys_of(s, "new")),
-            false,
-        ),
+        item("cx-new-contact", t, "plus", tr("New contact"), None, false),
         cx,
         |this, window, cx| this.new_contact(window, cx),
     ));
@@ -810,14 +798,7 @@ fn contact_menu(
     ));
     // As an item of the Vault (D-161).
     r.row(act(
-        item(
-            "cx-cduplicate",
-            t,
-            "copy",
-            tr("Duplicate"),
-            Some(&*keys_of(s, "duplicate")),
-            false,
-        ),
+        item("cx-cduplicate", t, "copy", tr("Duplicate"), None, false),
         cx,
         move |this, _, cx| this.duplicate_contact(id, cx),
     ));
@@ -843,7 +824,7 @@ fn contact_menu(
             t,
             "trash",
             tr("Move to trash"),
-            Some(&*keys_of(s, "trash")),
+            None,
             true,
         ),
         cx,
@@ -1285,6 +1266,12 @@ impl SocleApp {
             s.folder = None;
             s.folder_menu = None;
             true
+        } else if matches!(
+            s.security.dialog,
+            Some(super::security::SecDialog::RecoveryKey(_))
+        ) {
+            // Montrée une seule fois : elle se ferme par son bouton, jamais d'une touche.
+            return true;
         } else if s.security.dialog.is_some() || s.security.menu.is_some() {
             s.security.dialog = None;
             s.security.menu = None;

@@ -362,14 +362,6 @@ impl SocleApp {
         cx.notify();
     }
 
-    /// Closes the question without acting (Cancel, Escape, Enter).
-    pub fn cancel_confirm(&mut self, cx: &mut Context<Self>) {
-        if let Some(s) = self.session() {
-            s.confirm = None;
-        }
-        cx.notify();
-    }
-
     fn confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let Some(c) = s.confirm.take() else { return };

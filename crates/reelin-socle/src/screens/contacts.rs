@@ -799,7 +799,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> gpui_kit::Sta
         let active = *f == filter;
         // Its folders fold under it, as in the Vault (D-161).
         let folded = s.prefs.folded_sections.contains(&id);
-        let fold = super::commun::fold_icon(&id, ico, folded, active, t, cx);
+        let fold = super::commun::fold_icon(&id, folded, t, cx);
         side_item(id.clone(), t, Some(ico), label, Some(n), active)
             .relative()
             .child(fold)

@@ -1535,12 +1535,6 @@ pub fn ymd_compact(day: i64) -> String {
     format!("{y:04}{m:02}{d:02}")
 }
 
-/// The invoice as UN/CEFACT Cross Industry Invoice XML, EN 16931 profile (Factur-X 1.0): the XML
-/// a Factur-X PDF carries as `factur-x.xml`.
-pub fn cii_xml(inv: &Invoice, s: &Settings) -> String {
-    cii_xml_of(inv, s, false)
-}
-
 /// BT-3, the document's type (UNTDID 1001): 380 an invoice, 386 a deposit invoice, 381 a credit
 /// note, 503 a credit note on a deposit invoice.
 pub fn type_code(inv: &Invoice, deposit_credited: bool) -> &'static str {
@@ -1569,8 +1563,10 @@ pub fn business_process(inv: &Invoice) -> String {
     format!("{letter}{digit}")
 }
 
-/// [`cii_xml`], knowing whether the invoice a credit note corrects was a deposit invoice.
-pub fn cii_xml_of(inv: &Invoice, s: &Settings, deposit_credited: bool) -> String {
+/// The invoice as UN/CEFACT Cross Industry Invoice XML, EN 16931 profile (Factur-X 1.0): the XML
+/// a Factur-X PDF carries as `factur-x.xml`. `deposit_credited`: the invoice a credit note
+/// corrects was a deposit invoice.
+pub fn cii_xml(inv: &Invoice, s: &Settings, deposit_credited: bool) -> String {
     let t = inv.totals();
     let type_code = type_code(inv, deposit_credited);
     let process = business_process(inv);
@@ -2049,7 +2045,7 @@ mod tests {
             lines: vec![line(LineKind::Text, 1000, 144_000, 2000)],
             ..Default::default()
         };
-        let x = cii_xml(&inv, &s);
+        let x = cii_xml(&inv, &s, false);
         assert!(
             x.contains("<ram:GrandTotalAmount>1728.00</ram:GrandTotalAmount>"),
             "{x}"
@@ -2065,19 +2061,19 @@ mod tests {
             kind: InvoiceKind::Deposit(30),
             ..inv.clone()
         };
-        assert!(cii_xml(&deposit, &s).contains("<ram:TypeCode>386</ram:TypeCode>"));
+        assert!(cii_xml(&deposit, &s, false).contains("<ram:TypeCode>386</ram:TypeCode>"));
         let balance = Invoice {
             kind: InvoiceKind::Balance,
             operation: Operation::Both,
             ..inv.clone()
         };
-        assert!(cii_xml(&balance, &s).contains("<ram:ID>M4</ram:ID>"));
+        assert!(cii_xml(&balance, &s, false).contains("<ram:ID>M4</ram:ID>"));
         let credit = Invoice {
             kind: InvoiceKind::Credit(doc_id()),
             ..inv.clone()
         };
-        assert!(cii_xml(&credit, &s).contains("<ram:TypeCode>381</ram:TypeCode>"));
-        assert!(cii_xml_of(&credit, &s, true).contains("<ram:TypeCode>503</ram:TypeCode>"));
+        assert!(cii_xml(&credit, &s, false).contains("<ram:TypeCode>381</ram:TypeCode>"));
+        assert!(cii_xml(&credit, &s, true).contains("<ram:TypeCode>503</ram:TypeCode>"));
         let p = purchase_from_cii(&x).unwrap();
         assert_eq!(p.number, "F-2027-0012");
         assert_eq!(p.supplier_name, "Example Studio SAS");

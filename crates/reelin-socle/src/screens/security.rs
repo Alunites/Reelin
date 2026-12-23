@@ -1100,7 +1100,7 @@ impl SocleApp {
                 let left = s.prefs.open_code.as_ref().map_or(0, |c| c.recovery.len());
                 // The used code is removed from the saved list.
                 self.update_prefs(|_| {}, cx);
-                self.toast_for(crate::trf!("Recovery code used · {} left", left), 8, cx);
+                self.toast(crate::trf!("Recovery code used · {} left", left), cx);
             }
         }
     }

@@ -1,4 +1,4 @@
-//! Rates & costs (70i): the activities sold and each person's cost, who sees what; Settings ›
+//! Activities and costs (70i): the activities sold and each person's cost, who sees what; Settings ›
 //! Billing (70h): the company, sending, numbering, VAT, documents; a contact's Billing tab (70g).
 
 use super::billing::*;

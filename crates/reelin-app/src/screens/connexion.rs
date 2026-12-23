@@ -147,7 +147,7 @@ pub fn scene(app: &ReelinApp, etat: &Etat, t: &Tokens, cx: &mut Context<ReelinAp
             )
             .child(texte(
                 t,
-                "Trop d'essais du code de l'organisation. Un administrateur débloque ton accès.",
+                "Trop d'essais du code de l'organisation. Un administrateur débloque votre accès.",
             )),
         _ => return None,
     };

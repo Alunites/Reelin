@@ -1029,7 +1029,7 @@ fn factur_x(r: &mut String) {
         for (i, l) in sans_ids_inv.lines.iter_mut().enumerate() {
             l.id = format!("l{i}");
         }
-        let x = cii_xml_of(&sans_ids_inv, reg, depot);
+        let x = cii_xml(&sans_ids_inv, reg, depot);
         writeln!(r, "{x}").unwrap();
         match purchase_from_cii(&x) {
             Some(p) => writeln!(
@@ -1041,7 +1041,6 @@ fn factur_x(r: &mut String) {
             None => writeln!(r, "relu: rien").unwrap(),
         }
     }
-    assert_eq!(cii_xml(&complete, &s), cii_xml_of(&complete, &s, false));
     writeln!(r, "## Lecture de XML reçus").unwrap();
     for (nom, xml) in [
         ("vide", ""),
