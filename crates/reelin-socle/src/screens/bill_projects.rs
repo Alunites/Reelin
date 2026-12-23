@@ -2084,7 +2084,17 @@ pub fn commandes_en_cours(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -
 fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     use crate::commandes::Statut;
     let cur = b::settings(s).currency;
-    let cols = [col(120.), col(200.), FILL, num(110.), col(110.), col(150.)];
+    let cols = [
+        col(120.),
+        col(180.),
+        FILL,
+        num(110.),
+        num(76.),
+        col(110.),
+        col(104.),
+        col(130.),
+        col(44.),
+    ];
     let mut list = div().flex().flex_col().child(head_row(
         t,
         &cols,
@@ -2093,15 +2103,19 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
             "Fournisseur",
             "Objet",
             "HT",
+            "TVA",
+            "Livraison",
             "Statut",
             "Facture d'achat",
+            "",
         ],
     ));
     let commandes = crate::commandes::du_dossier(s, page);
     let vide = commandes.is_empty();
     for c in commandes {
         let id = c.id.clone();
-        let (id2, id3) = (id.clone(), id.clone());
+        let (id2, id3, id4) = (id.clone(), id.clone(), id.clone());
+        let livraison = c.livraison.map(crate::commandes::jour_texte);
         let figee = matches!(c.statut, Statut::Facturee | Statut::Annulee);
         let achat = c.achat.and_then(|a| {
             b::purchases(s)
@@ -2161,6 +2175,30 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
                 ))
                 .child(cell(
                     cols[4],
+                    if figee {
+                        div().child(b::pct_text(c.tva)).into_any_element()
+                    } else {
+                        bare_box(s, format!("bc.{id}.tva"), &b::pct_text(c.tva), "20 %", t)
+                    },
+                ))
+                .child(cell(
+                    cols[5],
+                    if figee {
+                        div()
+                            .child(livraison.unwrap_or_else(|| "—".into()))
+                            .into_any_element()
+                    } else {
+                        bare_box(
+                            s,
+                            format!("bc.{id}.livraison"),
+                            &livraison.unwrap_or_default(),
+                            "jj/mm/aaaa",
+                            t,
+                        )
+                    },
+                ))
+                .child(cell(
+                    cols[6],
                     div()
                         .id(SharedString::from(format!("pj-bc-st-{id}")))
                         .when(!figee && c.statut != Statut::Recue, |d| {
@@ -2185,7 +2223,7 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
                         )),
                 ))
                 .child(cell(
-                    cols[5],
+                    cols[7],
                     match achat {
                         Some(n) => div().text_color(t.text_muted).child(n).into_any_element(),
                         None if c.statut != Statut::Brouillon && !figee => {
@@ -2205,6 +2243,15 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
                         }
                         None => div().text_color(t.text_faint).child("—").into_any_element(),
                     },
+                ))
+                .child(cell(
+                    cols[8],
+                    icon_button(format!("pj-bc-pdf-{id4}"), t, "download", false)
+                        .tooltip(crate::ui::tip("Bon de commande en PDF"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.reelin_commande_pdf(&id4, cx)),
+                        )
+                        .test_support(),
                 ))
                 .test_support(),
         );

@@ -92,6 +92,8 @@ pub fn ouvrir(
         "liste-devis" => app.voir_liste(View::Quotes, cx),
         "liste-achats" => app.voir_liste(View::Purchases, cx),
         "liste-commandes" => app.voir_liste(View::Orders, cx),
+        "modeles" => app.voir_liste(View::Modeles, cx),
+        "factures-recues" => app.voir_liste(View::Recues, cx),
         "couts" => app.voir_liste(View::Costs, cx),
         "catalogue" => app.voir_liste(View::Rates, cx),
         "catalogue-fiche" => {

@@ -88,14 +88,16 @@ pub struct Labels {
     pub excl_court: String,
 }
 
-/// `attach`: the invoice, the settings and whether the invoice a credit note corrects was a
-/// deposit invoice (its BT-3), for the Factur-X XML.
-pub fn document(p: &Printed, attach: Option<(&Invoice, &Settings, bool)>) -> Vec<u8> {
+/// Ce que le Factur-X emporte : la facture, l'entreprise, et la facture qu'un avoir corrige.
+pub type Jointe<'a> = (&'a Invoice, &'a Settings, Option<&'a Invoice>);
+
+/// The PDF, with its Factur-X XML when `attach` gives the invoice.
+pub fn document(p: &Printed, attach: Option<Jointe>) -> Vec<u8> {
     let d = feuille(p);
-    let attachment = attach.map(|(inv, s, deposit_credited)| Attachment {
+    let attachment = attach.map(|(inv, s, corrige)| Attachment {
         name: "factur-x.xml".into(),
         mime: "text/xml".into(),
-        data: reelin_core::facturation::cii_xml(inv, s, deposit_credited).into_bytes(),
+        data: reelin_core::facturation::cii_xml(inv, s, corrige).into_bytes(),
         xmp: xmp(&p.title, p.number),
     });
     d.finish(attachment)
@@ -637,6 +639,9 @@ fn xmp(title: &str, number: &str) -> String {
     )
 }
 
+/// Un flux décompressé au-delà n'est pas lu : un fichier reçu peut être piégé.
+const XML_MAX: u64 = 16 << 20;
+
 /// The Factur-X XML carried by a received PDF (its embedded `factur-x.xml`), or the file itself
 /// when it is the XML.
 pub fn factur_x_of(bytes: &[u8]) -> Option<String> {
@@ -661,6 +666,7 @@ pub fn factur_x_of(bytes: &[u8]) -> Option<String> {
         let raw = &bytes[start..start + end];
         let mut out = String::new();
         if flate2::read::ZlibDecoder::new(raw)
+            .take(XML_MAX)
             .read_to_string(&mut out)
             .is_ok()
             && out.contains("CrossIndustryInvoice")
@@ -764,7 +770,7 @@ mod tests {
             objet: "",
             introduction: "",
         };
-        let pdf = document(&p, Some((&inv, &s, false)));
+        let pdf = document(&p, Some((&inv, &s, None)));
         if let Ok(out) = std::env::var("CLEIS_BILL_OUT") {
             std::fs::write(out, &pdf).unwrap();
         }
@@ -775,7 +781,9 @@ mod tests {
         assert!(text.contains("/OutputIntents"));
         // The XML read back from the PDF, as a received purchase would be.
         let xml = factur_x_of(&pdf).expect("the XML");
-        let p = purchase_from_cii(&xml).unwrap();
+        let p = reelin_core::electronique::lire_cii(&xml)
+            .unwrap()
+            .achat(doc_id());
         assert_eq!(
             (p.number.as_str(), p.excl, p.vat),
             ("F-2027-0012", 195_000, 39_000)

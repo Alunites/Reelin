@@ -437,6 +437,14 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div
             bx("penalties", &st.penalties, "3 × legal rate + €40"),
         ))
         .child(row(
+            "Escompte",
+            bx(
+                "escompte",
+                &st.escompte,
+                "Pas d'escompte pour paiement anticipé",
+            ),
+        ))
+        .child(row(
             "Quotes valid (days)",
             bx("quote_valid_days", &st.quote_valid_days.to_string(), "30"),
         ))

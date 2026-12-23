@@ -281,6 +281,44 @@ pub fn purchase_chip(t: &Tokens, st: PurchaseStatus) -> Div {
     chip(t, tone, crate::i18n::tr_owned(st.label()), false)
 }
 
+/// The supplier found among the contacts by name.
+pub fn reconnaitre_fournisseur(s: &Session, p: &mut Purchase) {
+    let key = cleis_core::text::fold(&p.supplier_name);
+    let trouve = s
+        .contacts
+        .iter()
+        .find(|c| {
+            !key.is_empty()
+                && (cleis_core::text::fold(&c.display_name()) == key
+                    || c.billing
+                        .as_ref()
+                        .is_some_and(|b| cleis_core::text::fold(&b.legal_name) == key))
+        })
+        .map(|c| c.id);
+    p.supplier = trouve.r();
+    if trouve.is_some_and(|c| b::freelancers(s).contains(&c)) {
+        p.category = "Freelance".into();
+    }
+}
+
+/// Un fichier scellé dans l'espace Facturation ; rend son identifiant et son nom.
+pub fn ranger_fichier(
+    s: &Session,
+    sp: cleis_core::SpaceId,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(String, String), String> {
+    let file = PageId::new();
+    let key = s.vault.blob_key(sp).map_err(|e| e.to_string())?;
+    for (n, chunk) in bytes.chunks(cleis_core::library::CHUNK).enumerate() {
+        let sealed = key.seal(file, n as u32, chunk).map_err(|e| e.to_string())?;
+        s.vault
+            .put_sealed_blob(sp, file, n as u32, &sealed)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok((file.to_string(), name.to_owned()))
+}
+
 impl SocleApp {
     /// A new quote (from Billing's "New quote", a project's menu).
     pub fn bill_new_quote(&mut self, project: Option<PageId>, cx: &mut Context<Self>) {
@@ -813,6 +851,11 @@ impl SocleApp {
         let Some((name, pdf)) = self.session().and_then(|s| pdf_of(s, id)) else {
             return;
         };
+        self.bill_enregistrer_pdf(name, pdf, cx);
+    }
+
+    /// « Enregistrer sous ».
+    pub fn bill_enregistrer_pdf(&mut self, name: String, pdf: Vec<u8>, cx: &mut Context<Self>) {
         if cfg!(test) {
             if let Some(s) = self.session() {
                 s.billing.ui.last_pdf = Some((name, pdf));
@@ -991,7 +1034,8 @@ impl SocleApp {
         self.billing_do(cx, |s| {
             let Some(sp) = b::space(s) else { return Ok(()) };
             let mut p = crate::bill_pdf::factur_x_of(&bytes)
-                .and_then(|x| purchase_from_cii(&x))
+                .and_then(|x| reelin_core::electronique::lire_cii(&x).ok())
+                .map(|l| l.achat(doc_id()))
                 .unwrap_or_else(|| Purchase {
                     id: doc_id(),
                     date: super::commun::today(),
@@ -1000,33 +1044,8 @@ impl SocleApp {
             p.space = sp.r();
             p.status = PurchaseStatus::Received;
             p.created = cleis_core::now();
-            // The supplier found among the contacts by name.
-            let key = cleis_core::text::fold(&p.supplier_name);
-            p.supplier = (s
-                .contacts
-                .iter()
-                .find(|c| {
-                    !key.is_empty()
-                        && (cleis_core::text::fold(&c.display_name()) == key
-                            || c.billing
-                                .as_ref()
-                                .is_some_and(|b| cleis_core::text::fold(&b.legal_name) == key))
-                })
-                .map(|c| c.id))
-            .r();
-            if p.supplier.is_some() && b::freelancers(s).contains(&p.supplier.unwrap().c()) {
-                p.category = "Freelance".into();
-            }
-            // The file itself, sealed in the Billing space.
-            let file = PageId::new();
-            let key = s.vault.blob_key(sp).map_err(|e| e.to_string())?;
-            for (n, chunk) in bytes.chunks(cleis_core::library::CHUNK).enumerate() {
-                let sealed = key.seal(file, n as u32, chunk).map_err(|e| e.to_string())?;
-                s.vault
-                    .put_sealed_blob(sp, file, n as u32, &sealed)
-                    .map_err(|e| e.to_string())?;
-            }
-            p.file = Some((file.to_string(), name.clone()));
+            reconnaitre_fournisseur(s, &mut p);
+            p.file = Some(ranger_fichier(s, sp, &name, &bytes)?);
             made = Some(p.id);
             let what = if p.supplier_name.is_empty() {
                 name.clone()
@@ -1056,24 +1075,32 @@ impl SocleApp {
 
     /// Opens a purchase's file with the computer's application.
     pub fn bill_purchase_file(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let p = self.session().and_then(|s| b::purchase(s, id).cloned());
+        if let Some((space, f)) = p.and_then(|p| Some((p.space.c(), p.file?))) {
+            self.bill_ouvrir_fichier(space, f, cx);
+        }
+    }
+
+    /// Ouvre un fichier scellé dans l'espace `space` (identifiant, nom).
+    pub fn bill_ouvrir_fichier(
+        &mut self,
+        space: cleis_core::SpaceId,
+        (id, name): (String, String),
+        cx: &mut Context<Self>,
+    ) {
         let Some(s) = self.session() else { return };
-        let Some(p) = b::purchase(s, id) else { return };
-        let Some((file, name)) = p.file.clone() else {
+        let Ok(file) = serde_json::from_str::<PageId>(&format!("\"{id}\"")) else {
             return;
         };
-        let Ok(file) = serde_json::from_str::<PageId>(&format!("\"{file}\"")) else {
-            return;
-        };
-        let Ok(key) = s.vault.blob_key(p.space.c()) else {
+        let Ok(key) = s.vault.blob_key(space) else {
             return;
         };
         // L-11 : organisation en mémoire, les octets du fichier sont restés sur le serveur ;
         // lus maintenant, puis le fichier rouvert.
         let absents = crate::org::morceaux_absents(s, file);
         if !absents.is_empty() {
-            let space = p.space.c();
             self.lire_morceaux(space, absents, cx, move |app, cx| {
-                app.bill_purchase_file(id, cx)
+                app.bill_ouvrir_fichier(space, (id, name), cx)
             });
             return;
         }
@@ -1599,64 +1626,123 @@ pub fn marque_de(st: &Settings, marque: &str, fr: bool) -> String {
     }
 }
 
+/// Ce qu'une pièce imprime ; les mots, les montants et les quantités suivent sa langue.
+pub struct Piece<'a> {
+    pub titre: String,
+    pub numero: &'a str,
+    pub date: String,
+    /// « Échéance le … », « Livraison attendue le … » ; vide : rien.
+    pub quand: String,
+    pub societe: &'a Settings,
+    pub tiers: &'a Party,
+    /// « Client », « Fournisseur ».
+    pub tiers_titre: &'a str,
+    pub lignes: &'a [Line],
+    pub notes: &'a str,
+    pub mentions: Vec<String>,
+    pub en_tete: Option<crate::bill_pdf::EnTete<'a>>,
+    pub remise: u32,
+    pub objet: &'a str,
+    pub introduction: &'a str,
+}
+
+impl Piece<'_> {
+    /// Donne la pièce mise en page à `f`.
+    fn imprimer<R>(self, f: impl FnOnce(&crate::bill_pdf::Printed) -> R) -> R {
+        let cur = self.societe.currency.as_str();
+        let unit = |u: Unit| {
+            tr(match u {
+                Unit::Day => "day",
+                Unit::Hour => "hour",
+                Unit::Flat => "flat",
+            })
+            .to_owned()
+        };
+        f(&crate::bill_pdf::Printed {
+            title: self.titre,
+            number: self.numero,
+            date: self.date,
+            when: self.quand,
+            company: self.societe,
+            client: self.tiers,
+            lines: self.lignes,
+            labels: crate::bill_pdf::Labels {
+                client: self.tiers_titre.to_owned(),
+                description: tr("Description").to_owned(),
+                unit: tr("Unit").to_owned(),
+                qty: tr("Qty").to_owned(),
+                price: tr("Unit price").to_owned(),
+                discount: tr("Discount").to_owned(),
+                total: tr("Total excl. VAT").to_owned(),
+                excl: tr("Total excl. VAT").to_owned(),
+                vat: tr("VAT").to_owned(),
+                incl: tr("Total incl. VAT").to_owned(),
+                page: tr("Page").to_owned(),
+                siren: "SIREN".into(),
+                vat_number: tr("VAT number").to_owned(),
+                iban: "IBAN".into(),
+                remise: tr("Discount on the quote").to_owned(),
+                apres_remise: tr("Total excl. VAT after discount").to_owned(),
+                options: tr("Options not included").to_owned(),
+                offert: tr("Free line").to_owned(),
+                sous_total: tr("Subtotal").to_owned(),
+                en_option: tr("optional").to_owned(),
+                excl_court: tr("excl. VAT").to_owned(),
+            },
+            notes: self.notes,
+            mentions: self.mentions,
+            currency: cur,
+            money: &|c| crate::format::money_cents(c, cur),
+            qty: &b::qty_text,
+            unit: &unit,
+            pct: &b::pct_text,
+            en_tete: self.en_tete,
+            remise: self.remise,
+            objet: self.objet,
+            introduction: self.introduction,
+        })
+    }
+
+    pub fn pdf(self, jointe: Option<reelin_docs::facture::Jointe>) -> Vec<u8> {
+        self.imprimer(|p| crate::bill_pdf::document(p, jointe))
+    }
+}
+
+/// Reelin, organisation d'essai (D-60) : le document le dit, sur le titre et dans les mentions.
+fn titre_piece(essai: bool, t: &str) -> String {
+    if essai {
+        format!("{t} · ESSAI")
+    } else {
+        t.to_owned()
+    }
+}
+fn mentions_essai(essai: bool) -> Vec<String> {
+    essai
+        .then(|| "Document d'essai, sans valeur".to_owned())
+        .into_iter()
+        .collect()
+}
+
 fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
-    let st = b::settings(s);
+    let mut st = b::settings(s);
     // Written in the documents' language, whatever the interface's (11/12/2026).
     let _lang = crate::i18n::scoped(&st.doc_language);
-    let terms = b::doc_default(&st.payment_terms);
-    let penalties = b::doc_default(&st.penalties);
-    let cur = st.currency.clone();
-    let money = |c: i64| crate::format::money_cents(c, &cur);
-    let qty = |q: i64| b::qty_text(q);
-    let unit = |u: Unit| {
-        tr(match u {
-            Unit::Day => "day",
-            Unit::Hour => "hour",
-            Unit::Flat => "flat",
-        })
-        .to_owned()
-    };
-    let pct = |p: u32| b::pct_text(p);
-    let labels = || crate::bill_pdf::Labels {
-        client: tr("Client").to_owned(),
-        description: tr("Description").to_owned(),
-        unit: tr("Unit").to_owned(),
-        qty: tr("Qty").to_owned(),
-        price: tr("Unit price").to_owned(),
-        discount: tr("Discount").to_owned(),
-        total: tr("Total excl. VAT").to_owned(),
-        excl: tr("Total excl. VAT").to_owned(),
-        vat: tr("VAT").to_owned(),
-        incl: tr("Total incl. VAT").to_owned(),
-        page: tr("Page").to_owned(),
-        siren: "SIREN".into(),
-        vat_number: tr("VAT number").to_owned(),
-        iban: "IBAN".into(),
-        remise: tr("Discount on the quote").to_owned(),
-        apres_remise: tr("Total excl. VAT after discount").to_owned(),
-        options: tr("Options not included").to_owned(),
-        offert: tr("Free line").to_owned(),
-        sous_total: tr("Subtotal").to_owned(),
-        en_option: tr("optional").to_owned(),
-        excl_court: tr("excl. VAT").to_owned(),
-    };
-    let mut mentions = vec![];
-    // Reelin, entreprise d'essai (D-60) : le document le dit, sur le titre et dans les mentions.
-    if s.essai {
-        mentions.push("Document d'essai, sans valeur".to_owned());
+    st.payment_terms = b::doc_default(&st.payment_terms);
+    st.penalties = b::doc_default(&st.penalties);
+    let st = st;
+    let mut m = mentions_essai(s.essai);
+    if st.regime == Regime::Franchise {
+        m.push(tr("VAT not applicable, art. 293 B of the CGI").to_owned());
     }
-    let titre = |t: &str| {
-        if s.essai {
-            format!("{t} · ESSAI")
+    let rendre = |p: Piece, numero: &str, jointe: Option<reelin_docs::facture::Jointe>| {
+        if pages {
+            let (p, i) = p.imprimer(crate::bill_pdf::pages);
+            Rendu::Pages(p, i)
         } else {
-            t.to_owned()
+            Rendu::Pdf(format!("{numero}.pdf"), p.pdf(jointe))
         }
     };
-    if st.regime == Regime::Franchise {
-        mentions.push(tr("VAT not applicable, art. 293 B of the CGI").to_owned());
-    }
     if let Some(q) = b::quote(s, id) {
-        let mut m = mentions.clone();
         m.push(b::operation_mention(q.operation));
         if q.deposit > 0 {
             m.push(crate::trf!("Deposit on signature: {} %", q.deposit));
@@ -1664,109 +1750,154 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         if !q.payment.is_empty() {
             m.push(crate::trf!("Payment: {}", q.payment));
         }
-        let p = crate::bill_pdf::Printed {
-            title: titre(tr("Quote")),
-            number: &q.number,
+        let p = Piece {
+            titre: titre_piece(s.essai, tr("Quote")),
+            numero: &q.number,
             date: b::full_day(q.date),
-            when: crate::trf!(
+            quand: crate::trf!(
                 "Valid until {}",
                 b::full_day(q.date + i64::from(q.valid_days))
             ),
-            company: &st,
-            client: &q.client,
-            lines: &q.lines,
-            labels: labels(),
+            societe: &st,
+            tiers: &q.client,
+            tiers_titre: tr("Client"),
+            lignes: &q.lines,
             notes: &q.notes,
             mentions: m,
-            currency: &cur,
-            money: &money,
-            qty: &qty,
-            unit: &unit,
-            pct: &pct,
             en_tete: en_tete(s, &st, q.project),
             remise: q.remise,
             objet: &q.objet,
             introduction: &q.introduction,
         };
-        if pages {
-            let (p, i) = crate::bill_pdf::pages(&p);
-            return Some(Rendu::Pages(p, i));
-        }
-        return Some(Rendu::Pdf(
-            format!("{}.pdf", q.number),
-            crate::bill_pdf::document(&p, None),
-        ));
+        return Some(rendre(p, &q.number, None));
     }
     let i = b::invoice(s, id)?;
-    let mut m = mentions;
     m.push(b::operation_mention(i.operation));
     if i.vat_on_debits {
         m.push(tr("Option for paying VAT on debits").to_owned());
     }
     m.push(crate::trf!(
         "Payment: {} — due {}",
-        terms,
+        st.payment_terms,
         b::full_day(i.due)
     ));
-    m.push(crate::trf!("Late penalties: {}", penalties));
-    if let InvoiceKind::Credit(of) = &i.kind
-        && let Some(o) = b::invoice(s, *of)
-    {
+    m.push(crate::trf!("Late penalties: {}", st.penalties));
+    if !st.escompte.is_empty() {
+        m.push(st.escompte.clone());
+    }
+    let corrige = corrigee(s, i);
+    if let Some(o) = corrige {
         m.push(crate::trf!("Corrects invoice {}", o.number));
     }
     if !i.client.purchase_order.is_empty() {
         m.push(crate::trf!("Purchase order: {}", i.client.purchase_order));
     }
-    let number = if i.number.is_empty() {
-        tr("Draft").to_owned()
+    let numero = if i.number.is_empty() {
+        tr("Draft")
     } else {
-        i.number.clone()
+        &i.number
     };
-    let p = crate::bill_pdf::Printed {
-        title: titre(match i.kind {
-            InvoiceKind::Credit(_) => tr("Credit note"),
-            InvoiceKind::Deposit(_) => tr("Deposit invoice"),
-            _ => tr("Invoice"),
-        }),
-        number: &number,
+    let p = Piece {
+        titre: titre_piece(
+            s.essai,
+            match i.kind {
+                InvoiceKind::Credit(_) => tr("Credit note"),
+                InvoiceKind::Deposit(_) => tr("Deposit invoice"),
+                _ => tr("Invoice"),
+            },
+        ),
+        numero,
         date: b::full_day(i.date),
-        when: if i.is_credit() {
+        quand: if i.is_credit() {
             String::new()
         } else {
             crate::trf!("Due {}", b::full_day(i.due))
         },
-        company: &st,
-        client: &i.client,
-        lines: &i.lines,
-        labels: labels(),
+        societe: &st,
+        tiers: &i.client,
+        tiers_titre: tr("Client"),
+        lignes: &i.lines,
         notes: &i.notes,
         mentions: m,
-        currency: &cur,
-        money: &money,
-        qty: &qty,
-        unit: &unit,
-        pct: &pct,
         en_tete: en_tete(s, &st, i.project),
         remise: 0,
         objet: "",
         introduction: "",
     };
-    // A credit note on a deposit invoice is a 503 (BT-3).
-    let deposit_credited = match i.kind {
-        InvoiceKind::Credit(of) => {
-            b::invoice(s, of).is_some_and(|o| matches!(o.kind, InvoiceKind::Deposit(_)))
-        }
-        _ => false,
-    };
-    if pages {
-        let (p, i) = crate::bill_pdf::pages(&p);
-        return Some(Rendu::Pages(p, i));
+    Some(rendre(p, numero, i.issued().then_some((i, &st, corrige))))
+}
+
+/// La facture qu'un avoir corrige.
+pub fn corrigee<'a>(s: &'a Session, i: &Invoice) -> Option<&'a Invoice> {
+    match i.kind {
+        InvoiceKind::Credit(of) => b::invoice(s, of),
+        _ => None,
     }
-    let attach = i.issued().then_some((i, &st, deposit_credited));
-    Some(Rendu::Pdf(
-        format!("{number}.pdf"),
-        crate::bill_pdf::document(&p, attach),
-    ))
+}
+
+/// Le bon de commande à envoyer au fournisseur : sans IBAN ni conditions de vente, qui ne
+/// concernent que les clients. Refusé tant qu'il manque l'essentiel.
+pub fn pdf_commande(
+    s: &Session,
+    c: &crate::commandes::Commande,
+) -> Result<(String, Vec<u8>), String> {
+    for (vide, quoi) in [
+        (c.fournisseur_nom.trim().is_empty(), "le fournisseur"),
+        (c.objet.trim().is_empty(), "l'objet"),
+        (c.ht == 0, "le montant"),
+    ] {
+        if vide {
+            return Err(format!("Indiquez d'abord {quoi} de la commande"));
+        }
+    }
+    let st = Settings {
+        iban: String::new(),
+        bic: String::new(),
+        doc_language: "fr".into(),
+        ..b::settings(s)
+    };
+    let _lang = crate::i18n::scoped("fr");
+    let mut tiers = b::party_of(s, c.fournisseur.c());
+    tiers.name = c.fournisseur_nom.clone();
+    let ligne = Line {
+        id: c.id.clone(),
+        kind: LineKind::Text,
+        description: c.objet.clone(),
+        unit: Unit::Flat,
+        qty: 1000,
+        price: c.ht,
+        vat: c.tva,
+        ..Default::default()
+    };
+    let mut mentions = mentions_essai(s.essai);
+    mentions.push(format!("Rappelez le numéro {} sur votre facture", c.numero));
+    if !st.siren.is_empty() {
+        mentions.push(format!(
+            "Facture à adresser à {}, SIREN {}",
+            st.legal_name, st.siren
+        ));
+    }
+    let pdf = Piece {
+        titre: titre_piece(s.essai, "Bon de commande"),
+        numero: &c.numero,
+        date: b::full_day(c.date),
+        quand: c
+            .livraison
+            .map(|j| format!("Livraison attendue le {}", b::full_day(j)))
+            .unwrap_or_default(),
+        societe: &st,
+        tiers: &tiers,
+        tiers_titre: "Fournisseur",
+        lignes: &[ligne],
+        notes: "",
+        mentions,
+        en_tete: en_tete(s, &st, c.projet).map(|e| crate::bill_pdf::EnTete { cgv: "", ..e }),
+        remise: 0,
+        objet: "",
+        introduction: "",
+    }
+    .pdf(None);
+    Ok((format!("{}.pdf", c.numero), pdf))
 }
 
 // ------------------------------------------------------------------ quotes (70c)
@@ -3500,6 +3631,19 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                 }),
         )
         .child(lines_table(s, id, &q.lines, "q", edit, t, cx))
+        .when(
+            edit && q.lines.is_empty() && !b::modeles(s).is_empty(),
+            |d| {
+                d.child(div().w(px(260.)).child(select(
+                    "bq-modele",
+                    s,
+                    t,
+                    "Partir d'un modèle".to_owned(),
+                    Field::ModeleDevis(id),
+                    cx,
+                )))
+            },
+        )
         .child(div().flex().justify_end().child(totals_block(
             s,
             &q.lines,
@@ -3753,6 +3897,14 @@ fn quote_more(q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
             }))
             .test_support(),
     );
+    m = m.child(
+        item("bqm-modele", "file", "Enregistrer comme modèle", false)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.bill_modele_depuis(id, cx)
+            }))
+            .test_support(),
+    );
     if q.status != QuoteStatus::Draft {
         m = m.child(
             item("bqm-draft", "undo", "Back to draft", false)
@@ -3868,7 +4020,22 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                         ),
                 ))
                 .child(cell(cols[2], b::whole(i.totals().incl, &cur)))
-                .child(cell(cols[3], state_chip(t, i, today)))
+                .child(cell(
+                    cols[3],
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(state_chip(t, i, today))
+                        .when(b::envoi(s, id).is_some_and(|e| e.a_traiter()), |d| {
+                            d.child(
+                                div()
+                                    .id(SharedString::from(format!("inv-el-{id}")))
+                                    .child(icon("warn", 13., t.danger_text))
+                                    .tooltip(tip("Facture électronique à reprendre")),
+                            )
+                        }),
+                ))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.bill_focus(window, cx);
                     if let Some(s) = this.session() {
@@ -4252,7 +4419,9 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
             .tooltip(tip(tr("The account signed in in Settings › Server")))
             .test_support(),
     );
-    body = body.child(div().flex().gap(px(16.)).child(hist).child(checked));
+    body = body
+        .child(div().flex().gap(px(16.)).child(hist).child(checked))
+        .child(super::bill_electronique::carte(s, i, t, cx));
     // Rejected or disputed: why, and the client to fix.
     if matches!(i.state(), InvoiceState::Rejected | InvoiceState::Disputed) {
         let note = i.steps.last().map(|x| x.note.clone()).unwrap_or_default();

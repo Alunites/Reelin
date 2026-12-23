@@ -59,7 +59,8 @@ pub struct Fichier {
     pub donnees: String,
 }
 
-fn empreinte(octets: &[u8]) -> String {
+/// SHA-256 en hexadécimal.
+pub fn empreinte(octets: &[u8]) -> String {
     data_encoding::HEXLOWER.encode(&Sha256::digest(octets))
 }
 
@@ -175,6 +176,8 @@ const LIENS: &[(&str, &str, &[&str])] = &[
     ("r.emission", "facture", &["binvoice"]),
     ("r.order", "projet", DOSSIERS),
     ("r.order", "achat", &["bpurchase"]),
+    ("r.transmission", "facture", &["binvoice"]),
+    ("r.received", "achat", &["bpurchase"]),
 ];
 
 /// L'identifiant sous lequel une fiche est citée (une fiche `bproj` l'est par sa page).
@@ -231,13 +234,17 @@ pub fn verifier(a: &Archive) -> Verification {
             v.liens_casses
                 .push(format!("binvoice {} → avoir de {c}", l.id));
         }
-        // Le justificatif d'un achat : `file` = [clé, nom].
-        if l.sorte == "bpurchase"
-            && let Some(cle) = l.contenu["file"][0].as_str()
+        // Le fichier d'un achat ou d'une facture reçue : [clé, nom].
+        let joint = match l.sorte.as_str() {
+            "bpurchase" => &l.contenu["file"][0],
+            "r.received" => &l.contenu["fichier"][0],
+            _ => &Value::Null,
+        };
+        if let Some(cle) = joint.as_str()
             && !a.fichiers.iter().any(|f| f.cle == cle)
         {
             v.fichiers_manquants
-                .push(format!("bpurchase {} → {cle}", l.id));
+                .push(format!("{} {} → {cle}", l.sorte, l.id));
         }
     }
     for f in &a.fichiers {

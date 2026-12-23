@@ -178,8 +178,15 @@ Fait les 22 et 23/12 (décisions locales L-12 à L-18, codé sans maquette à la
 - **Clavier** (`menu.rs` pour les touches, `clavier.rs` pour ce qu'elles font), Cmd sur Mac et Ctrl ailleurs : Ctrl+Z et Ctrl+Maj+Z dans Dossiers et Contacts (`screens/contact_undo.rs`), Échap ferme le menu ou la fenêtre du dessus (sauf la clé de récupération, montrée une fois), Ctrl+F, Ctrl+N, Ctrl+1 à 5. Une action partie du clavier attend la fin de l'événement (`cx.defer`) : la fenêtre est déjà prise. Un message s'efface seul.
 - **Nettoyage** : `outils/traductions.py` liste les phrases sans français et les traductions sans emploi. Essais d'écran : `crates/reelin-app/tests/ecrans.rs` (de vrais clics dans la démonstration).
 
+Fait le 23/12, suite (décision locale L-19, codé sans maquette à la demande du propriétaire) :
+- **Modèles de devis** (`reelin_core::modeles`, `screens/bill_modeles.rs`, sorte `r.template`) : menu « … » d'un devis, puis Catalogue › Modèles de devis ; un devis neuf en part (« Partir d'un modèle »), aux prix du jour du catalogue.
+- **PDF du bon de commande** (`bill_docs::pdf_commande`) : même mise en page que les devis (`bill_docs::Piece`), sans IBAN ni CGV ; TVA et livraison dans la ligne de la commande.
+- **Facture électronique** : règles dans `reelin_core::electronique` (contrôle, file d'envoi, statuts 200 à 213, lecture d'un Factur-X), échanges dans `reelin-socle/src/plateforme.rs` (trait `Plateforme`), écrans dans `screens/bill_electronique.rs`. Le bac à sable simule une plateforme (Approuvée, Refusée, Rejetée, Coupure) ; ailleurs aucune n'est reliée : le Factur-X se dépose à la main dans le logiciel comptable et les statuts se notent. Relier une plateforme : écrire son `Plateforme` et la rendre dans `plateforme::reliee`. Un envoi est noté parti **avant** l'appel ; après une coupure, Reelin cherche la facture par sa clé avant tout nouveau dépôt. Statut métier et statut de transmission restent séparés.
+- Reste à valider avec la vraie plateforme : le XML par un validateur officiel, les codes de mention PMD et AAB, les codes de statut (relevés dans des guides), l'e-reporting (rien n'est fait), la lecture d'UBL (refusée avec un message).
+
 Suite :
-1. À coder : accords-cadres (D-69), déplacement guidé, devise et régime de TVA, notes de frais, saisie au clavier avec suggestions dans le devis, modèles de devis, PDF de la commande, langue du devis (prend `nom_en`, `texte_en`), rapprochement bancaire.
+1. À coder : accords-cadres (D-69), déplacement guidé, devise et régime de TVA, notes de frais, saisie au clavier avec suggestions dans le devis, langue du devis (prend `nom_en`, `texte_en`), rapprochement bancaire.
 2. Serveur : espace des coûts, robot.
 3. Rôles et droits (D-28) : actions par rôle, données par espace.
 4. Coûts et exports comptables : à revoir avec la comptabilité (L-14) ; tout y est réglable.
+5. Facture électronique : choisir la plateforme avec la comptabilité, puis la relier.

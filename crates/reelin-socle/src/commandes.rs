@@ -5,24 +5,13 @@
 
 use crate::app::{Session, SocleApp};
 use crate::billing as b;
-use crate::billing::{VersCleis, VersReelin};
+use crate::billing::VersReelin;
 use cleis_core::PageId;
 use cleis_core::contact::Contact;
 use gpui_kit::Context;
 use reelin_core::facturation::DocId;
 
 pub use reelin_core::commandes::*;
-
-fn maintenant() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-fn aujourdhui() -> i64 {
-    maintenant() / 86_400_000
-}
 
 /// Les commandes d'un dossier, les plus récentes d'abord.
 pub fn du_dossier(s: &Session, projet: PageId) -> Vec<&Commande> {
@@ -32,22 +21,6 @@ pub fn du_dossier(s: &Session, projet: PageId) -> Vec<&Commande> {
 /// Coûts engagés d'un dossier (HT, centimes).
 pub fn engage(s: &Session, projet: PageId) -> i64 {
     reelin_core::commandes::engage(&s.billing.orders, projet.r())
-}
-
-/// Lit les commandes du coffre.
-pub fn charger(s: &mut Session) {
-    s.billing.orders = s.vault.reelin::<Commande>(SORTE).unwrap_or_default();
-}
-
-fn ecrire(s: &mut Session, c: Commande) -> Result<(), String> {
-    s.vault
-        .put_reelin(SORTE, &c.id, c.space.c(), c.modifie, &c)
-        .map_err(|e| e.to_string())?;
-    match s.billing.orders.iter_mut().find(|x| x.id == c.id) {
-        Some(x) => *x = c,
-        None => s.billing.orders.push(c),
-    }
-    Ok(())
 }
 
 /// Le contact dont le nom correspond (fournisseur saisi au clavier).
@@ -76,10 +49,39 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
         "ht" => {
             c.ht = b::parse_cents(v).ok_or_else(|| format!("Montant illisible : {v}"))?;
         }
+        "tva" => {
+            c.tva = b::parse_pct(v).ok_or_else(|| format!("Taux illisible : {v}"))?;
+        }
+        "livraison" => {
+            c.livraison = match v {
+                "" => None,
+                _ => Some(lire_jour(v).ok_or("Date illisible : 24/12/2026")?),
+            };
+        }
         _ => return Ok(()),
     }
-    c.modifie = maintenant();
-    ecrire(s, c)
+    enregistrer(s, c)
+}
+
+/// « 24/12/2026 », comme la date s'écrit dans la case, ou « 2026-12-24 ».
+fn lire_jour(v: &str) -> Option<i64> {
+    let p: Vec<&str> = v.split(['/', '.', '-']).map(str::trim).collect();
+    let (a, m, j) = match p[..] {
+        [a, m, j] if a.len() == 4 => (a, m, j),
+        [j, m, a] if a.len() == 4 => (a, m, j),
+        _ => return None,
+    };
+    reelin_core::jours::days_from_ymd(a.parse().ok()?, m.parse().ok()?, j.parse().ok()?)
+}
+
+pub fn jour_texte(j: i64) -> String {
+    let (a, m, j) = reelin_core::jours::ymd(j);
+    format!("{j:02}/{m:02}/{a}")
+}
+
+fn enregistrer(s: &mut Session, c: Commande) -> Result<(), String> {
+    let quoi = format!("Commande {}", c.numero);
+    b::save(s, c, &quoi)
 }
 
 impl SocleApp {
@@ -95,7 +97,7 @@ impl SocleApp {
         let Some(s) = self.session() else {
             return;
         };
-        let jour = aujourdhui();
+        let jour = crate::screens::commun::today();
         let tirage = reelin_core::numerotation::Tirage::de(
             reelin_core::numerotation::Piece::Commande,
             reelin_core::numerotation::MOTIF_COMMANDE,
@@ -126,7 +128,6 @@ impl SocleApp {
     ) -> Result<String, String> {
         let s = self.session().ok_or("Coffre fermé")?;
         let space = b::space(s).ok_or("Pas d'espace Facturation")?;
-        let quand = maintenant();
         let c = Commande {
             id: uuid::Uuid::now_v7().to_string(),
             space: space.r(),
@@ -134,12 +135,11 @@ impl SocleApp {
             projet: Some(projet.r()),
             tva: b::settings(s).vat_rate,
             date: jour,
-            cree: quand,
-            modifie: quand,
+            cree: cleis_core::now() * 1000,
             ..Default::default()
         };
         let id = c.id.clone();
-        ecrire(s, c)?;
+        enregistrer(s, c)?;
         Ok(id)
     }
 
@@ -153,8 +153,19 @@ impl SocleApp {
             return Err("Indiquez d'abord le fournisseur".into());
         }
         c.statut = c.statut.suivant();
-        c.modifie = maintenant();
-        ecrire(s, c)
+        enregistrer(s, c)
+    }
+
+    /// Le bon de commande en PDF, enregistré où la personne le choisit.
+    pub fn reelin_commande_pdf(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let Some(c) = s.billing.orders.iter().find(|c| c.id == id) else {
+            return;
+        };
+        match crate::screens::bill_docs::pdf_commande(s, c) {
+            Ok((nom, pdf)) => self.bill_enregistrer_pdf(nom, pdf, cx),
+            Err(e) => self.toast(e, cx),
+        }
     }
 
     /// Rapproche la commande d'une facture d'achat du même dossier et du même fournisseur, pas
@@ -180,8 +191,7 @@ impl SocleApp {
             .ok_or("Aucune facture d'achat de ce fournisseur dans le dossier")?;
         c.achat = Some(achat.0);
         c.statut = Statut::Facturee;
-        c.modifie = maintenant();
-        ecrire(s, c)?;
+        enregistrer(s, c)?;
         Ok(achat.1)
     }
 }

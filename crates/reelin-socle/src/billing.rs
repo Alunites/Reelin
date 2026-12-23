@@ -3,11 +3,15 @@
 //! in `reelin_core::facturation`; the screens in `screens/billing.rs` and its neighbours.
 
 use crate::app::{Session, SocleApp};
+use crate::commandes::Commande;
 use cleis_core::{ContactId, MemberId, PageId, SpaceId};
 use cleis_store::SpaceInfo;
 use gpui_kit::Context;
 use reelin_core::couts::CoutInterne;
+use reelin_core::electronique::{Envoi, Recue};
 use reelin_core::facturation::*;
+use reelin_core::modeles::ModeleDevis;
+use reelin_core::numerotation::Emission;
 use reelin_core::temps::{self, TempsValide};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -26,7 +30,7 @@ pub struct Billing {
     pub projects: Vec<ProjectBill>,
     pub shared: Vec<Shared>,
     /// Reelin : les commandes fournisseurs (D-38).
-    pub orders: Vec<crate::commandes::Commande>,
+    pub orders: Vec<Commande>,
     /// Reelin : le catalogue des activités (dossiers, codes, coûts, historique ; D-43).
     pub catalogue: Vec<crate::catalogue::Catalogue>,
     /// Reelin : le coût moyen d'une journée interne, dans l'espace des administrateurs (L-12).
@@ -34,7 +38,14 @@ pub struct Billing {
     /// Reelin : le temps validé, par dossier et par personne (L-13).
     pub temps: Vec<TempsValide>,
     /// Reelin : les émissions de factures commencées (D-57, A6).
-    pub emissions: Vec<reelin_core::numerotation::Emission>,
+    pub emissions: Vec<Emission>,
+    /// Reelin : les modèles de devis.
+    pub modeles: Vec<ModeleDevis>,
+    /// Reelin : la transmission électronique des factures, et les factures reçues.
+    pub envois: Vec<Envoi>,
+    pub recues: Vec<Recue>,
+    /// Le tour en cours du suivi de la plateforme (`plateforme.rs`) ; un nouveau arrête l'ancien.
+    pub suivi: u64,
     /// Les émissions en attente ont été reprises depuis l'ouverture.
     pub repris: bool,
     /// Ctrl+Z in the Billing tab: the records as they were before each change.
@@ -65,6 +76,10 @@ pub trait Rec: Serialize + DeserializeOwned + Clone + PartialEq {
     fn key(&self) -> String;
     fn space(&self) -> SpaceId;
     fn touch(&mut self, at: i64);
+    /// Son nom dans le coffre, et la date qui départage deux postes.
+    fn range(key: &str, space: SpaceId, at: i64) -> (String, i64) {
+        (format!("{key}-{space}"), at)
+    }
     fn list(b: &Billing) -> &Vec<Self>;
     fn list_mut(b: &mut Billing) -> &mut Vec<Self>;
 }
@@ -106,8 +121,34 @@ rec!(crate::catalogue::Catalogue, "r.catalog", catalogue, |_r| {
 });
 rec!(CoutInterne, "r.costs", couts, |_r| "main".into());
 rec!(TempsValide, "r.time", temps, |r| r.cle());
+rec!(ModeleDevis, "r.template", modeles, |r| r.id.clone());
+rec!(Envoi, "r.transmission", envois, |r| r.id.clone());
+rec!(Recue, "r.received", recues, |r| r.id.clone());
 
-impl Rec for reelin_core::numerotation::Emission {
+/// Une commande est rangée sous son seul identifiant, datée en millisecondes, depuis D-38.
+impl Rec for Commande {
+    const KIND: &'static str = reelin_core::commandes::SORTE;
+    fn key(&self) -> String {
+        self.id.clone()
+    }
+    fn space(&self) -> SpaceId {
+        self.space.c()
+    }
+    fn touch(&mut self, at: i64) {
+        self.modifie = at * 1000;
+    }
+    fn range(key: &str, _: SpaceId, at: i64) -> (String, i64) {
+        (key.to_owned(), at * 1000)
+    }
+    fn list(b: &Billing) -> &Vec<Self> {
+        &b.orders
+    }
+    fn list_mut(b: &mut Billing) -> &mut Vec<Self> {
+        &mut b.orders
+    }
+}
+
+impl Rec for Emission {
     const KIND: &'static str = "r.emission";
     fn key(&self) -> String {
         self.id.clone()
@@ -127,16 +168,39 @@ impl Rec for reelin_core::numerotation::Emission {
 }
 
 /// Enregistre une émission sans pas d'annulation (elle ne s'annule pas).
-pub fn ecrire_emission(
-    s: &mut Session,
-    e: reelin_core::numerotation::Emission,
-) -> Result<(), String> {
+pub fn ecrire_emission(s: &mut Session, e: Emission) -> Result<(), String> {
     write(s, e)
 }
 
 /// L'émission commencée d'une facture (D-57, A6).
-pub fn emission(s: &Session, facture: DocId) -> Option<&reelin_core::numerotation::Emission> {
-    in_space::<reelin_core::numerotation::Emission>(s, space(s)).find(|e| e.facture == facture)
+pub fn emission(s: &Session, facture: DocId) -> Option<&Emission> {
+    in_space::<Emission>(s, space(s)).find(|e| e.facture == facture)
+}
+
+/// La transmission d'une facture (son identifiant est celui de la facture).
+fn envoi_de<'a>(s: &'a Session, id: &str) -> Option<&'a Envoi> {
+    in_space::<Envoi>(s, space(s)).find(|e| e.id == id)
+}
+pub fn envoi(s: &Session, facture: DocId) -> Option<&Envoi> {
+    envoi_de(s, &facture.to_string())
+}
+pub fn envois(s: &Session) -> Vec<&Envoi> {
+    in_space(s, space(s)).collect()
+}
+pub fn recues(s: &Session) -> Vec<&Recue> {
+    in_space(s, space(s)).collect()
+}
+pub fn recue(s: &Session, id: DocId) -> Option<&Recue> {
+    let id = id.to_string();
+    in_space::<Recue>(s, space(s)).find(|r| r.id == id)
+}
+pub fn modeles(s: &Session) -> Vec<&ModeleDevis> {
+    let mut v: Vec<_> = in_space::<ModeleDevis>(s, space(s)).collect();
+    v.sort_by_cached_key(|m| (cleis_core::text::fold(&m.nom), m.cree));
+    v
+}
+pub fn commandes(s: &Session) -> Vec<&Commande> {
+    in_space(s, space(s)).collect()
 }
 
 fn load<R: Rec>(s: &mut Session) {
@@ -166,8 +230,11 @@ pub fn reload(s: &mut Session) {
     load::<crate::catalogue::Catalogue>(s);
     load::<CoutInterne>(s);
     load::<TempsValide>(s);
-    load::<reelin_core::numerotation::Emission>(s);
-    crate::commandes::charger(s);
+    load::<Emission>(s);
+    load::<Commande>(s);
+    load::<ModeleDevis>(s);
+    load::<Envoi>(s);
+    load::<Recue>(s);
 }
 
 // ------------------------------------------------------------------ scope
@@ -570,13 +637,8 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
     let (key, space) = (r.key(), r.space());
     if R::KIND.starts_with("r.") {
         // Reelin : ses sortes passent par le coffre comme celles de la facturation.
-        s.vault.put_reelin(
-            R::KIND,
-            &format!("{key}-{space}"),
-            space,
-            cleis_core::now(),
-            &r,
-        )
+        let (nom, date) = R::range(&key, space, cleis_core::now());
+        s.vault.put_reelin(R::KIND, &nom, space, date, &r)
     } else {
         s.vault
             .put_bill(R::KIND, &key, space, cleis_core::now(), &r)
@@ -595,7 +657,7 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
 
 fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), String> {
     if R::KIND.starts_with("r.") {
-        s.vault.purge_reelin(R::KIND, &format!("{key}-{space}"))
+        s.vault.purge_reelin(R::KIND, &R::range(key, space, 0).0)
     } else {
         s.vault.purge_bill(R::KIND, key, space)
     }
@@ -708,9 +770,18 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "r.costs" => put_back::<CoutInterne>(s, w),
         "r.time" => put_back::<TempsValide>(s, w),
         // Une émission commencée reste : son numéro est peut-être donné (D-57, A6).
-        "r.emission" => Ok(was::<reelin_core::numerotation::Emission>(
-            s, &w.id, w.space,
-        )),
+        "r.emission" => Ok(was::<Emission>(s, &w.id, w.space)),
+        "r.order" => put_back::<Commande>(s, w),
+        "r.template" => put_back::<ModeleDevis>(s, w),
+        "r.received" => put_back::<Recue>(s, w),
+        // Ce que la plateforme a reçu ne se reprend pas ; un statut noté à la main, si.
+        "r.transmission" => {
+            if envoi_de(s, &w.id).is_some_and(|e| !e.plateforme.is_empty()) {
+                Ok(was::<Envoi>(s, &w.id, w.space))
+            } else {
+                put_back::<Envoi>(s, w)
+            }
+        }
         "contact" => put_back_contact(s, w),
         k => Err(format!("unknown kind {k}")),
     }

@@ -23,6 +23,7 @@ pub mod oidc;
 pub mod opening;
 pub mod org;
 pub mod pages;
+pub mod plateforme;
 pub mod reelin;
 pub mod screens;
 pub mod scroll;

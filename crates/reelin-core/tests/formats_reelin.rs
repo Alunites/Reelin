@@ -8,6 +8,7 @@
 
 use reelin_core::catalogue::{Catalogue, DossierCat, Fiche as FicheCat, OptionPrix, Prix};
 use reelin_core::couts::CoutInterne;
+use reelin_core::electronique as el;
 use reelin_core::export::{Contenu, Modele, Periode};
 use reelin_core::ia::{
     Branchement, Cle, ContactTrouve, Criteres, Depense, Proposition, Recherche, SocieteTrouvee,
@@ -177,6 +178,86 @@ fn facturation(r: &mut String) {
             quand: 18,
             donne: true,
             ecarts: ["devis:2000".to_string()].into(),
+        },
+    );
+    relue(
+        r,
+        "r.template",
+        &reelin_core::modeles::ModeleDevis {
+            id: "m".into(),
+            space,
+            nom: "Clip".into(),
+            lines: vec![Default::default()],
+            objet: "o".into(),
+            introduction: "i".into(),
+            notes: "n".into(),
+            remise: 500,
+            operation: Default::default(),
+            deposit: 30,
+            payment: "p".into(),
+            cree: 1,
+            updated: 2,
+        },
+    );
+    let statut = el::Evenement {
+        statut: el::Statut::REFUSEE,
+        quand: 3,
+        motif: "TVA erronée".into(),
+        origine: el::Origine::Reelin,
+        montant: Some(4),
+        a_transmettre: true,
+    };
+    relue(
+        r,
+        "r.transmission",
+        &el::Envoi {
+            id: u(2).to_string(),
+            space,
+            facture: u(2),
+            plateforme: "P".into(),
+            etape: el::Etape::Confie,
+            flux: "f".into(),
+            empreinte: "e".into(),
+            tentatives: 1,
+            prochain: 5,
+            erreur: "x".into(),
+            historique: vec![statut.clone(), el::Evenement::default()],
+            cree: 1,
+            updated: 2,
+        },
+    );
+    relue(
+        r,
+        "r.received",
+        &el::Recue {
+            id: u(3).to_string(),
+            space,
+            flux: "f".into(),
+            plateforme: "P".into(),
+            lue: el::Lue {
+                numero: "F-1".into(),
+                type_code: "380".into(),
+                date: Some(20_000),
+                echeance: Some(20_030),
+                vendeur: "Fournisseur Exemple".into(),
+                vendeur_siren: "900990003".into(),
+                vendeur_tva: "t".into(),
+                acheteur: "Example Studio".into(),
+                acheteur_siren: "s".into(),
+                commande: "BC-2026-0001".into(),
+                devise: "EUR".into(),
+                ht: 100,
+                tva: 20,
+                ttc: 120,
+                lignes: vec![("Location".into(), 100)],
+                franchise: true,
+            },
+            fichier: Some(("c".into(), "f.pdf".into())),
+            tri: el::Tri::Acceptee,
+            achat: Some(u(4)),
+            historique: vec![statut],
+            cree: 1,
+            updated: 2,
         },
     );
 }

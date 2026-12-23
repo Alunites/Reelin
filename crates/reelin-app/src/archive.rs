@@ -38,16 +38,21 @@ fn reelin<'a, T: Fiche + serde::Serialize + 'a>(
 /// Le justificatif d'un achat, lu et déchiffré : son nom et son contenu (absent s'il n'est pas
 /// encore arrivé).
 pub fn justificatif(s: &Session, p: &Purchase) -> Option<(String, Vec<u8>)> {
-    let (cle, nom) = p.file.clone()?;
+    let (cle, nom) = p.file.as_ref()?;
+    Some((nom.clone(), scelle(s, p.space, cle)?))
+}
+
+/// Un fichier scellé dans l'espace `espace`, ouvert.
+fn scelle(s: &Session, espace: reelin_core::ids::SpaceId, cle: &str) -> Option<Vec<u8>> {
     let id = serde_json::from_str::<cleis_core::PageId>(&format!("\"{cle}\"")).ok()?;
-    let key = s.vault.blob_key(p.space.c()).ok()?;
+    let key = s.vault.blob_key(espace.c()).ok()?;
     let mut octets = vec![];
     let mut n = 0;
     while let Ok(Some((_, scelle))) = s.vault.sealed_blob(id, n) {
         octets.extend(key.open(id, n, &scelle).ok()?);
         n += 1;
     }
-    (!octets.is_empty()).then_some((nom, octets))
+    (!octets.is_empty()).then_some(octets)
 }
 
 /// Toute l'entreprise ouverte, en clair (à chiffrer avant de l'écrire).
@@ -90,16 +95,10 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     fiches(&mut a, &bi.couts);
     fiches(&mut a, &bi.temps);
     fiches(&mut a, &bi.emissions);
-    for o in &bi.orders {
-        if let Ok(v) = serde_json::to_value(o) {
-            a.ajouter(
-                reelin_socle::commandes::SORTE,
-                &o.id,
-                &o.space.to_string(),
-                v,
-            );
-        }
-    }
+    fiches(&mut a, &bi.orders);
+    fiches(&mut a, &bi.modeles);
+    fiches(&mut a, &bi.envois);
+    fiches(&mut a, &bi.recues);
     for p in b::projects(s) {
         a.ajouter(
             "projet",
@@ -114,10 +113,14 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
             }),
         );
     }
-    for p in &bi.purchases {
-        if let (Some((cle, _)), Some((nom, octets))) = (&p.file, justificatif(s, p)) {
+    let joints = (bi.purchases.iter().map(|p| (p.space, &p.file)))
+        .chain(bi.recues.iter().map(|r| (r.space, &r.fichier)));
+    for (espace, fichier) in joints {
+        if let Some((cle, nom)) = fichier
+            && let Some(octets) = scelle(s, espace, cle)
+        {
             a.fichiers.retain(|x| x.cle != *cle);
-            a.fichiers.push(Fichier::de(cle, &nom, &octets));
+            a.fichiers.push(Fichier::de(cle, nom, &octets));
         }
     }
     a

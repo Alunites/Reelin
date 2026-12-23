@@ -542,3 +542,280 @@ fn les_consignes_sont_aux_administrateurs(cx: &mut TestAppContext) {
     app.update(cx, |_, cx| cx.notify());
     assert!(!bouton(cx));
 }
+
+/// Un devis gardé comme modèle remplit un devis neuf ; tout s'annule.
+#[gpui_kit::test]
+fn un_modele_remplit_un_devis(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::billing::View;
+    let (h, app) = ouvrir_sur("dossiers", Some("devis"), cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let vue = |cx: &mut TestAppContext| session(&app, cx, |s| s.billing.ui.view);
+    let View::Quote(id) = vue(cx) else {
+        panic!("pas de devis ouvert");
+    };
+    socle.update(cx, |a, cx| a.bill_modele_depuis(id, cx));
+    cx.run_until_parked();
+    assert!(matches!(vue(cx), View::Modeles));
+    let modele = session(&app, cx, |s| {
+        assert_eq!(b::modeles(s).len(), 1);
+        b::modeles(s)[0].clone()
+    });
+    cliquer(h, format!("mod-devis-{}", modele.id).leak(), cx);
+    let View::Quote(neuf) = vue(cx) else {
+        panic!("le devis ne s'est pas ouvert");
+    };
+    assert_ne!(neuf, id);
+    session(&app, cx, |s| {
+        let q = b::quote(s, neuf).unwrap();
+        assert_eq!(q.lines.len(), modele.lines.len());
+        assert!(q.client.contact.is_none());
+    });
+    socle.update(cx, |a, cx| a.bill_supprimer_modele(&modele.id, cx));
+    assert!(session(&app, cx, |s| b::modeles(s).is_empty()));
+    socle.update(cx, |a, cx| {
+        a.billing_undo(false, cx);
+    });
+    assert_eq!(session(&app, cx, |s| b::modeles(s).len()), 1);
+}
+
+/// Une facture émise que l'on peut confier à la plateforme simulée.
+fn facture_a_confier(
+    app: &Entity<ReelinApp>,
+    cx: &mut TestAppContext,
+) -> reelin_core::facturation::DocId {
+    use reelin_core::electronique as el;
+    use reelin_socle::billing as b;
+    let id = session(app, cx, |s| {
+        b::invoices(s)
+            .into_iter()
+            .find(|i| i.issued() && !i.is_credit() && el::circuit(i) == el::Circuit::Facture)
+            .map(|i| i.id)
+            .expect("une facture à une entreprise française")
+    });
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        a.bill_go(reelin_socle::screens::billing::View::Invoices, cx);
+        a.billing_do(cx, |s| {
+            s.billing.ui.invoice = Some(id);
+            Ok(())
+        });
+    });
+    cx.run_until_parked();
+    id
+}
+
+/// La réponse se perd : Reelin demande d'abord si la facture est arrivée, et ne l'envoie pas une
+/// seconde fois.
+#[gpui_kit::test]
+fn une_coupure_n_envoie_pas_deux_fois(cx: &mut TestAppContext) {
+    use reelin_core::electronique::Etape;
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("dossiers", cx);
+    let id = facture_a_confier(&app, cx);
+    cliquer(h, "el-issue-3", cx);
+    cliquer(h, "el-confier", cx);
+    let envoi = |cx: &mut TestAppContext| session(&app, cx, |s| b::envoi(s, id).cloned().unwrap());
+    let e = envoi(cx);
+    assert_eq!((e.etape, e.tentatives), (Etape::Demande, 1));
+    assert!(!e.erreur.is_empty() && e.flux.is_empty());
+    cliquer(h, "el-reessayer", cx);
+    let e = envoi(cx);
+    assert_eq!((e.etape, e.tentatives), (Etape::Confie, 1));
+    assert!(e.flux.starts_with("essai-") && e.erreur.is_empty());
+    // Confiée une fois, elle ne repart plus.
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| a.bill_confier(id, cx));
+    cx.run_until_parked();
+    assert_eq!(envoi(cx).flux, e.flux);
+}
+
+/// Les statuts arrivent de la plateforme, dans l'ordre et une seule fois.
+#[gpui_kit::test]
+fn les_statuts_se_suivent(cx: &mut TestAppContext) {
+    use reelin_core::electronique::{Envoi, Etape, Statut};
+    use reelin_socle::billing as b;
+    let (_, app) = ouvrir("dossiers", cx);
+    let id = facture_a_confier(&app, cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let il_y_a_une_minute = chrono::Utc::now().timestamp() - 60;
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let mut e = Envoi::nouveau(b::invoice(s, id).unwrap(), "Plateforme simulée", 1);
+            e.etape = Etape::Confie;
+            e.flux = format!("essai-{il_y_a_une_minute}-1");
+            b::write(s, e)
+        });
+        a.bill_suivre(cx);
+    });
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(30));
+    }
+    cx.run_until_parked();
+    session(&app, cx, |s| {
+        let e = b::envoi(s, id).unwrap();
+        let codes: Vec<Statut> = e.historique.iter().map(|x| x.statut).collect();
+        assert_eq!(
+            codes,
+            [
+                Statut::DEPOSEE,
+                Statut::RECUE,
+                Statut::MISE_A_DISPOSITION,
+                Statut::REFUSEE
+            ]
+        );
+        assert_eq!(e.historique[3].motif, "TVA erronée");
+        assert!(e.a_traiter());
+    });
+}
+
+/// Les factures reçues : relevées une fois, acceptées sur leur commande (un seul pas
+/// d'annulation), refusées avec un motif.
+#[gpui_kit::test]
+fn les_factures_recues_se_verifient(cx: &mut TestAppContext) {
+    use reelin_core::commandes::Statut as Etat;
+    use reelin_core::electronique::{Statut, Tri};
+    use reelin_core::facturation::DocId;
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("dossiers", cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let espace = b::invoices(s)[0].space;
+            let projet = b::projects(s)[0].page;
+            let c = reelin_core::commandes::Commande {
+                id: "essai-bc".into(),
+                space: espace,
+                projet: Some(reelin_core::ids::PageId(projet.0)),
+                numero: "BC-2026-0901".into(),
+                fournisseur_nom: "Fournisseur Test".into(),
+                objet: "Tournage".into(),
+                ht: 120_000,
+                tva: 2_000,
+                statut: Etat::Envoyee,
+                ..Default::default()
+            };
+            b::save(s, c, "essai")
+        });
+    });
+    app.update(cx, |a, cx| {
+        a.voir_liste(reelin_socle::screens::billing::View::Recues, cx)
+    });
+    cliquer(h, "recues-relever", cx);
+    let recues = |cx: &mut TestAppContext| session(&app, cx, |s| s.billing.recues.to_vec());
+    let n = recues(cx).len();
+    assert!(n >= 2, "{n}");
+    cliquer(h, "recues-relever", cx);
+    assert_eq!(recues(cx).len(), n);
+
+    let r = recues(cx)
+        .into_iter()
+        .find(|r| r.lue.commande == "BC-2026-0901")
+        .expect("la facture de la commande");
+    assert_eq!((r.lue.ht, r.lue.tva), (120_000, 24_000));
+    let id: DocId = r.id.parse().unwrap();
+    let achats = session(&app, cx, |s| b::purchases(s).len());
+    cliquer(h, format!("recue-{}", r.id).leak(), cx);
+    cliquer(h, "recue-accepter", cx);
+    session(&app, cx, |s| {
+        let r = b::recue(s, id).unwrap();
+        assert_eq!(r.tri, Tri::Acceptee);
+        let achat = b::purchase(s, r.achat.unwrap()).unwrap();
+        assert_eq!((achat.excl, achat.vat), (120_000, 24_000));
+        assert!(achat.project.is_some() && achat.file.is_some());
+        let c = &s.billing.orders[0];
+        assert_eq!((c.statut, c.achat), (Etat::Facturee, r.achat));
+    });
+    socle.update(cx, |a, cx| {
+        a.billing_undo(false, cx);
+    });
+    session(&app, cx, |s| {
+        assert_eq!(b::recue(s, id).unwrap().tri, Tri::AVerifier);
+        assert_eq!(b::purchases(s).len(), achats);
+        assert_eq!(s.billing.orders[0].statut, Etat::Envoyee);
+    });
+
+    cliquer(h, "recue-refuser", cx);
+    cliquer(h, "bpick-0", cx);
+    cx.run_until_parked();
+    session(&app, cx, |s| {
+        let r = b::recue(s, id).unwrap();
+        assert_eq!(r.tri, Tri::Refusee);
+        let e = r.historique.last().unwrap();
+        assert_eq!((e.statut, e.a_transmettre), (Statut::REFUSEE, false));
+        assert_eq!(e.motif, "TVA erronée");
+    });
+    socle.update(cx, |a, cx| {
+        a.billing_undo(true, cx);
+    });
+    assert_eq!(
+        session(&app, cx, |s| b::recue(s, id).unwrap().tri),
+        Tri::Refusee
+    );
+}
+
+/// Le bon de commande : refusé tant qu'il manque l'essentiel, sans IBAN ni XML de facture.
+#[gpui_kit::test]
+fn le_bon_de_commande_s_imprime(cx: &mut TestAppContext) {
+    use reelin_core::commandes::Commande;
+    use reelin_socle::screens::bill_docs::pdf_commande;
+    let (_, app) = ouvrir("dossiers", cx);
+    session(&app, cx, |s| {
+        let mut c = Commande {
+            id: "essai-bc".into(),
+            numero: "BC-2026-0901".into(),
+            objet: "Tournage, deux jours".into(),
+            date: 20_810,
+            livraison: Some(20_840),
+            ht: 120_000,
+            tva: 2_000,
+            ..Default::default()
+        };
+        assert!(pdf_commande(s, &c).unwrap_err().contains("fournisseur"));
+        c.fournisseur_nom = "Fournisseur Test".into();
+        let (nom, pdf) = pdf_commande(s, &c).unwrap();
+        assert_eq!(nom, "BC-2026-0901.pdf");
+        assert!(pdf.starts_with(b"%PDF"));
+        assert!(reelin_socle::bill_pdf::factur_x_of(&pdf).is_none());
+        if let Some(ou) = std::env::var_os("REELIN_VOIR") {
+            std::fs::write(ou, &pdf).unwrap();
+        }
+    });
+}
+
+/// Dans une vraie organisation, aucune plateforme n'est reliée : rien ne se confie, et le statut
+/// lu dans Sage se note à la main, puis s'annule.
+#[gpui_kit::test]
+fn sans_plateforme_le_statut_se_note(cx: &mut TestAppContext) {
+    use reelin_core::electronique::{Origine, Statut};
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("dossiers", cx);
+    let id = facture_a_confier(&app, cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        a.session().unwrap().essai = false;
+        cx.notify();
+    });
+    cx.update_window(h, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("el-confier").is_none());
+    })
+    .unwrap();
+    socle.update(cx, |a, cx| a.bill_confier(id, cx));
+    assert!(session(&app, cx, |s| b::envoi(s, id).is_none()));
+    cliquer(h, "el-noter", cx);
+    cliquer(h, "bpick-0", cx);
+    session(&app, cx, |s| {
+        let e = b::envoi(s, id).unwrap();
+        assert!(e.plateforme.is_empty());
+        let x = &e.historique[0];
+        assert_eq!((x.statut, x.origine), (Statut::DEPOSEE, Origine::Main));
+        assert!(!x.a_transmettre);
+    });
+    socle.update(cx, |a, cx| {
+        a.billing_undo(false, cx);
+    });
+    assert!(session(&app, cx, |s| b::envoi(s, id).is_none()));
+}

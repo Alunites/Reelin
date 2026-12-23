@@ -12,6 +12,7 @@
 //! différence ; jamais pour faire passer un essai) :
 //! `REELIN_FIGER=1 cargo test -p reelin-core --test caracterisation_facturation`.
 
+use reelin_core::electronique::lire_cii;
 use std::fmt::Write as _;
 use uuid::Uuid;
 
@@ -1010,12 +1011,12 @@ fn factur_x(r: &mut String) {
         ..Default::default()
     };
     let avoir = facture(15, InvoiceKind::Credit(u(13)), credit_lines(&acompte));
-    let cas: Vec<(&str, &Invoice, &Settings, bool)> = vec![
-        ("complète", &complete, &s, false),
-        ("acompte", &acompte, &s, false),
-        ("solde particulier", &solde, &franchise, false),
-        ("avoir", &avoir, &s, false),
-        ("avoir d'acompte", &avoir, &s, true),
+    let cas: Vec<(&str, &Invoice, &Settings, Option<&Invoice>)> = vec![
+        ("complète", &complete, &s, None),
+        ("acompte", &acompte, &s, None),
+        ("solde particulier", &solde, &franchise, None),
+        ("avoir", &avoir, &s, Some(&complete)),
+        ("avoir d'acompte", &avoir, &s, Some(&acompte)),
     ];
     for (nom, inv, reg, depot) in cas {
         writeln!(
@@ -1031,14 +1032,14 @@ fn factur_x(r: &mut String) {
         }
         let x = cii_xml(&sans_ids_inv, reg, depot);
         writeln!(r, "{x}").unwrap();
-        match purchase_from_cii(&x) {
-            Some(p) => writeln!(
+        match lire_cii(&x).map(|l| l.achat(doc_id())) {
+            Ok(p) => writeln!(
                 r,
                 "relu: numéro {:?} fournisseur {:?} date {} HT {} TVA {} mention {:?} description {:?}",
                 p.number, p.supplier_name, p.date, p.excl, p.vat, p.mention, p.description
             )
             .unwrap(),
-            None => writeln!(r, "relu: rien").unwrap(),
+            Err(_) => writeln!(r, "relu: rien").unwrap(),
         }
     }
     writeln!(r, "## Lecture de XML reçus").unwrap();
@@ -1056,7 +1057,7 @@ fn factur_x(r: &mut String) {
         writeln!(
             r,
             "{nom}: {:?}",
-            purchase_from_cii(xml).map(|p| (
+            lire_cii(xml).map(|l| l.achat(doc_id())).map(|p| (
                 p.number,
                 p.supplier_name,
                 p.date,

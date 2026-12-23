@@ -634,11 +634,14 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<
                     t,
                     Some("file"),
                     "Modèles de devis",
-                    None,
-                    false,
+                    Some(b::modeles(s).len()),
+                    v == View::Modeles,
                 )
-                .opacity(0.5)
-                .tooltip(tip("Prévu : maquette à valider")),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.bill_focus(window, cx);
+                    this.bill_go(View::Modeles, cx)
+                }))
+                .test_support(),
             )
             .child(
                 side_item(

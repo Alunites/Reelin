@@ -38,6 +38,10 @@ pub enum View {
     Orders,
     /// Reelin (D-75) : importer et exporter le catalogue, sous-page du catalogue.
     CatEchange,
+    /// Reelin : les modèles de devis, sous-page du catalogue.
+    Modeles,
+    /// Reelin : les factures reçues, à vérifier avant d'être des achats.
+    Recues,
 }
 
 impl Default for View {
@@ -186,6 +190,13 @@ pub enum Field {
     ProjectLead(PageId),
     NewInvoice(PageId),
     InvoiceClient(DocId),
+    /// Reelin : le modèle dont part un devis vide.
+    ModeleDevis(DocId),
+    /// Reelin, facture électronique (`bill_electronique.rs`).
+    StatutElectronique(DocId),
+    RecueCommande(DocId),
+    RecueDossier(DocId),
+    RefusRecue(DocId),
     Group,
     Filter,
 }
@@ -220,6 +231,9 @@ pub enum Dialog {
     Delete(DocId),
     /// The bank details (70h: shown masked, changed here).
     Bank,
+    /// Reelin : le motif d'un statut électronique, d'un refus.
+    StatutElectronique(DocId, reelin_core::electronique::Statut),
+    RefusRecue(DocId),
 }
 
 /// A box typed in: its text, and the value it was last filled with.
@@ -328,6 +342,13 @@ pub struct BillingUi {
     /// The invoice and the purchase shown beside their lists.
     pub invoice: Option<DocId>,
     pub purchase: Option<DocId>,
+    /// Reelin : la facture reçue ouverte ; la commande et le dossier choisis avant d'accepter
+    /// (`None` : aucun ; absent : ce que Reelin propose).
+    pub recue: Option<DocId>,
+    pub recue_commande: HashMap<DocId, Option<String>>,
+    pub recue_dossier: HashMap<DocId, Option<PageId>>,
+    /// Reelin, bac à sable : ce que la plateforme simulée répondra.
+    pub issue: crate::plateforme::Issue,
     /// The quote shown as it prints, alone (Aperçu).
     pub preview: bool,
     /// Reelin (maquette « EditeurDevis », 18/12/2026) : le devis et sa page côte à côte ;
@@ -566,6 +587,10 @@ impl SocleApp {
         self.load_pages();
         // Émissions de factures restées en attente (D-57, A6).
         self.bill_reprendre_emissions(cx);
+        // Envois et statuts de la plateforme : le suivi dort quand il n'a rien à faire.
+        if self.session().is_some_and(|s| s.billing.suivi == 0) {
+            self.bill_suivre(cx);
+        }
         if let Some(s) = self.session() {
             s.tab = Tab::Billing;
             let ui = &mut s.billing.ui;
@@ -652,6 +677,7 @@ impl SocleApp {
             ["p", id, f] => commit_purchase(s, id, f, &v),
             ["c", id, f] => commit_contact(s, id, f, &v),
             ["bc", id, f] => crate::commandes::commit(s, id, f, &v),
+            ["mod", id, "nom"] => super::bill_modeles::commit(s, id, &v),
             // Liste et fiche de l'activité : des cases distinctes pour le même champ.
             ["cat" | "catf", id, f] => crate::catalogue::commit(s, id, f, &v),
             ["catd", id, "nom"] => crate::catalogue::commit_dossier(s, id, &v),
@@ -719,6 +745,7 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
         "payment_days" => st.payment_days = v.parse().map_err(|_| tr("Not a number").to_owned())?,
         "payment_terms" => st.payment_terms = v,
         "penalties" => st.penalties = v,
+        "escompte" => st.escompte = v,
         "hours_a_day" => {
             st.hours_a_day = v
                 .parse::<u32>()
@@ -1561,6 +1588,11 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
             ));
             v
         }
+        Field::ModeleDevis(_)
+        | Field::StatutElectronique(_)
+        | Field::RecueCommande(_)
+        | Field::RecueDossier(_)
+        | Field::RefusRecue(_) => super::bill_electronique::options(s, f),
         Field::Group => [
             ("", "None"),
             ("client", "Client"),
@@ -1591,7 +1623,9 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
 
 /// The menu of a list, under its button.
 pub fn pick_menu(s: &Session, f: Field, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
+    // En place (et non `absolute`) : sa hauteur compte, il s'ouvre vers le haut en bas de fenêtre.
     let mut m = menu_box(t)
+        .relative()
         .id("bill-pick")
         .min_w(px(220.))
         .max_h(px(360.))
@@ -1757,6 +1791,14 @@ impl SocleApp {
                 }
                 r.map(|_| ())
             }
+            Field::ModeleDevis(_)
+            | Field::StatutElectronique(_)
+            | Field::RecueCommande(_)
+            | Field::RecueDossier(_)
+            | Field::RefusRecue(_) => {
+                self.bill_choisir_electronique(f, &k, cx);
+                return;
+            }
             Field::Group => {
                 s.billing.ui.group = match k.as_str() {
                     "client" => Some("client"),
@@ -1800,6 +1842,8 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             View::Costs => super::bill_couts::page(s, t, cx).into_any_element(),
             View::CatEchange => super::bill_cat_echange::page(s, t, cx).into_any_element(),
             View::Orders => super::bill_projects::commandes_en_cours(s, t, cx).into_any_element(),
+            View::Modeles => super::bill_modeles::page(s, t, cx).into_any_element(),
+            View::Recues => super::bill_electronique::recues(s, t, cx).into_any_element(),
         }
     };
     let crumb = crumb(s);
@@ -1905,6 +1949,8 @@ fn view_icon(v: View) -> &'static str {
         View::Costs => "pie",
         View::Orders => "cart",
         View::CatEchange => "upload",
+        View::Modeles => "file",
+        View::Recues => "inbox",
     }
 }
 
@@ -1947,6 +1993,8 @@ fn crumb(s: &Session) -> String {
         View::Rates => format!("{} › Catalogue", tr("Billing")),
         View::Costs => format!("{} › Coûts et marges", tr("Billing")),
         View::CatEchange => format!("{} › Importer, exporter", tr("Billing")),
+        View::Modeles => format!("{} › Modèles de devis", tr("Billing")),
+        View::Recues => "Factures reçues".to_owned(),
     }
 }
 
@@ -1956,7 +2004,10 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
     use super::contacts::side_item;
     let v = s.billing.ui.view;
     // Navigation B (D-44) : le catalogue et ses réglages ont leur propre colonne.
-    if matches!(v, View::Rates | View::Costs | View::CatEchange) {
+    if matches!(
+        v,
+        View::Rates | View::Costs | View::CatEchange | View::Modeles
+    ) {
         return super::bill_catalogue::sidebar(s, t, cx);
     }
     let liste = s.billing.ui.liste;
@@ -2207,6 +2258,18 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         None,
         cx,
     ));
+    let recues = super::bill_electronique::a_verifier(s);
+    fourn = fourn.child(item(
+        "bill-recues",
+        "inbox",
+        "Factures reçues",
+        Some(recues),
+        v == View::Recues,
+        View::Recues,
+        Liste::Tout,
+        None,
+        cx,
+    ));
     fourn = fourn.child(item(
         "bill-purchases",
         "cart",
@@ -2370,6 +2433,14 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         );
         let detail_fourn = [
             (
+                recues,
+                pluriel(
+                    recues,
+                    "facture reçue à vérifier",
+                    "factures reçues à vérifier",
+                ),
+            ),
+            (
                 a_payer,
                 pluriel(a_payer, "facture à payer", "factures à payer"),
             ),
@@ -2385,6 +2456,8 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         .join(" · ");
         let pastille_fourn = if a_payer > 0 {
             Some((format!("{a_payer} à payer"), false))
+        } else if recues > 0 {
+            Some((format!("{recues} à vérifier"), false))
         } else if a_valider > 0 {
             Some((format!("{a_valider} à valider"), false))
         } else {
@@ -2918,6 +2991,28 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                 true,
             )
         }
+        Dialog::StatutElectronique(id, statut) => (
+            format!("{} · {}", b::invoice(s, id)?.number, statut.libelle()),
+            div().child(field(
+                t,
+                "Motif",
+                field_box(s, "dlg.motif", "", "Ce que dit le client", t, false),
+            )),
+            "Noter",
+            "bill-dlg-ok",
+            statut.echec(),
+        ),
+        Dialog::RefusRecue(id) => (
+            format!("Refuser {}", b::recue(s, id)?.lue.numero),
+            div().child(field(
+                t,
+                "Motif",
+                field_box(s, "dlg.motif", "", "Transmis au fournisseur", t, false),
+            )),
+            "Refuser",
+            "bill-dlg-ok",
+            true,
+        ),
         Dialog::Bank => {
             let st = b::settings(s);
             (
@@ -3035,6 +3130,19 @@ impl SocleApp {
             Dialog::State(id, st) => {
                 let note = text("dlg.note", s, cx);
                 super::bill_docs::set_state(s, id, st, note)
+            }
+            Dialog::StatutElectronique(..) | Dialog::RefusRecue(_) => {
+                let motif = text("dlg.motif", s, cx);
+                s.billing.ui.dialog = None;
+                s.billing.ui.boxes.map.remove("dlg.motif");
+                match d {
+                    Dialog::StatutElectronique(id, statut) => {
+                        self.bill_noter_statut(id, statut, motif, cx)
+                    }
+                    Dialog::RefusRecue(id) => self.bill_refuser_recue(id, motif, cx),
+                    _ => {}
+                }
+                return;
             }
             Dialog::Delete(id) => super::bill_docs::delete_doc(s, id),
             Dialog::Bank => {

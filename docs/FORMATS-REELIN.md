@@ -38,6 +38,9 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.export` | `reelin_core::export::Modele` | Reelin | Modèle d'export de la facturation : contenu, colonnes, états, marques, période, format |
 | `r.order` | `reelin_core::commandes::Commande` | Facturation | Commande fournisseur (BC-AAAA-NNNN), étapes, rapprochement |
 | `r.emission` | `reelin_core::numerotation::Emission` | Facturation | Émission d'une facture commencée : compteur, plancher, jour, clé de reprise, numéro reçu, orphelins |
+| `r.template` | `reelin_core::modeles::ModeleDevis` | Facturation | Modèle de devis : lignes, objet, introduction, notes, remise, acompte et paiement ; aucun client |
+| `r.transmission` | `reelin_core::electronique::Envoi` | Facturation | Transmission d'une facture (une par facture, sous son identifiant) : plateforme (vide : suivi noté à la main), étape, flux, empreinte du fichier, essais, historique des statuts (codes 200 à 213) |
+| `r.received` | `reelin_core::electronique::Recue` | Facturation | Facture reçue : ce que dit son XML, fichier d'origine scellé, tri, achat qu'elle est devenue, historique. Identifiant tiré du flux (ou du fichier) : relevée par deux postes, elle reste une |
 
 
 ## Archive d'une entreprise (export complet)
@@ -54,6 +57,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **23/12/2026, modèles et facture électronique** : nouvelles sortes `r.template`, `r.transmission` et `r.received`. `escompte` sur `bset` (mention d'escompte), écrit seulement quand il est rempli. Aucune autre fiche ne change.
 - **23/12/2026, nuit** : marges, temps et exports. Nouvelles sortes `r.time` et `r.export`. `r.costs` ne garde plus qu'un coût moyen d'une journée (aucune donnée de salaire) ; les anciennes fiches de coûts par personne ne sont plus lues. Sur `r.catalog` : `part_defaut`, `remise_max`, `part` d'un dossier, `plancher`, `plafond` et `options` d'une activité. Sur le devis : `estimation` (objectif de coût, figé à l'envoi, corrections datées) et `accord` ; sur une ligne : `variante`. Tous écrits seulement quand ils servent.
 - **23/12/2026, soir** : prospection assistée. Nouvelles sortes `r.goal`, `r.member`, `r.rights`, `r.rules`, `r.key`, `r.usage`, `r.search` ; `objectif` sur `r.lead` et `envoi` sur `r.activity`, écrits seulement quand ils servent.
 - **23/12/2026** : import de tableaux. Nouvelles sortes `r.import` et `r.mapping` ; `lot` sur `r.company`, `r.person`, `r.lead` ; `cible` sur `r.company` ; `priorite` et `a_verifier` sur `r.lead`. Tous écrits seulement quand ils servent : les fiches d'avant restent identiques.
