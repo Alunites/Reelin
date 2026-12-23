@@ -12,34 +12,6 @@ use reelin_core::rules::date_courte;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM, W_STRONG};
 
-fn champ(t: &Tokens, label: &str, el: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(
-            div()
-                .flex_none()
-                .w(px(120.))
-                .text_size(TEXT_SM)
-                .text_color(t.text_muted)
-                .child(label.to_owned()),
-        )
-        .child(div().flex_1().min_w_0().child(el))
-}
-
-fn bloc(t: &Tokens) -> Div {
-    div()
-        .p(px(16.))
-        .rounded(RADIUS_LG)
-        .border_1()
-        .border_color(t.line)
-        .bg(t.surface)
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-}
-
 pub fn centre(
     app: &mut ReelinApp,
     t: &Tokens,
@@ -57,11 +29,13 @@ pub fn centre(
     let m = app.base.marques.get(&l.marque).cloned().unwrap_or_default();
     let societe = app.base.nom_societe(p.societe.as_deref());
     let opposee = p.opposee.is_some();
-    let limite = if l.statut == Statut::AInviter {
-        300
+    // Compte gratuit : l'invitation part sans note, le message préparé sert après l'acceptation.
+    let sans_note = app.base.longueur_max(&l) == 0;
+    let limite = if sans_note {
+        app.base.regles.message_max
     } else {
-        500
-    };
+        app.base.longueur_max(&l)
+    } as usize;
     let message = app
         .message
         .as_ref()
@@ -193,7 +167,7 @@ pub fn centre(
         }));
     }
 
-    let mut a_faire = bloc(t).child(
+    let mut a_faire = kit::bloc(t).child(
         div()
             .flex()
             .items_center()
@@ -224,8 +198,8 @@ pub fn centre(
             ));
         }
         a_faire = a_faire
-            .child(champ(t, "Action", Input::new(&f.action)))
-            .child(champ(
+            .child(kit::champ(t, "Action", Input::new(&f.action)))
+            .child(kit::champ(
                 t,
                 "Échéance",
                 div()
@@ -235,7 +209,7 @@ pub fn centre(
                     .child(div().w(px(120.)).child(Input::new(&f.echeance)))
                     .child(reports),
             ))
-            .child(champ(
+            .child(kit::champ(
                 t,
                 "Responsable",
                 kit::faint(t, l.responsable.clone()),
@@ -244,13 +218,19 @@ pub fn centre(
                 div()
                     .id("envoi")
                     .tooltip(ui::tip("Compte utilisé pour l'envoi (LinkedIn ou autre)"))
-                    .child(champ(t, "Compte d'envoi", kit::faint(t, l.envoi.clone()))),
+                    .child(kit::champ(
+                        t,
+                        "Compte d'envoi",
+                        kit::faint(t, l.envoi.clone()),
+                    )),
             );
     }
 
-    let mut msg = bloc(t).child(kit::label(
+    let mut msg = kit::bloc(t).child(kit::label(
         t,
-        if l.statut == Statut::AInviter {
+        if sans_note {
+            "Message, à envoyer après l'acceptation"
+        } else if l.statut == Statut::AInviter {
             "Note d'invitation"
         } else {
             "Message"
@@ -261,6 +241,7 @@ pub fn centre(
         let pid = piste.to_owned();
         msg = msg
             .child(Textarea::new(&st))
+            .children(ecrire_ia(app, t, &l, cx))
             .child(
                 div()
                     .flex()
@@ -287,11 +268,11 @@ pub fn centre(
                     .flex()
                     .gap(px(8.))
                     .child(clic(
-                        crate::app::bouton("copier", t, BtnKind::Primary, "Copier et ouvrir le profil"),
+                        crate::app::bouton("copier", t, BtnKind::Primary, if sans_note { "Ouvrir le profil" } else { "Copier et ouvrir le profil" }),
                         cx,
                         move |this, _, cx| {
                             this.garder_message(cx);
-                            if let Some((_, st)) = &this.message {
+                            if !sans_note && let Some((_, st)) = &this.message {
                                 let texte = st.read(cx).value().to_string();
                                 cx.write_to_clipboard(ClipboardItem::new_string(texte));
                             }
@@ -307,46 +288,28 @@ pub fn centre(
                         clic(
                             crate::app::bouton("envoye", t, BtnKind::Default, "Marquer envoyé"),
                             cx,
-                            move |this, window, cx| {
+                            move |this, _, cx| {
                                 this.garder_message(cx);
-                                let Some(l) = this.base.pistes.get(&pid).cloned() else { return };
-                                let suivant = match l.statut {
-                                    Statut::AInviter => Statut::Invitee,
-                                    Statut::Connectee => Statut::EnDiscussion,
-                                    s => s,
-                                };
-                                let quand = maintenant();
-                                let mut r = this.base.noter_echange(
-                                    &pid,
-                                    &format!("{} envoyé par {}", l.action, l.envoi),
-                                    quand,
-                                );
-                                if r.is_ok() && suivant != l.statut {
-                                    r = this.base.changer_statut(&pid, suivant, quand);
+                                let jour = this.aujourdhui.clone();
+                                match this.base.marquer_envoyee(&pid, &jour, maintenant()) {
+                                    Ok(m) => this.toast = Some(m),
+                                    Err(e) => this.toast = Some(e.to_string()),
                                 }
-                                if r.is_ok()
-                                    && let Some(f) = &this.fiche
-                                {
-                                    f.action.update(cx, |s, cx| s.set_value("Relancer", window, cx));
-                                }
-                                this.apres(r, cx);
-                                this.reporter(7, window, cx);
-                                this.toast = Some("Noté, relance dans 7 jours".into());
                             },
                         )
-                        .tooltip(ui::tip("Note l'envoi dans le suivi et prévoit la relance dans 7 jours")),
+                        .tooltip(ui::tip("Note l'envoi dans le suivi et prévoit la suite ; une seule relance")),
                     ),
             );
     }
 
-    let mut coord = bloc(t).child(kit::label(t, "Coordonnées"));
+    let mut coord = kit::bloc(t).child(kit::label(t, "Coordonnées"));
     if let Some(f) = &app.fiche {
         coord = coord
-            .child(champ(t, "Poste", Input::new(&f.poste)))
-            .child(champ(t, "Société", kit::faint(t, societe.clone())))
-            .child(champ(t, "E-mail", Input::new(&f.email)))
-            .child(champ(t, "Téléphone", Input::new(&f.telephone)))
-            .child(champ(t, "LinkedIn", Input::new(&f.linkedin)));
+            .child(kit::champ(t, "Poste", Input::new(&f.poste)))
+            .child(kit::champ(t, "Société", kit::faint(t, societe.clone())))
+            .child(kit::champ(t, "E-mail", Input::new(&f.email)))
+            .child(kit::champ(t, "Téléphone", Input::new(&f.telephone)))
+            .child(kit::champ(t, "LinkedIn", Input::new(&f.linkedin)));
     }
     let personne = l.personne.clone();
     if !opposee {
@@ -403,7 +366,7 @@ pub fn centre(
                     ),
             );
     }
-    let suivi = bloc(t)
+    let suivi = kit::bloc(t)
         .child(kit::label(t, "Suivi"))
         .child(
             div()
@@ -446,4 +409,51 @@ pub fn centre(
                 )
                 .child(div().w(px(380.)).flex_none().flex().flex_col().child(suivi)),
         )
+}
+
+/// Un message proposé par l'IA, à relire ; son prix sur le bouton.
+fn ecrire_ia(
+    app: &ReelinApp,
+    t: &Tokens,
+    l: &reelin_core::Piste,
+    cx: &mut Context<ReelinApp>,
+) -> Option<Div> {
+    use reelin_core::ia::Tache;
+    if !app.base.droits.chercher(app.base.qui()) {
+        return None;
+    }
+    // Nos échanges ne partent que si la même IA a aussi le droit de les lire.
+    let ecrit = app.base.ias_pour(Tache::Ecrire).first()?.id.clone();
+    let lit = app
+        .base
+        .ias_pour(Tache::LireEchanges)
+        .iter()
+        .any(|b| b.id == ecrit);
+    let demande = app.base.demande_message(&l.id, lit).ok()?;
+    let prix = app.prix(&demande)?;
+    let suite = crate::ia::Suite::Message(l.id.clone(), l.message.clone());
+    let texte = if app.ia.attend(&suite) {
+        "L'IA écrit…".to_owned()
+    } else if l.message.trim().is_empty() {
+        format!("Proposer un message · {prix}")
+    } else {
+        format!("Autre angle · {prix}")
+    };
+    let id = l.id.clone();
+    Some(div().flex().child(clic(
+        ui::button("msg-ia", t, BtnKind::Ghost, true).child(texte),
+        cx,
+        move |this, _, cx| {
+            this.garder_message(cx);
+            // Ce qui vient d'être tapé fait partie de la demande.
+            let (Ok(d), Some(l)) = (
+                this.base.demande_message(&id, lit),
+                this.base.pistes.get(&id),
+            ) else {
+                return;
+            };
+            let suite = crate::ia::Suite::Message(id.clone(), l.message.clone());
+            this.demander(&d, suite, cx);
+        },
+    )))
 }

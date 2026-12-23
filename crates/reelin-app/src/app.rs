@@ -113,6 +113,13 @@ pub enum FiltreJour {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FiltrePistes {
+    /// Ses objectifs et ce qu'il y a à faire aujourd'hui.
+    MonTableau,
+    /// Les recherches de l'IA.
+    Trouver,
+    Equipe,
+    /// Les ajouts d'une IA (un lot), à vérifier.
+    Ajouts(String),
     Toutes,
     Miennes,
     Marque(String),
@@ -127,12 +134,41 @@ pub enum FiltrePistes {
 /// La fiche d'une piste ouverte au centre : ce qui se modifie en place.
 pub struct Fiche {
     pub piste: String,
+    /// Ce que ses cases montraient à l'ouverture : seul ce que la personne a changé est écrit.
+    lu: Lu,
+    _subs: Vec<Subscription>,
     pub action: Entity<InputState>,
     pub echeance: Entity<InputState>,
     pub poste: Entity<InputState>,
     pub email: Entity<InputState>,
     pub telephone: Entity<InputState>,
     pub linkedin: Entity<InputState>,
+}
+
+/// Les cases d'une fiche, telles que le coffre les donne.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Lu {
+    message: String,
+    action: String,
+    echeance: String,
+    poste: String,
+    email: String,
+    telephone: String,
+    linkedin: String,
+}
+
+impl Lu {
+    fn de(l: &reelin_core::Piste, p: &reelin_core::Personne) -> Self {
+        Lu {
+            message: l.message.clone(),
+            action: l.action.clone(),
+            echeance: l.echeance.as_deref().map(date_fr).unwrap_or_default(),
+            poste: p.poste.clone(),
+            email: p.email.clone(),
+            telephone: p.telephone.clone(),
+            linkedin: p.linkedin.clone(),
+        }
+    }
 }
 
 /// `AAAA-MM-JJ` → `JJ/MM/AAAA`.
@@ -205,6 +241,8 @@ pub enum Dialogue {
         piste: Option<String>,
         erreur: Option<String>,
     },
+    /// Un objectif, fixé ou ajusté, ou les critères d'une recherche.
+    Objectif(Box<crate::screens::objectifs::ObjectifUi>),
     /// Un fichier ou un bloc collé, relu avant d'entrer.
     Import(Box<crate::screens::importer::ImportUi>),
     Reglages {
@@ -262,6 +300,15 @@ pub struct ReelinApp {
     /// Les champs modifiables de la fiche ouverte au centre.
     pub fiche: Option<Fiche>,
     pub note: Entity<InputState>,
+    /// Les demandes faites aux IA, et les recherches montrées (L-17).
+    pub ia: crate::ia::Etat,
+    pub trouver: crate::screens::trouver::Etat,
+    /// Ce que l'application d'IA de la personne vient d'ajouter (un lot), et sa porte.
+    pub ajouts_ia: Option<String>,
+    pub pont: Option<crate::pont::Pont>,
+    /// Réglages › Consignes et règles, et une IA en cours de réglage.
+    pub regles_ui: Option<crate::screens::reglages_ia::ReglesUi>,
+    pub ia_ui: Option<crate::screens::reglages_ia::IaUi>,
     // Dossiers
     pub dialogue: Option<Dialogue>,
     pub toast: Option<String>,
@@ -414,13 +461,19 @@ impl ReelinApp {
             aujourdhui,
             annee,
             filtre_jour: FiltreJour::Tout,
-            filtre_pistes: FiltrePistes::Toutes,
+            filtre_pistes: FiltrePistes::MonTableau,
             colonnes: true,
             piste: None,
             recherche,
             message: None,
             fiche: None,
             note,
+            ia: Default::default(),
+            trouver: Default::default(),
+            ajouts_ia: None,
+            pont: None,
+            regles_ui: None,
+            ia_ui: None,
             dialogue: None,
             toast: None,
             erreur_store,
@@ -452,6 +505,12 @@ impl ReelinApp {
         // Captures : une fiche ouverte d'office.
         match app.onglet {
             Onglet::Prospection | Onglet::Journee => {
+                app.filtre_pistes = match o.menu.as_deref() {
+                    Some("trouver") => FiltrePistes::Trouver,
+                    Some("equipe") => FiltrePistes::Equipe,
+                    Some("pistes") => FiltrePistes::Toutes,
+                    _ => FiltrePistes::MonTableau,
+                };
                 let premiere = app
                     .base
                     .pistes
@@ -463,11 +522,6 @@ impl ReelinApp {
                 if let Some(p) = o.selection.clone().or(premiere.filter(|_| fiche)) {
                     app.ouvrir_piste(&p, window, cx);
                 }
-                if app.onglet == Onglet::Prospection
-                    && let Some(m) = app.base.marques.values().find(|m| m.nom == "espècehumaine")
-                {
-                    app.filtre_pistes = FiltrePistes::Marque(m.id.clone());
-                }
             }
             _ => {}
         }
@@ -475,6 +529,11 @@ impl ReelinApp {
             Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
             Some("coller") => app.dialogue_import(window, cx),
             Some("reglages") => app.dialogue_reglages(window, cx),
+            Some("objectif") => app.dialogue_objectif(window, cx),
+            Some("regles") => {
+                app.ouvrir_page_reglages(crate::screens::reglages::REGLES, window, cx)
+            }
+            Some("ia") => app.ouvrir_page_reglages(crate::screens::reglages::IA, window, cx),
             Some("entreprises") => {
                 app.ouvrir_page_reglages(crate::screens::reglages::ORGANISATIONS, window, cx)
             }
@@ -1283,6 +1342,7 @@ impl ReelinApp {
             Ok(()) => {
                 self.base = base;
                 self.erreur_store = None;
+                self.reprendre_pont(cx);
             }
             Err(e) => self.erreur_store = Some(format!("Coffre : {e}")),
         }
@@ -1412,104 +1472,149 @@ impl ReelinApp {
     }
 
     pub fn ouvrir_piste(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lu) = self.lire_fiche(id) else {
+            return;
+        };
         self.piste = Some(id.to_owned());
-        let l = self.base.pistes.get(id).cloned().unwrap_or_default();
+        let st = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(6, 14)
+                .default_value(lu.message.clone())
+        });
+        self.message = Some((id.to_owned(), st));
+        let mut subs = vec![];
+        let mut champ = |v: &str, ph: &'static str| {
+            let e = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(ph)
+                    .default_value(v.to_owned())
+            });
+            subs.push(
+                cx.subscribe_in(&e, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        this.garder_message(cx);
+                    }
+                }),
+            );
+            e
+        };
+        self.fiche = Some(Fiche {
+            piste: id.to_owned(),
+            action: champ(&lu.action, "Prochaine action"),
+            echeance: champ(&lu.echeance, "JJ/MM"),
+            poste: champ(&lu.poste, "Poste"),
+            email: champ(&lu.email, "E-mail"),
+            telephone: champ(&lu.telephone, "Téléphone"),
+            linkedin: champ(&lu.linkedin, "Profil LinkedIn"),
+            lu,
+            _subs: subs,
+        });
+    }
+
+    fn lire_fiche(&self, id: &str) -> Option<Lu> {
+        let l = self.base.pistes.get(id)?;
         let p = self
             .base
             .personnes
             .get(&l.personne)
             .cloned()
             .unwrap_or_default();
-        let st = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(6, 14)
-                .default_value(l.message.clone())
-        });
-        self.message = Some((id.to_owned(), st));
-        let champ = |v: String, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
-        };
-        let fiche = Fiche {
-            piste: id.to_owned(),
-            action: champ(l.action.clone(), "Prochaine action", window, cx),
-            echeance: champ(
-                l.echeance.as_deref().map(date_fr).unwrap_or_default(),
-                "JJ/MM",
-                window,
-                cx,
-            ),
-            poste: champ(p.poste.clone(), "Poste", window, cx),
-            email: champ(p.email.clone(), "E-mail", window, cx),
-            telephone: champ(p.telephone.clone(), "Téléphone", window, cx),
-            linkedin: champ(p.linkedin.clone(), "Profil LinkedIn", window, cx),
-        };
-        for e in [
-            &fiche.action,
-            &fiche.echeance,
-            &fiche.poste,
-            &fiche.email,
-            &fiche.telephone,
-            &fiche.linkedin,
-        ] {
-            let sub = cx.subscribe_in(e, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.garder_message(cx);
-                }
-            });
-            self._subs.push(sub);
+        Some(Lu::de(l, &p))
+    }
+
+    /// Ce que montrent les cases de la fiche ouverte.
+    fn saisie(&self, cx: &Context<Self>) -> Option<Lu> {
+        let f = self.fiche.as_ref()?;
+        let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
+        let (_, message) = self.message.as_ref().filter(|(id, _)| *id == f.piste)?;
+        Some(Lu {
+            message: message.read(cx).value().to_string(),
+            action: val(&f.action),
+            echeance: val(&f.echeance),
+            poste: val(&f.poste),
+            email: val(&f.email),
+            telephone: val(&f.telephone),
+            linkedin: val(&f.linkedin),
+        })
+    }
+
+    /// La fiche a changé ailleurs (collègue, IA, envoi noté) : ses cases suivent, tant que la
+    /// personne n'y écrit pas.
+    fn rafraichir_fiche(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = &self.fiche else { return };
+        let id = f.piste.clone();
+        if let Some(neuf) = self.lire_fiche(&id)
+            && neuf != f.lu
+            && self.saisie(cx).as_ref() == Some(&f.lu)
+        {
+            self.ouvrir_piste(&id, window, cx);
         }
-        self.fiche = Some(fiche);
     }
 
     /// Ce qui a été tapé dans la fiche (message, prochaine action, coordonnées) est enregistré.
+    /// Une case que la personne n'a pas touchée garde ce qu'un autre y a mis entre-temps.
     pub fn garder_message(&mut self, cx: &mut Context<Self>) {
         let quand = maintenant();
-        if let Some((id, st)) = &self.message {
-            let texte = st.read(cx).value().to_string();
-            if let Some(l) = self.base.pistes.get(id).cloned()
-                && l.message != texte
-            {
-                let mut l = l;
-                l.message = texte;
-                let r = self.base.modifier_piste(l, quand);
-                self.apres(r, cx);
-            }
-        }
-        let Some(f) = &self.fiche else { return };
-        let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
-        let (action, echeance) = (val(&f.action), val(&f.echeance));
-        let (poste, email, tel, lien) = (
-            val(&f.poste),
-            val(&f.email),
-            val(&f.telephone),
-            val(&f.linkedin),
-        );
-        let Some(l) = self.base.pistes.get(&f.piste).cloned() else {
+        let (Some(tape), Some(f)) = (self.saisie(cx), &self.fiche) else {
             return;
         };
-        let date = lire_date(&echeance, self.annee);
-        if echeance.is_empty() || date.is_some() {
-            if l.action != action || l.echeance != date {
-                let mut l2 = l.clone();
-                l2.action = action;
-                l2.echeance = date;
-                let r = self.base.modifier_piste(l2, quand);
-                self.apres(r, cx);
-            }
-        } else {
-            self.toast = Some("Date illisible : JJ/MM ou JJ/MM/AAAA".into());
+        let (lu, id) = (f.lu.clone(), f.piste.clone());
+        if tape == lu {
+            return;
         }
-        if let Some(p) = self.base.personnes.get(&l.personne).cloned()
-            && (p.poste != poste || p.email != email || p.telephone != tel || p.linkedin != lien)
-        {
-            let mut p = p;
-            p.poste = poste;
-            p.email = email;
-            p.telephone = tel;
-            p.linkedin = lien;
-            let r = self.base.enregistrer_personne(p, quand).map(|_| ());
+        let Some(mut l) = self.base.pistes.get(&id).cloned() else {
+            return;
+        };
+        let avant = l.clone();
+        let change = |a: &String, b: &String| (a != b).then(|| a.clone());
+        if let Some(m) = change(&tape.message, &lu.message) {
+            l.message = m;
+        }
+        if let Some(a) = change(&tape.action, &lu.action) {
+            l.action = a;
+        }
+        if let Some(e) = change(&tape.echeance, &lu.echeance) {
+            let date = lire_date(&e, self.annee);
+            if e.is_empty() || date.is_some() {
+                l.echeance = date;
+            } else {
+                self.toast = Some("Date illisible : JJ/MM ou JJ/MM/AAAA".into());
+            }
+        }
+        if l != avant {
+            let r = self.base.modifier_piste(l.clone(), quand);
             self.apres(r, cx);
         }
+        if let Some(mut p) = self.base.personnes.get(&l.personne).cloned() {
+            let avant = p.clone();
+            for (case, t, l) in [
+                (&mut p.poste, &tape.poste, &lu.poste),
+                (&mut p.email, &tape.email, &lu.email),
+                (&mut p.telephone, &tape.telephone, &lu.telephone),
+                (&mut p.linkedin, &tape.linkedin, &lu.linkedin),
+            ] {
+                if let Some(v) = change(t, l) {
+                    *case = v;
+                }
+            }
+            if p != avant {
+                let r = self.base.enregistrer_personne(p, quand).map(|_| ());
+                self.apres(r, cx);
+            }
+        }
+        // Ce que le coffre a rangé autrement, ou qu'un autre a changé, se relit au dessin suivant.
+        if let Some(f) = &mut self.fiche {
+            f.lu = tape;
+        }
+    }
+
+    /// Change ce que montre la Prospection ; la fiche ouverte est gardée puis refermée.
+    pub fn montrer(&mut self, f: FiltrePistes, cx: &mut Context<Self>) {
+        self.garder_message(cx);
+        self.piste = None;
+        self.fiche = None;
+        self.message = None;
+        self.filtre_pistes = f;
     }
 
     /// Reporte la prochaine action de `jours` jours à partir d'aujourd'hui.
@@ -2124,7 +2229,11 @@ impl ReelinApp {
     pub fn piste_visible(&self, l: &reelin_core::Piste, cx: &Context<Self>) -> bool {
         let q = reelin_core::texte::fold(&self.recherche.read(cx).value());
         let ok_filtre = match &self.filtre_pistes {
-            FiltrePistes::Toutes => true,
+            FiltrePistes::Ajouts(lot) => l.lot.as_ref() == Some(lot),
+            FiltrePistes::MonTableau
+            | FiltrePistes::Trouver
+            | FiltrePistes::Equipe
+            | FiltrePistes::Toutes => true,
             FiltrePistes::Miennes => self
                 .base
                 .qui()
@@ -2164,6 +2273,13 @@ impl ReelinApp {
 impl Render for ReelinApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ecrire(cx);
+        // Reelin reste ouvert la nuit : la journée suit le calendrier.
+        let jour = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if jour != self.aujourdhui {
+            self.annee = jour[..4].parse().unwrap_or(self.annee);
+            self.aujourdhui = jour;
+        }
+        self.rafraichir_fiche(window, cx);
         let veut_reglages = self.reglages.is_none()
             && self.cleis.as_ref().is_some_and(|c| {
                 matches!(&c.read(cx).phase, reelin_socle::app::Phase::Main(s)

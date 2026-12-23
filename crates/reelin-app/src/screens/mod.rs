@@ -4,9 +4,12 @@ pub mod fiche_piste;
 pub mod habillage;
 pub mod importer;
 pub mod journee;
+pub mod objectifs;
 pub mod pilotage;
 pub mod prospection;
 pub mod reglages;
+pub mod reglages_ia;
+pub mod trouver;
 
 use crate::app::ReelinApp;
 use gpui_kit::prelude::*;

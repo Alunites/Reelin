@@ -138,16 +138,23 @@ pub fn reglages(
         let reelin_socle::app::Phase::Main(s) = &app.phase else {
             return div().into_any_element();
         };
+        let mut pages = vec![
+            ("target", crate::screens::reglages::PAGE),
+            ("book", crate::screens::reglages::REGLES),
+        ];
+        if reelin_socle::billing::is_admin(s) {
+            pages.push(("sparkle", crate::screens::reglages::IA));
+        }
+        pages.extend([
+            ("palette", crate::screens::reglages::MARQUES),
+            ("image", crate::screens::reglages::HABILLAGE),
+            ("calendar", crate::screens::reglages::EXERCICE),
+        ]);
         let extra = reelin_socle::screens::settings::ReelinExtra {
             // Maquette « Réglages » du 22/12.
             account: vec![("user", crate::screens::reglages::PROFIL)],
             group: "Reelin".into(),
-            pages: vec![
-                ("target", crate::screens::reglages::PAGE),
-                ("palette", crate::screens::reglages::MARQUES),
-                ("image", crate::screens::reglages::HABILLAGE),
-                ("calendar", crate::screens::reglages::EXERCICE),
-            ],
+            pages,
             bottom: vec![
                 ("building", crate::screens::reglages::ORGANISATIONS),
                 ("plus", crate::screens::reglages::AJOUTER),

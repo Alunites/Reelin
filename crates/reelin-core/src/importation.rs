@@ -863,6 +863,10 @@ pub struct Plan {
     pub origine: Origine,
     /// La marque donnée aux lignes qui n'en ont pas.
     pub marque_defaut: Option<String>,
+    /// Continue ce lot au lieu d'en ouvrir un (ajouts successifs d'une même recherche).
+    pub lot: Option<String>,
+    /// L'objectif auquel rattacher les pistes.
+    pub objectif: Option<String>,
 }
 
 /// Combien de lignes dans chaque groupe.
@@ -1099,7 +1103,8 @@ pub struct Lot {
     pub pistes: usize,
     pub completees: Vec<Complement>,
     pub annule: Option<i64>,
-    /// Quand ses pistes ont été réparties : ce n'est pas encore y avoir travaillé.
+    /// Quand ses pistes ont été réparties, ou le lot continué : ce n'est pas encore y avoir
+    /// travaillé.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reparti: Vec<i64>,
     pub cree: i64,
@@ -1109,7 +1114,12 @@ pub struct Lot {
 impl Lot {
     /// Si personne n'a touché à cette piste depuis l'import (la répartir ne compte pas).
     fn intacte(&self, l: &Piste) -> bool {
-        l.modifie == self.cree || self.reparti.contains(&l.modifie)
+        self.en_est(l.modifie)
+    }
+
+    /// Si cet instant est celui d'une opération du lot lui-même.
+    fn en_est(&self, quand: i64) -> bool {
+        quand == self.cree || self.reparti.contains(&quand)
     }
 }
 
@@ -1163,13 +1173,22 @@ pub fn appliquer(
     aujourdhui: &str,
     quand: i64,
 ) -> Result<Bilan, Refus> {
-    let mut lot = Lot {
-        id: new_id(),
-        fichier: plan.fichier.clone(),
-        par: base.moi.clone(),
-        cree: quand,
-        modifie: quand,
-        ..Default::default()
+    let suite = plan.lot.as_ref().and_then(|id| base.lots.get(id));
+    let mut lot = match suite.filter(|l| l.annule.is_none()) {
+        Some(l) => {
+            let mut l = l.clone();
+            l.reparti.push(quand);
+            l.modifie = quand;
+            l
+        }
+        None => Lot {
+            id: new_id(),
+            fichier: plan.fichier.clone(),
+            par: base.moi.clone(),
+            cree: quand,
+            modifie: quand,
+            ..Default::default()
+        },
     };
     let mut bilan = Bilan {
         lot: lot.id.clone(),
@@ -1241,7 +1260,7 @@ pub fn appliquer(
             _ => bilan.laissees += 1,
         }
     }
-    lot.pistes = bilan.pistes;
+    lot.pistes += bilan.pistes;
     base.noter_fiche(&lot);
     base.lots.insert(lot.id.clone(), lot);
     let mut appris = plan.appris.clone();
@@ -1251,6 +1270,47 @@ pub fn appliquer(
         base.correspondances = appris;
     }
     Ok(bilan)
+}
+
+/// Ouvre un lot vide, pour des ajouts qui viendront un à un.
+pub fn ouvrir_lot(base: &mut Base, nom: &str, quand: i64) -> String {
+    let lot = Lot {
+        id: new_id(),
+        fichier: nom.to_owned(),
+        par: base.moi.clone(),
+        cree: quand,
+        modifie: quand,
+        ..Default::default()
+    };
+    base.noter_fiche(&lot);
+    let id = lot.id.clone();
+    base.lots.insert(id.clone(), lot);
+    id
+}
+
+/// Change une piste au nom d'un lot : elle reste « intacte », et part avec lui. Les cases vides
+/// de la personne sont remplies depuis `l`, et vidées si le lot est annulé. Rend vrai si une case
+/// a changé.
+pub fn retoucher(
+    base: &mut Base,
+    lot: &str,
+    mut piste: Piste,
+    l: &Ligne,
+    quand: i64,
+) -> Result<bool, Refus> {
+    let mut lot = base.lots.get(lot).cloned().ok_or(Refus::Introuvable)?;
+    let sienne = piste.lot.as_deref() == Some(lot.id.as_str())
+        && base.pistes.get(&piste.id).is_some_and(|p| lot.intacte(p));
+    if sienne {
+        lot.reparti.push(quand);
+    }
+    lot.modifie = quand;
+    let change = completer(base, &piste.personne, l, &mut lot, quand)?;
+    piste.a_verifier = true;
+    base.modifier_piste(piste, quand)?;
+    base.noter_fiche(&lot);
+    base.lots.insert(lot.id.clone(), lot);
+    Ok(change)
 }
 
 fn societe_de(
@@ -1338,11 +1398,16 @@ fn piste_de(
         a_verifier: t == Traduit::AQualifier || plan.origine == Origine::Ia || l.lien_retire,
         origine: Some(plan.origine),
         lot: Some(lot.id.clone()),
+        objectif: plan.objectif.clone(),
         cree: quand,
         modifie: quand,
         ..Default::default()
     };
-    let mut texte = format!("Importée de « {} », ligne {}", lot.fichier, l.numero);
+    let mut texte = if plan.origine == Origine::Ia {
+        format!("Proposée par une IA ({})", lot.fichier)
+    } else {
+        format!("Importée de « {} », ligne {}", lot.fichier, l.numero)
+    };
     if !l.statut.trim().is_empty() {
         texte.push_str(&format!("\nStatut du fichier : {}", l.statut.trim()));
     }
@@ -1423,7 +1488,7 @@ pub fn annuler(base: &mut Base, lot: &str, quand: i64) -> Result<(usize, usize),
     let mut servies = 0;
     for e in base.echanges.values() {
         if let Some(p) = &e.piste
-            && e.modifie != l.cree
+            && !l.en_est(e.modifie)
             && perdues.remove(p)
         {
             servies += 1;
@@ -1476,6 +1541,20 @@ pub fn annuler(base: &mut Base, lot: &str, quand: i64) -> Result<(usize, usize),
         base.societes.remove(&id);
         base.effacer("r.company", id);
     }
+    let orphelins: Vec<String> = base
+        .faits
+        .values()
+        .filter(|f| {
+            f.societe
+                .as_ref()
+                .is_some_and(|s| !base.societes.contains_key(s))
+        })
+        .map(|f| f.id.clone())
+        .collect();
+    for id in orphelins {
+        base.faits.remove(&id);
+        base.effacer("r.fact", id);
+    }
     for c in &l.completees {
         if let Some(mut p) = base.personnes.get(&c.personne).cloned() {
             let mut change = false;
@@ -1497,8 +1576,9 @@ pub fn annuler(base: &mut Base, lot: &str, quand: i64) -> Result<(usize, usize),
     Ok((perdues.len(), gardees + servies))
 }
 
-/// Répartit des pistes sans date sur les jours ouvrés à venir, `par_jour` à la fois ; les plus
-/// prioritaires d'abord. Rend le nombre de pistes programmées.
+/// Répartit des pistes sans date sur les jours ouvrés à venir, `par_jour` à la fois, les plus
+/// prioritaires d'abord ; jamais deux personnes d'une même société le même jour. Ce qui est déjà
+/// prévu ces jours-là compte. Rend le nombre de pistes programmées.
 pub fn programmer(
     base: &mut Base,
     mut ids: Vec<String>,
@@ -1506,28 +1586,64 @@ pub fn programmer(
     aujourdhui: &str,
     quand: i64,
 ) -> Result<usize, Refus> {
-    let mut jour = rules::jours(aujourdhui).ok_or(Refus::Introuvable)?;
+    let debut = rules::jours(aujourdhui).ok_or(Refus::Introuvable)?;
     ids.retain(|id| base.pistes.get(id).is_some_and(Piste::en_reserve));
     ids.sort_by_key(|id| {
         let l = &base.pistes[id];
         // Sans priorité : après les priorités dites.
         (l.priorite.is_empty(), l.priorite.clone(), id.clone())
     });
+    let societe = |base: &Base, l: &Piste| {
+        base.personnes
+            .get(&l.personne)
+            .and_then(|p| p.societe.clone())
+    };
+    // Jour → pistes prévues et sociétés déjà prises.
+    let mut jours: HashMap<i64, (usize, std::collections::HashSet<String>)> = HashMap::new();
+    if let Some(un) = ids.first().map(|id| &base.pistes[id]) {
+        let deja = base.pistes.values().filter(|l| {
+            l.statut.ouverte()
+                && l.responsable == un.responsable
+                && l.responsable_id == un.responsable_id
+        });
+        for l in deja {
+            if let Some(j) = l.echeance.as_deref().and_then(rules::jours) {
+                let jour = jours.entry(j).or_default();
+                jour.0 += 1;
+                jour.1.extend(societe(base, l));
+            }
+        }
+    }
     let mut lots = std::collections::BTreeSet::new();
-    for (n, id) in ids.iter().enumerate() {
-        if n > 0 && n % par_jour.max(1) == 0 {
-            jour += 1;
-        }
-        // Le jour 0 (1er janvier 1970) était un jeudi : 0 lundi … 5 samedi, 6 dimanche.
-        while (jour + 3).rem_euclid(7) >= 5 {
-            jour += 1;
-        }
+    let mut premier = debut;
+    for id in &ids {
         let mut l = base.pistes[id].clone();
+        let employeur = societe(base, &l);
+        let plein = |j: i64, jours: &HashMap<i64, (usize, _)>| {
+            !rules::ouvre(j) || jours.get(&j).is_some_and(|x| x.0 >= par_jour.max(1))
+        };
+        while plein(premier, &jours) {
+            premier += 1;
+        }
+        let mut jour = premier;
+        while plein(jour, &jours)
+            || employeur
+                .as_ref()
+                .is_some_and(|s| jours.get(&jour).is_some_and(|x| x.1.contains(s)))
+        {
+            jour += 1;
+        }
+        let pris = jours.entry(jour).or_default();
+        pris.0 += 1;
+        pris.1.extend(employeur);
         l.echeance = Some(rules::jour_de(jour * 86_400_000));
-        let lot = l.lot.as_ref().and_then(|i| base.lots.get(i));
-        let intacte = lot.is_some_and(|x| x.intacte(&l));
-        if let Some(lot) = l.lot.clone().filter(|_| intacte) {
-            lots.insert(lot);
+        let intacte = l
+            .lot
+            .as_ref()
+            .and_then(|i| base.lots.get(i))
+            .is_some_and(|x| x.intacte(&l));
+        if intacte {
+            lots.extend(l.lot.clone());
         }
         // Déjà travaillée : une autre heure la distingue des pistes intactes de l'import.
         base.modifier_piste(l, if intacte { quand } else { quand + 1 })?;
@@ -1865,7 +1981,30 @@ Ouvrir|Sam|Marque Une|Roche|Inès|Carré|||||Perdu||||";
                 "2026-12-29"
             ]
         );
-        assert_eq!(programmer(&mut b, ids, 2, "2026-12-25", 3).unwrap(), 0);
+        assert_eq!(
+            programmer(&mut b, ids.clone(), 2, "2026-12-25", 3).unwrap(),
+            0
+        );
+        // Deux collègues : jamais le même jour, même s'il reste de la place.
+        let societe = b
+            .enregistrer_societe(
+                Societe {
+                    nom: "Maison Test".into(),
+                    ..Default::default()
+                },
+                4,
+            )
+            .unwrap();
+        for id in &ids[..2] {
+            let mut p = b.personnes[&b.pistes[id].personne].clone();
+            p.societe = Some(societe.clone());
+            b.enregistrer_personne(p, 4).unwrap();
+            let mut l = b.pistes[id].clone();
+            l.echeance = None;
+            b.modifier_piste(l, 4).unwrap();
+        }
+        programmer(&mut b, ids[..2].to_vec(), 50, "2027-01-04", 5).unwrap();
+        assert_ne!(b.pistes[&ids[0]].echeance, b.pistes[&ids[1]].echeance);
     }
 
     /// Plusieurs centaines de lignes (retour du 23/12/2026) : l'import reste immédiat.

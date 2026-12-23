@@ -1,6 +1,6 @@
 //! Ma journée : ce qui est à faire aujourd'hui ou en retard, rangé par sorte.
 
-use crate::app::{FiltreJour, ReelinApp, maintenant};
+use crate::app::{FiltreJour, ReelinApp};
 use crate::kit::{self, clic};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
@@ -57,54 +57,9 @@ pub fn render(
         );
         side = side.child(clic(item, cx, move |this, _, _| this.filtre_jour = f));
     }
-    // Objectif de la semaine : pistes passées « Invitée » ou plus loin cette semaine.
-    let semaine = maintenant() - 7 * 86_400_000;
-    let faites = app
-        .base
-        .echanges
-        .values()
-        .filter(|e| {
-            app.base.qui().est(&e.auteur, e.auteur_id.as_deref())
-                && e.modifie >= semaine
-                && e.texte.starts_with("Statut")
-        })
-        .count();
-    let objectif = 40usize;
-    side = side.child(div().flex_1()).child(
-        div()
-            .id("objectif")
-            .tooltip(ui::tip("Objectif de la semaine : pistes avancées"))
-            .p(px(10.))
-            .border_t_1()
-            .border_color(t.line)
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_size(TEXT_SM)
-                    .text_color(t.text_muted)
-                    .child("Objectif semaine")
-                    .child(
-                        div()
-                            .text_color(t.text)
-                            .child(format!("{faites} / {objectif}")),
-                    ),
-            )
-            .child(
-                div().h(px(4.)).rounded(px(2.)).bg(t.surface_active).child(
-                    div()
-                        .h(px(4.))
-                        .rounded(px(2.))
-                        .bg(t.success_text)
-                        .w(gpui_kit::relative(
-                            (faites as f32 / objectif as f32).min(1.),
-                        )),
-                ),
-            ),
-    );
+    side = side
+        .child(div().flex_1())
+        .children(super::objectifs::rappel(app, t, cx));
 
     let filtre = app.filtre_jour;
     let garde = |a: &Action| match filtre {
@@ -335,7 +290,7 @@ fn rangee(
         )
 }
 
-fn ligne_piste(
+pub fn ligne_piste(
     app: &ReelinApp,
     t: &Tokens,
     piste: &str,
@@ -355,11 +310,7 @@ fn ligne_piste(
     let detail = if l.message.trim().is_empty() {
         format!("{} · {quand}", l.action)
     } else {
-        format!(
-            "{} · « {} »",
-            l.action,
-            l.message.chars().take(70).collect::<String>()
-        )
+        format!("{} · « {} »", l.action, extrait(&l.message, 70))
     };
     let id = piste.to_owned();
     let row = div()
@@ -425,4 +376,15 @@ fn ligne_piste(
         this.garder_message(cx);
         this.ouvrir_piste(&id, window, cx);
     })
+}
+
+/// Le début d'un texte, coupé entre deux mots.
+fn extrait(texte: &str, max: usize) -> String {
+    let texte = texte.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((fin, _)) = texte.char_indices().nth(max) else {
+        return texte;
+    };
+    let debut = &texte[..fin];
+    let debut = debut.rsplit_once(' ').map_or(debut, |(d, _)| d);
+    format!("{}…", debut.trim_end_matches([',', ';', ':', ' ']))
 }

@@ -11,6 +11,10 @@ use reelin_socle::ui::{self, BtnKind};
 
 /// La page de Reelin dans la navigation des Réglages.
 pub const PAGE: &str = "Prospection";
+/// Consignes données aux IA et règles de prospection.
+pub const REGLES: &str = "Consignes et règles";
+/// Droits de prospection et IA reliées, pour les administrateurs.
+pub const IA: &str = "IA et droits";
 pub const PROFIL: &str = "Mon profil";
 pub const MARQUES: &str = "Marques";
 pub const HABILLAGE: &str = "Habillage des marques";
@@ -36,6 +40,10 @@ pub fn render(
     };
     let corps = if page == ORGANISATIONS {
         Some(organisations(app, t, cx).into_any_element())
+    } else if page == REGLES {
+        Some(super::reglages_ia::regles(app, t, window, cx).into_any_element())
+    } else if page == IA {
+        Some(super::reglages_ia::administration(app, t, cx).into_any_element())
     } else if page == AJOUTER {
         Some(ajouter(app, t, window, cx).into_any_element())
     } else if page == HABILLAGE {
@@ -63,6 +71,9 @@ pub fn render(
                 .gap(px(16.))
                 .child(ui::page_heading(page))
                 .child(ui::section(t).child(d))
+                .when(page == PAGE, |d| {
+                    d.child(super::reglages_ia::personnel(app, t, cx))
+                })
                 .into_any_element()
         })
     };

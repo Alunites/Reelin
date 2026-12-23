@@ -33,6 +33,9 @@ uuid.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"
 rust_xlsxwriter = { version = "0.105.0", default-features = false }
+# Claude, avec la clé de l'organisation (L-17).
+anthropic = { version = "0.5.0", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["rt", "time", "sync"] }
 
 [lints]
 workspace = true
@@ -50,3 +53,4 @@ seamline-net.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 uuid.workspace = true
 serde.workspace = true
+anthropic = { version = "0.5.0", features = ["test-util"] }

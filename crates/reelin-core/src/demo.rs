@@ -2,6 +2,7 @@
 
 use crate::Base;
 use crate::model::*;
+use crate::prospection::Objectif;
 use crate::rules::{jour_de, jours};
 
 const PRENOMS: [&str; 24] = [
@@ -194,6 +195,25 @@ pub fn rafraichir(b: &mut Base, maintenant: i64) -> bool {
             p.echeance = Some(jour_de((e + ecart) * jour));
             change |= b.modifier_piste(p, maintenant).is_ok();
         }
+    }
+    // Un objectif donné par un collègue : de quoi montrer « Mon tableau ».
+    if b.objectifs.is_empty() && !moi.is_empty() {
+        let o = Objectif {
+            id: "objectif-exemple".into(),
+            pour: moi.clone(),
+            pour_id: b.moi_id.clone(),
+            par: EQUIPE[1].into(),
+            nombre: 30,
+            marque: b.marques.keys().next().cloned(),
+            debut: jour_de(maintenant),
+            echeance: jour_de((today + 9) * jour),
+            cree: maintenant,
+            modifie: maintenant,
+            ..Default::default()
+        };
+        b.noter_fiche(&o);
+        b.objectifs.insert(o.id.clone(), o);
+        change = true;
     }
     if b.reglages.jour_essai != jour_de(maintenant) {
         let mut r = b.reglages.clone();

@@ -10,6 +10,11 @@ use reelin_socle::theme::{self, Appearance, Mode};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Le relais d'une application d'IA (`pont`) : ni fenêtre, ni coffre.
+    if args.iter().any(|a| a == "--mcp") {
+        reelin_app::pont::relais();
+        return;
+    }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| {
         args.iter()

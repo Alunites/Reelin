@@ -6,7 +6,14 @@
 //! Régénérer (seulement quand un format change volontairement, noté dans
 //! `docs/FORMATS-REELIN.md`) : `REELIN_FIGER=1 cargo test -p reelin-core --test formats_reelin`.
 
+use reelin_core::ia::{
+    Branchement, Cle, ContactTrouve, Criteres, Depense, Proposition, Recherche, SocieteTrouvee,
+    Sort, Tache,
+};
 use reelin_core::importation::{Champ, Complement, Correspondances, Lot, Traduit};
+use reelin_core::prospection::{
+    Consignes, Droits, Membre, Objectif, Personnel, Regles, Terme, Version,
+};
 use reelin_core::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -48,6 +55,193 @@ fn canon(v: &serde_json::Value) -> String {
         }
         autre => autre.to_string(),
     }
+}
+
+/// Prospection assistée (L-16, L-17, 23/12/2026).
+fn prospection(r: &mut String) {
+    let membre = Some("00000000-0000-0000-0000-000000000007".to_string());
+    let terme = Terme {
+        nombre: 20,
+        echeance: "2027-01-22".into(),
+        mot: "Salon".into(),
+        par: "Alex".into(),
+        quand: 17,
+    };
+    ligne(
+        r,
+        &Objectif {
+            id: "o1".into(),
+            pour: "Alex".into(),
+            pour_id: membre.clone(),
+            par: "Camille".into(),
+            par_id: membre.clone(),
+            nombre: 30,
+            marque: Some("m1".into()),
+            cible: Some(Cible::AncienClient),
+            secteur: "Bio".into(),
+            zone: "Lyon".into(),
+            mot: "Mot".into(),
+            debut: "2027-01-11".into(),
+            echeance: "2027-01-15".into(),
+            proposition: Some(terme.clone()),
+            avant: vec![terme],
+            clos: Some(18),
+            cree: 17,
+            modifie: 18,
+        },
+    );
+    ligne(
+        r,
+        &Membre {
+            id: "alex".into(),
+            nom: "Alex".into(),
+            membre: membre.clone(),
+            partage: true,
+            premium: true,
+            modifie: 19,
+        },
+    );
+    let personne = Personnel {
+        nom: "Alex".into(),
+        id: membre.clone(),
+    };
+    ligne(
+        r,
+        &Droits {
+            id: "droits".into(),
+            objectifs: vec![personne.clone()],
+            recherches: vec![personne],
+            total_equipe: true,
+            ias: vec![Branchement {
+                id: "ia1".into(),
+                nom: "Claude".into(),
+                modele: "claude-opus-5-6".into(),
+                plafond: 5_000,
+            }],
+            priorites: Tache::TOUTES.map(|t| (t, vec!["ia1".to_string()])).into(),
+            plafond_personne: 1_000,
+            mcp: true,
+            mcp_echanges: true,
+            modifie: 20,
+        },
+    );
+    ligne(
+        r,
+        &Regles {
+            id: "regles".into(),
+            pme: (2, 4),
+            grande: (5, 9),
+            invitation_max: 290,
+            invitation_gratuit: 0,
+            message_max: 600,
+            relance_jours: 8,
+            communes: "Vouvoyer".into(),
+            marques: [(
+                "m1".to_string(),
+                Consignes {
+                    propose: "Films".into(),
+                    signaux: "Salon".into(),
+                    viser: "PME".into(),
+                    ton: "Simple".into(),
+                    jamais: "Prix".into(),
+                },
+            )]
+            .into(),
+            versions: vec![Version {
+                quand: 20,
+                par: "Alex".into(),
+                regles: serde_json::json!({"communes": "Tutoyer"}),
+            }],
+            modifie: 21,
+        },
+    );
+    ligne(
+        r,
+        &Cle {
+            id: "ia1".into(),
+            secret: "valeur-fictive".into(),
+            modifie: 22,
+        },
+    );
+    ligne(
+        r,
+        &Depense {
+            id: "u1".into(),
+            ia: "ia1".into(),
+            modele: "claude-opus-5-6".into(),
+            par: "Alex".into(),
+            par_id: membre.clone(),
+            cout: 123_456,
+            quand: 23,
+            modifie: 23,
+        },
+    );
+    ligne(
+        r,
+        &Recherche {
+            id: "r1".into(),
+            titre: "Bio · Lyon".into(),
+            objectif: Some("o1".into()),
+            criteres: Criteres {
+                marque: "m1".into(),
+                cible: Some(Cible::AncienClient),
+                secteur: "Bio".into(),
+                zone: "Lyon".into(),
+                mot: "Mot".into(),
+            },
+            par: "Alex".into(),
+            par_id: membre,
+            ia: "Claude".into(),
+            propositions: vec![Proposition {
+                societe: SocieteTrouvee {
+                    nom: "Société Exemple".into(),
+                    activite: "Épicerie".into(),
+                    taille: "40".into(),
+                    lieu: "Lyon".into(),
+                    site: "https://example-societe.com".into(),
+                    pourquoi: "Ouvre un magasin".into(),
+                    source: "https://example-societe.com/presse".into(),
+                    source_date: "2027-01-05".into(),
+                    angle: "Film d'ouverture".into(),
+                    prestataires: "Agence".into(),
+                    contre: "Budget".into(),
+                    grande: true,
+                },
+                sort: Sort::Garde,
+                contacts: vec![ContactTrouve {
+                    prenom: "Claire".into(),
+                    nom: "EXEMPLE".into(),
+                    poste: "Responsable".into(),
+                    linkedin: "https://www.linkedin.com/in/exemple-demo".into(),
+                    source: "https://example-societe.com/equipe".into(),
+                    raison: "Communication".into(),
+                    priorite: "A".into(),
+                    sort: Sort::Ecarte,
+                }],
+                cherchee: true,
+            }],
+            lot: Some("i1".into()),
+            close: true,
+            cree: 24,
+            modifie: 25,
+        },
+    );
+    ligne(
+        r,
+        &Piste {
+            id: "l11".into(),
+            objectif: Some("o1".into()),
+            ..Default::default()
+        },
+    );
+    ligne(
+        r,
+        &Echange {
+            id: "e11".into(),
+            envoi: Some(Statut::AInviter),
+            ..Default::default()
+        },
+    );
 }
 
 fn rapport() -> String {
@@ -115,6 +309,7 @@ fn rapport() -> String {
                 dossier: Some("d1".into()),
                 priorite: String::new(),
                 a_verifier: false,
+                objectif: None,
                 origine: None,
                 lot: None,
                 cree: 5,
@@ -133,6 +328,7 @@ fn rapport() -> String {
             texte: "Appel".into(),
             auteur: "Alex".into(),
             auteur_id: None,
+            envoi: None,
             modifie: 7,
         },
     );
@@ -361,6 +557,7 @@ fn rapport() -> String {
             modifie: 16,
         },
     );
+    prospection(&mut r);
     writeln!(r, "sortes chargées: {:?}", Base::SORTES).unwrap();
     // Une fiche inconnue ou mal formée n'empêche pas de charger les autres.
     let mut b = Base::default();

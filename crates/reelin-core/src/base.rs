@@ -1,8 +1,10 @@
 //! Toutes les fiches ouvertes par ce poste, et les opérations qui les changent. Chaque opération
 //! passe par les règles (`rules`) et note les fiches à enregistrer (`a_ecrire`).
 
+use crate::ia::{Cle, Depense, Recherche};
 use crate::importation::{Correspondances, Lot};
 use crate::model::*;
+use crate::prospection::{Droits, Membre, Objectif, Regles};
 use crate::{Refus, new_id, rules};
 use std::collections::BTreeMap;
 
@@ -21,6 +23,15 @@ pub struct Base {
     /// Imports de tableaux déjà faits, et les correspondances apprises.
     pub lots: BTreeMap<String, Lot>,
     pub correspondances: Correspondances,
+    /// Prospection à plusieurs : objectifs, choix de chacun, droits, règles et consignes.
+    pub objectifs: BTreeMap<String, Objectif>,
+    pub membres: BTreeMap<String, Membre>,
+    pub droits: Droits,
+    pub regles: Regles,
+    /// IA : clés, dépenses, recherches en cours.
+    pub cles: BTreeMap<String, Cle>,
+    pub depenses: BTreeMap<String, Depense>,
+    pub recherches: BTreeMap<String, Recherche>,
     /// Fiches retirées (import défait), à effacer du coffre : (sorte, id).
     pub a_effacer: Vec<(&'static str, String)>,
     /// Fiches changées, à sceller et enregistrer : (sorte, id, contenu).
@@ -70,6 +81,21 @@ impl Base {
                     self.correspondances = c;
                 }
             }
+            "r.goal" => put(&mut self.objectifs, v),
+            "r.member" => put(&mut self.membres, v),
+            "r.key" => put(&mut self.cles, v),
+            "r.usage" => put(&mut self.depenses, v),
+            "r.search" => put(&mut self.recherches, v),
+            "r.rights" => {
+                if let Ok(d) = serde_json::from_value(v) {
+                    self.droits = d;
+                }
+            }
+            "r.rules" => {
+                if let Ok(r) = serde_json::from_value(v) {
+                    self.regles = r;
+                }
+            }
             "r.settings" => {
                 if let Ok(r) = serde_json::from_value(v) {
                     self.reglages = r;
@@ -79,7 +105,7 @@ impl Base {
         }
     }
 
-    pub const SORTES: [&'static str; 11] = [
+    pub const SORTES: [&'static str; 18] = [
         "r.settings",
         "r.brand",
         "r.company",
@@ -91,6 +117,13 @@ impl Base {
         "r.asset",
         "r.import",
         "r.mapping",
+        "r.goal",
+        "r.member",
+        "r.rights",
+        "r.rules",
+        "r.key",
+        "r.usage",
+        "r.search",
     ];
 
     /// Si rien n'attend d'être écrit ni effacé.
@@ -136,6 +169,7 @@ impl Base {
             texte,
             auteur: self.moi.clone(),
             auteur_id: self.moi_id.clone(),
+            envoi: None,
             modifie: quand,
         };
         note(&mut self.a_ecrire, &e);

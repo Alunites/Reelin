@@ -263,6 +263,9 @@ pub struct Piste {
     /// Priorité reprise du fichier importé (« A », « 1 »…).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub priorite: String,
+    /// L'objectif pour lequel elle a été ouverte (`r.goal`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objectif: Option<String>,
     /// Remplie par une IA ou un import, pas encore relue par une personne.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub a_verifier: bool,
@@ -290,6 +293,9 @@ pub struct Echange {
     pub auteur: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auteur_id: Option<String>,
+    /// Un message parti : l'étape où en était la piste à ce moment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub envoi: Option<Statut>,
     pub modifie: i64,
 }
 fiche!(Echange, "r.activity");

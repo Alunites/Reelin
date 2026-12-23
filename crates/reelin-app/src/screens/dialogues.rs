@@ -313,6 +313,7 @@ pub fn render(
                 );
             ("Invitation acceptée", c, 420.)
         }
+        Dialogue::Objectif(ui) => super::objectifs::corps(app, ui, t, cx),
         Dialogue::Reglages { .. } => return None,
     };
     Some(

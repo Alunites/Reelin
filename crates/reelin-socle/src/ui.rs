@@ -346,7 +346,14 @@ pub fn sub_icon(title: &str) -> &'static str {
     match title {
         "Local" | "Microsoft" | "Google" | "GitHub" | "OneDrive" | "Google Drive" | "NAS"
         | "SFTP" | "WebDAV" | "iCloud" | "Dropbox" => "user",
-        "Roles" => "users",
+        "Roles" | "Qui peut faire quoi" => "users",
+        "IA reliées par clé" | "Quelle IA pour quelle tâche" | "Mon application Claude" => {
+            "sparkle"
+        }
+        "Consignes données à l'IA" => "book",
+        "Règles vérifiées par Reelin" => "shield",
+        "Versions précédentes" => "clock",
+        "Mon compte LinkedIn" => "user",
         "Signing in to the server" | "Server keys" | "Backup key" | "Recovery key" => "key",
         "Passwords" => "key",
         "Activity log" | "Events" => "clock",

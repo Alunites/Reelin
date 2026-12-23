@@ -6,7 +6,7 @@ use crate::kit::{self, clic};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, PathPromptOptions, SharedString, Stateful, Window, div, px,
+    AnyElement, Context, Div, Entity, PathPromptOptions, SharedString, Window, div, px,
 };
 use reelin_core::Origine;
 use reelin_core::importation::{
@@ -343,30 +343,12 @@ fn source(ui: &ImportUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
 }
 
 /// Une pastille à choisir.
-fn pastille(id: String, t: &Tokens, on: bool, texte: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id))
-        .h(px(24.))
-        .px(px(8.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .rounded(RADIUS_SM)
-        .border_1()
-        .border_color(if on { t.focus } else { t.line_strong })
-        .text_size(TEXT_SM)
-        .text_color(if on { t.accent_text } else { t.text_muted })
-        .when(on, |d| d.bg(t.accent_soft))
-        .when(!on, |d| d.hover(|h| h.bg(t.surface_hover)))
-        .child(texte.into())
-}
-
 /// Les feuilles du classeur ; celle qui contient le plus de personnes est proposée.
 fn feuilles(ui: &ImportUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mut d = div().flex().flex_wrap().items_center().gap(px(4.));
     for (i, f) in ui.feuilles.iter().enumerate() {
         d = d.child(clic(
-            pastille(format!("imp-f-{i}"), t, i == ui.feuille, f.nom.clone()),
+            kit::pastille(format!("imp-f-{i}"), t, i == ui.feuille, f.nom.clone()),
             cx,
             move |this, _, _| {
                 avec(this, |ui, base| {
@@ -449,7 +431,7 @@ fn relecture(
             continue;
         }
         groupes = groupes.child(clic(
-            pastille(
+            kit::pastille(
                 format!("imp-g-{g:?}"),
                 t,
                 g == ui.groupe,
@@ -534,7 +516,7 @@ fn colonnes(ui: &ImportUi, l: &Lecture, t: &Tokens, cx: &mut Context<ReelinApp>)
     for (i, titre) in l.titres.iter().enumerate().filter(|(_, x)| !x.is_empty()) {
         let champ = l.champs[i];
         titres = titres.child(clic(
-            pastille(
+            kit::pastille(
                 format!("imp-c-{i}"),
                 t,
                 ui.colonne == Some(i),
@@ -561,7 +543,7 @@ fn colonnes(ui: &ImportUi, l: &Lecture, t: &Tokens, cx: &mut Context<ReelinApp>)
             .child(kit::faint(t, format!("« {} » contient :", l.titres[i])));
         for champ in Champ::TOUS {
             choix = choix.child(clic(
-                pastille(
+                kit::pastille(
                     format!("imp-ch-{champ:?}"),
                     t,
                     l.champs[i] == champ,
@@ -640,7 +622,7 @@ fn questions(
             .map(|m| {
                 let (id, texte) = (m.id.clone(), texte.clone());
                 clic(
-                    pastille(format!("imp-m-{k}-{}", m.id), t, false, m.nom.clone()),
+                    kit::pastille(format!("imp-m-{k}-{}", m.id), t, false, m.nom.clone()),
                     cx,
                     move |this, _, _| {
                         avec_plan(this, |p, base| p.apprendre_marque(base, &texte, &id));
@@ -658,7 +640,7 @@ fn questions(
             .map(|s| {
                 let texte = texte.clone();
                 clic(
-                    pastille(format!("imp-s-{k}-{s:?}"), t, false, s.libelle()),
+                    kit::pastille(format!("imp-s-{k}-{s:?}"), t, false, s.libelle()),
                     cx,
                     move |this, _, _| {
                         avec_plan(this, |p, base| p.apprendre_statut(base, &texte, s));

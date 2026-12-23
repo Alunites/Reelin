@@ -5,7 +5,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, Div, Hsla, SharedString, Stateful, Window, div, px};
 use reelin_socle::theme::*;
-use reelin_socle::ui::{W_MEDIUM, W_STRONG};
+use reelin_socle::ui::{self, W_MEDIUM, W_STRONG};
 
 pub type Clic = Box<dyn Fn(&mut ReelinApp, &mut Window, &mut Context<ReelinApp>) + 'static>;
 
@@ -182,4 +182,107 @@ pub fn brand_chip(t: &Tokens, name: &str, hex: &str) -> Div {
 /// Montant aligné à droite, chiffres tabulaires.
 pub fn amount(t: &Tokens, text: String) -> Div {
     div().text_color(t.text).whitespace_nowrap().child(text)
+}
+
+/// Un choix parmi quelques-uns.
+pub fn pastille(id: String, t: &Tokens, on: bool, texte: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .h(px(24.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(RADIUS_SM)
+        .border_1()
+        .border_color(if on { t.focus } else { t.line_strong })
+        .text_size(TEXT_SM)
+        .text_color(if on { t.accent_text } else { t.text_muted })
+        .when(on, |d| d.bg(t.accent_soft))
+        .when(!on, |d| d.hover(|h| h.bg(t.surface_hover)))
+        .child(texte.into())
+}
+
+/// Une case d'une fiche, son nom à gauche.
+pub fn champ(t: &Tokens, label: &str, el: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex_none()
+                .w(px(120.))
+                .text_size(TEXT_SM)
+                .text_color(t.text_muted)
+                .child(label.to_owned()),
+        )
+        .child(div().flex_1().min_w_0().child(el))
+}
+
+/// Un cadre d'une fiche.
+pub fn bloc(t: &Tokens) -> Div {
+    div()
+        .p(px(16.))
+        .rounded(RADIUS_LG)
+        .border_1()
+        .border_color(t.line)
+        .bg(t.surface)
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+}
+
+/// L'adresse d'une page, ouverte dans le navigateur ; l'adresse entière est dans l'info-bulle.
+pub fn lien(
+    id: impl Into<SharedString>,
+    t: &Tokens,
+    url: &str,
+    texte: &str,
+    cx: &mut Context<ReelinApp>,
+) -> Option<gpui_kit::AnyElement> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return None;
+    }
+    let site = url.split('/').nth(2).unwrap_or(url);
+    let site = site.strip_prefix("www.").unwrap_or(site);
+    let (nom, adresse) = (
+        if texte.is_empty() {
+            site.to_owned()
+        } else {
+            format!("{site}, {texte}")
+        },
+        url.to_owned(),
+    );
+    let el = div()
+        .id(id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .text_size(TEXT_XS)
+        .text_color(t.accent_text)
+        .child(ui::icon("external", 12., t.accent_text))
+        .child(nom);
+    Some(
+        clic(el, cx, {
+            let adresse = adresse.clone();
+            move |_, _, cx| cx.open_url(&adresse)
+        })
+        .tooltip(ui::tip(adresse))
+        .into_any_element(),
+    )
+}
+
+/// Un titre et ce qui l'accompagne, en haut d'un écran.
+pub fn entete(t: &Tokens, titre: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .px(px(20.))
+        .pt(px(16.))
+        .pb(px(12.))
+        .child(heading(t, titre))
 }

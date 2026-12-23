@@ -104,6 +104,68 @@ pub fn jours(date: &str) -> Option<i64> {
     Some(era * 146_097 + doe - 719_468)
 }
 
+/// Lundi à vendredi. Le jour 0 (1er janvier 1970) était un jeudi.
+pub fn ouvre(jour: i64) -> bool {
+    (jour + 3).rem_euclid(7) < 5
+}
+
+/// Le lundi de la semaine d'une date.
+pub fn lundi(date: &str) -> String {
+    jours(date).map_or_else(
+        || date.to_owned(),
+        |j| jour_de((j - (j + 3).rem_euclid(7)) * 86_400_000),
+    )
+}
+
+/// Le jour qui vient `n` jours ouvrés après une date.
+pub fn jours_ouvres_apres(date: &str, n: i64) -> Option<String> {
+    let mut jour = jours(date)?;
+    for _ in 0..n {
+        jour += 1;
+        while !ouvre(jour) {
+            jour += 1;
+        }
+    }
+    Some(jour_de(jour * 86_400_000))
+}
+
+/// Si l'action prévue est déjà une relance.
+pub fn est_relance(action: &str) -> bool {
+    crate::texte::fold(action).starts_with("relanc")
+}
+
+/// Les sociétés où quelqu'un a répondu, avec cette personne : on ne sollicite pas ses collègues
+/// pendant l'échange.
+pub fn societes_en_discussion(b: &Base) -> std::collections::HashMap<&str, &str> {
+    b.pistes
+        .values()
+        .filter(|l| matches!(l.statut, Statut::EnDiscussion | Statut::Devis))
+        .filter_map(|l| {
+            let p = b.personnes.get(&l.personne)?;
+            Some((p.societe.as_deref()?, p.id.as_str()))
+        })
+        .collect()
+}
+
+/// La personne qui a répondu dans la société de cette piste, si ce n'est pas elle.
+pub fn collegue_en_discussion<'a>(
+    b: &'a Base,
+    en_discussion: &std::collections::HashMap<&str, &'a str>,
+    l: &Piste,
+) -> Option<&'a str> {
+    if !matches!(
+        l.statut,
+        Statut::AInviter | Statut::Invitee | Statut::Connectee
+    ) {
+        return None;
+    }
+    let societe = b.personnes.get(&l.personne)?.societe.as_deref()?;
+    en_discussion
+        .get(societe)
+        .copied()
+        .filter(|p| *p != l.personne)
+}
+
 /// « 11 déc. » ou « 11 déc. 2025 » si l'année diffère.
 pub fn date_courte(date: &str, annee_courante: i64) -> String {
     const MOIS: [&str; 12] = [
@@ -132,6 +194,7 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<crate::Qu
     let today = jours(aujourdhui).unwrap_or(0);
     let mien = |r: &str, id: Option<&str>| responsable.is_none_or(|x| x.est(r, id));
     let mut out = vec![];
+    let en_discussion = societes_en_discussion(b);
     for l in b.pistes.values() {
         if !l.statut.ouverte() || !mien(&l.responsable, l.responsable_id.as_deref()) {
             continue;
@@ -139,6 +202,7 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<crate::Qu
         if b.personnes
             .get(&l.personne)
             .is_some_and(|p| p.opposee.is_some())
+            || collegue_en_discussion(b, &en_discussion, l).is_some()
         {
             continue;
         }

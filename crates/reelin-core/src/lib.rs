@@ -10,13 +10,16 @@ pub mod commandes;
 pub mod couts;
 pub mod demo;
 pub mod facturation;
+pub mod ia;
 pub mod ids;
 pub mod importation;
 pub mod jours;
+pub mod mcp;
 pub mod model;
 pub mod money;
 pub mod numerotation;
 pub mod pilotage;
+pub mod prospection;
 pub mod rules;
 pub mod texte;
 

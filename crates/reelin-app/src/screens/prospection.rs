@@ -46,6 +46,18 @@ pub fn render(
     let a_verifier = app.base.pistes.values().filter(|l| l.a_verifier).count();
 
     let mut side = kit::sidebar(t);
+    for (id, f, nom) in [
+        ("p-tableau", FiltrePistes::MonTableau, "Mon tableau"),
+        ("p-trouver", FiltrePistes::Trouver, "Trouver"),
+        ("p-equipe", FiltrePistes::Equipe, "Équipe"),
+    ] {
+        let attend = (f == FiltrePistes::Trouver && app.ia.occupee()).then(|| "…".to_owned());
+        let item = kit::side_item(id, t, nom, attend, None, app.filtre_pistes == f);
+        side = side.child(clic(item, cx, move |this, _, cx| {
+            this.montrer(f.clone(), cx)
+        }));
+    }
+    side = side.child(kit::side_title(t, "Pistes"));
     let items: Vec<(String, FiltrePistes, String, usize)> = vec![
         (
             "p-toutes".into(),
@@ -91,8 +103,8 @@ pub fn render(
             continue;
         }
         let item = kit::side_item(id, t, label, Some(n.to_string()), None, active);
-        side = side.child(clic(item, cx, move |this, _, _| {
-            this.filtre_pistes = f.clone()
+        side = side.child(clic(item, cx, move |this, _, cx| {
+            this.montrer(f.clone(), cx)
         }));
     }
     side = side.child(kit::side_title(t, "Marques"));
@@ -114,13 +126,43 @@ pub fn render(
             None,
             active,
         );
-        side = side.child(clic(item, cx, move |this, _, _| {
-            this.filtre_pistes = f.clone()
+        side = side.child(clic(item, cx, move |this, _, cx| {
+            this.montrer(f.clone(), cx)
         }));
     }
 
+    let ouverte = app
+        .piste
+        .clone()
+        .filter(|p| app.fiche.is_some() && app.base.pistes.contains_key(p));
+    let centre = match (ouverte, &app.filtre_pistes) {
+        (Some(p), _) => super::fiche_piste::centre(app, t, &p, window, cx).into_any_element(),
+        (_, FiltrePistes::MonTableau) => super::objectifs::tableau(app, t, cx).into_any_element(),
+        (_, FiltrePistes::Equipe) => super::objectifs::equipe(app, t, cx).into_any_element(),
+        (_, FiltrePistes::Trouver) => super::trouver::render(app, t, window, cx).into_any_element(),
+        _ => pistes(app, t, &dormants, cx).into_any_element(),
+    };
+    div().size_full().flex().child(side).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .children(super::trouver::ajouts(app, t, cx))
+            .children(super::trouver::secours(app, t, cx))
+            .child(div().flex_1().min_h_0().flex().child(centre)),
+    )
+}
+
+/// Les pistes du filtre choisi, en colonnes ou en liste.
+fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<ReelinApp>) -> Div {
     let titre = match &app.filtre_pistes {
-        FiltrePistes::Toutes => "Toutes les pistes".to_owned(),
+        FiltrePistes::Ajouts(_) => "Ajouts de l'IA".to_owned(),
+        FiltrePistes::MonTableau
+        | FiltrePistes::Trouver
+        | FiltrePistes::Equipe
+        | FiltrePistes::Toutes => "Toutes les pistes".to_owned(),
         FiltrePistes::Miennes => "Mes pistes".to_owned(),
         FiltrePistes::Marque(m) => app.base.nom_marque(m),
         FiltrePistes::Reserve => "En réserve".to_owned(),
@@ -195,30 +237,19 @@ pub fn render(
         ));
 
     let corps: gpui_kit::AnyElement = match app.filtre_pistes {
-        FiltrePistes::Dormants => liste_societes(app, t, &dormants).into_any_element(),
+        FiltrePistes::Dormants => liste_societes(app, t, dormants).into_any_element(),
         FiltrePistes::Opposees => liste_opposees(app, t).into_any_element(),
         _ if app.colonnes => colonnes(&pistes, t, cx).into_any_element(),
         _ => liste(&pistes, t, cx).into_any_element(),
     };
-    let center = div()
+    div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .child(header)
         .children(repartir(app, t, cx))
-        .child(div().flex_1().min_h_0().flex().flex_col().child(corps));
-    let row = div().size_full().flex().child(side);
-    match app
-        .piste
-        .clone()
-        .filter(|p| app.base.pistes.contains_key(p))
-    {
-        Some(p) if app.fiche.is_some() => {
-            row.child(super::fiche_piste::centre(app, t, &p, window, cx))
-        }
-        _ => row.child(center),
-    }
+        .child(div().flex_1().min_h_0().flex().flex_col().child(corps))
 }
 
 fn toggle(id: &'static str, t: &Tokens, label: &str, on: bool) -> gpui_kit::Stateful<Div> {
@@ -511,6 +542,7 @@ fn repartir(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<
     }
     let mut d = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(6.))
         .px(px(20.))
@@ -544,6 +576,41 @@ fn repartir(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<
                 this.apres(r.map(|_| ()), cx);
             },
         ));
+    }
+    // Sans priorité : l'IA peut trier d'après le poste et la société, sans aucun nom.
+    for m in app.base.marques.keys() {
+        let pistes = app.base.demande_tri(m);
+        let demande = reelin_core::ia::Demande::Tri {
+            marque: m.clone(),
+            pistes: pistes.clone(),
+        };
+        if pistes.is_empty() || !app.base.droits.chercher(qui) {
+            continue;
+        }
+        let Some(prix) = app.prix(&demande) else {
+            break;
+        };
+        let suite = crate::ia::Suite::Tri(pistes.clone());
+        let texte = if app.ia.attend(&suite) {
+            "Tri en cours…".to_owned()
+        } else {
+            format!(
+                "{} : trier {} · {prix}",
+                app.base.nom_marque(m),
+                pistes.len()
+            )
+        };
+        d = d.child(
+            clic(
+                ui::button(SharedString::from(format!("tri-{m}")), t, BtnKind::Ghost, true)
+                    .child(texte),
+                cx,
+                move |this, _, cx| this.demander(&demande, suite.clone(), cx),
+            )
+            .tooltip(ui::tip(
+                "L'IA propose A, B ou C d'après le poste et la société ; aucun nom de personne n'est envoyé",
+            )),
+        );
     }
     Some(d)
 }
