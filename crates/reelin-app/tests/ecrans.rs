@@ -515,3 +515,30 @@ fn creer_un_dossier_s_ouvre_au_clic(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.dialogue.is_none()));
 }
+
+/// Les consignes de prospection : un administrateur les écrit, les autres les lisent.
+#[gpui_kit::test]
+fn les_consignes_sont_aux_administrateurs(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir_sur("journee", Some("regles"), cx);
+    let bouton = |cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.try_find("rr-communes").is_some());
+            w.try_find("rr-ok").is_some()
+        })
+        .unwrap()
+    };
+    assert!(bouton(cx));
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        let reelin_socle::app::Phase::Main(s) = &mut a.phase else {
+            panic!("facturation fermée");
+        };
+        let org = s.org.as_mut().unwrap();
+        org.state.as_mut().unwrap().me.role = "lecture".into();
+        cx.notify();
+    });
+    assert!(!app.update(cx, |a, cx| a.facturation_admin(cx)));
+    app.update(cx, |_, cx| cx.notify());
+    assert!(!bouton(cx));
+}

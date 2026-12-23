@@ -5,7 +5,7 @@ use crate::app::{ReelinApp, maintenant};
 use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use reelin_core::Refus;
 use reelin_core::ia::{Branchement, MODELES, Tache, dollars};
 use reelin_core::prospection::{Consignes, Droits, Personnel, Regles, parmi};
@@ -123,11 +123,12 @@ impl ReglesUi {
 }
 
 fn enregistrer_regles(this: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
+    let admin = this.facturation_admin(cx);
     let Some(ui) = &this.regles_ui else { return };
     let r = if ui.lue == this.base.regles.modifie {
         ui.lire(&this.base.regles, cx).and_then(|r| {
             this.base
-                .changer_regles(r, maintenant())
+                .changer_regles(admin, r, maintenant())
                 .map_err(|e| e.to_string())
         })
     } else {
@@ -149,6 +150,18 @@ fn enregistrer_regles(this: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
     }
 }
 
+/// Une consigne : à écrire pour un administrateur, à lire pour les autres.
+fn zone(c: &Entity<TextareaState>, admin: bool, t: &Tokens, cx: &gpui_kit::App) -> AnyElement {
+    if admin {
+        return Textarea::new(c).into_any_element();
+    }
+    let texte = c.read(cx).value();
+    if texte.trim().is_empty() {
+        return kit::faint(t, "Pas encore écrit").into_any_element();
+    }
+    div().child(texte).into_any_element()
+}
+
 pub fn regles(
     app: &mut ReelinApp,
     t: &Tokens,
@@ -162,6 +175,8 @@ pub fn regles(
         return div();
     };
     let r = &app.base.regles;
+    // Les administrateurs écrivent, les autres lisent.
+    let admin = app.facturation_admin(cx);
     let mut onglets = div().flex().flex_wrap().gap(px(4.)).child(clic(
         kit::pastille("rr-communes".into(), t, ui.marque.is_none(), "Communes"),
         cx,
@@ -196,21 +211,28 @@ pub fn regles(
         .as_ref()
         .and_then(|m| ui.marques.iter().find(|(id, _)| id == m));
     consignes = match montree {
-        None => consignes.child(Textarea::new(&ui.communes)),
+        None => consignes.child(zone(&ui.communes, admin, t, cx)),
         Some((_, champs)) => {
+            let cx = &*cx;
             consignes.children(Consignes::TITRES.iter().zip(champs).map(|(titre, c)| {
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
                     .child(kit::label(t, *titre))
-                    .child(Textarea::new(c))
+                    .child(zone(c, admin, t, cx))
             }))
         }
     };
 
     let [pme0, pme1, gr0, gr1, inv, gratuit, msg, relance] = &ui.chiffres;
-    let nombre = |c: &Entity<InputState>| div().w(px(64.)).child(Input::new(c));
+    let nombre = |c: &Entity<InputState>| {
+        if admin {
+            div().w(px(64.)).child(Input::new(c))
+        } else {
+            div().child(c.read(cx).value())
+        }
+    };
     let deux = |a, b| {
         div()
             .flex()
@@ -258,6 +280,12 @@ pub fn regles(
         .flex_col()
         .gap(px(16.))
         .child(ui::page_heading(super::reglages::REGLES))
+        .when(!admin, |d| {
+            d.child(kit::faint(
+                t,
+                "Un administrateur de l'organisation modifie ces consignes.",
+            ))
+        })
         .child(consignes)
         .child(verifiees)
         .when_some(ui.erreur.clone(), |d, e| {
@@ -280,11 +308,13 @@ pub fn regles(
                     ))
                 })
                 .child(div().flex_1())
-                .child(clic(
-                    crate::app::bouton("rr-ok", t, BtnKind::Primary, "Enregistrer"),
-                    cx,
-                    |this, _, cx| enregistrer_regles(this, cx),
-                )),
+                .when(admin, |d| {
+                    d.child(clic(
+                        crate::app::bouton("rr-ok", t, BtnKind::Primary, "Enregistrer"),
+                        cx,
+                        |this, _, cx| enregistrer_regles(this, cx),
+                    ))
+                }),
         );
     if ui.historique {
         let mut h = ui::section(t).child(ui::section_title(t, "Versions précédentes"));
@@ -299,21 +329,24 @@ pub fn regles(
                         v.par,
                         date_courte(&jour_de(quand), app.annee)
                     )))
-                    .child(clic(
-                        ui::button(
-                            SharedString::from(format!("rr-v-{quand}")),
-                            t,
-                            BtnKind::Default,
-                            true,
-                        )
-                        .child("Revenir à celle-ci"),
-                        cx,
-                        move |this, _, cx| {
-                            let r = this.base.restaurer_regles(quand, maintenant());
-                            this.regles_ui = None;
-                            this.apres(r, cx);
-                        },
-                    )),
+                    .when(admin, |d| {
+                        d.child(clic(
+                            ui::button(
+                                SharedString::from(format!("rr-v-{quand}")),
+                                t,
+                                BtnKind::Default,
+                                true,
+                            )
+                            .child("Revenir à celle-ci"),
+                            cx,
+                            move |this, _, cx| {
+                                let admin = this.facturation_admin(cx);
+                                let r = this.base.restaurer_regles(admin, quand, maintenant());
+                                this.regles_ui = None;
+                                this.apres(r, cx);
+                            },
+                        ))
+                    }),
             );
         }
         c = c.child(h);
@@ -948,7 +981,7 @@ pub fn personnel(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
         claude = claude
             .child(kit::faint(
                 t,
-                "Dans Claude, demande par exemple : « Trouve quatre marques bio de la région et ajoute-les dans Reelin ». Reelin doit être ouvert et déverrouillé. Tout ce qu'elle ajoute est « à vérifier » et s'annule d'un clic ; elle ne supprime rien, n'envoie rien, et ne voit ni devis ni factures.",
+                "Dans Claude, demandez par exemple : « Trouve quatre marques bio de la région et ajoute-les dans Reelin ». Reelin doit être ouvert et déverrouillé. Tout ce qu'elle ajoute est « à vérifier » et s'annule d'un clic ; elle ne supprime rien, n'envoie rien, et ne voit ni devis ni factures.",
             ))
             .child(
                 div()

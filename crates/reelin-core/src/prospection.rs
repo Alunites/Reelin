@@ -650,7 +650,16 @@ impl Base {
     /// Combien d'états précédents des règles sont gardés.
     const VERSIONS: usize = 30;
 
-    pub fn changer_regles(&mut self, mut neuves: Regles, quand: i64) -> Result<(), Refus> {
+    /// `admin` : vérifié par l'app auprès de l'organisation. Les autres lisent.
+    pub fn changer_regles(
+        &mut self,
+        admin: bool,
+        mut neuves: Regles,
+        quand: i64,
+    ) -> Result<(), Refus> {
+        if !admin {
+            return Err(Refus::Champ("Réservé aux administrateurs.".into()));
+        }
         let bornes = |(a, b): (u32, u32)| a >= 1 && a <= b && b <= 50;
         if !bornes(neuves.pme) || !bornes(neuves.grande) {
             return Err(Refus::Champ(
@@ -689,7 +698,7 @@ impl Base {
     }
 
     /// Revient à un état précédent ; l'état quitté est gardé lui aussi.
-    pub fn restaurer_regles(&mut self, version: i64, quand: i64) -> Result<(), Refus> {
+    pub fn restaurer_regles(&mut self, admin: bool, version: i64, quand: i64) -> Result<(), Refus> {
         let v = self
             .regles
             .versions
@@ -697,7 +706,7 @@ impl Base {
             .find(|v| v.quand == version)
             .ok_or(Refus::Introuvable)?;
         let r = serde_json::from_value(v.regles.clone()).map_err(|_| Refus::Introuvable)?;
-        self.changer_regles(r, quand)
+        self.changer_regles(admin, r, quand)
     }
 }
 
@@ -895,13 +904,16 @@ mod tests {
             relance_jours: jours,
             ..Default::default()
         };
-        b.changer_regles(avec(5), 10).unwrap();
-        b.changer_regles(avec(9), 20).unwrap();
+        b.changer_regles(true, avec(5), 10).unwrap();
+        b.changer_regles(true, avec(9), 20).unwrap();
         assert_eq!(b.regles.versions.len(), 1);
-        b.restaurer_regles(20, 30).unwrap();
+        assert!(b.changer_regles(false, avec(3), 25).is_err());
+        assert!(b.restaurer_regles(false, 20, 25).is_err());
+        assert_eq!(b.regles.relance_jours, 9);
+        b.restaurer_regles(true, 20, 30).unwrap();
         assert_eq!(b.regles.relance_jours, 5);
         assert_eq!(b.regles.versions.len(), 2);
-        assert!(b.changer_regles(avec(0), 40).is_err());
+        assert!(b.changer_regles(true, avec(0), 40).is_err());
         assert!(b.regler_droits(false, |_| {}, 1).is_err());
     }
 
