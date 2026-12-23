@@ -284,18 +284,18 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
             continue;
         }
         let c = match k {
-            "no" => col(64.),
+            "no" => col(56.),
             "name" => FILL,
-            "brand" => col(120.),
-            "client" => col(120.),
-            "lead" => col(44.),
-            "status" => col(100.),
-            "quoted" => num(100.),
-            "invoiced" => num(90.),
-            "purchases" => num(85.),
-            "prevue" => num(100.),
-            "time" => num(132.),
-            _ => num(100.),
+            "brand" => col(108.),
+            "client" => col(110.),
+            "lead" => col(40.),
+            "status" => col(98.),
+            "quoted" => num(82.),
+            "invoiced" => num(78.),
+            "purchases" => num(72.),
+            "prevue" => num(96.),
+            "time" => num(120.),
+            _ => num(90.),
         };
         cols.push((k, c, name));
     }

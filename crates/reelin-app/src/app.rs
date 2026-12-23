@@ -1331,7 +1331,7 @@ impl ReelinApp {
             .unwrap_or_default();
         let client = (!societe.is_empty()).then(|| self.choix_client(&societe, cx));
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Client"));
-        let titre = cx.new(|cx| InputState::new(window, cx).placeholder("Projet"));
+        let titre = cx.new(|cx| InputState::new(window, cx).placeholder("Nom du dossier"));
         let sub = cx.subscribe_in(&recherche, window, |_, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
@@ -1478,7 +1478,7 @@ impl ReelinApp {
             return erreur(self, "Choisissez d'abord le client.");
         };
         if titre.is_empty() {
-            return erreur(self, "Le projet n'a pas de titre.");
+            return erreur(self, "Le dossier n'a pas de nom.");
         }
         let Some(cleis) = self.cleis.clone() else {
             return erreur(self, "La facturation n'est pas ouverte.");

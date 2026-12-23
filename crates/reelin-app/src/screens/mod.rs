@@ -21,6 +21,7 @@ use reelin_socle::theme::*;
 pub fn sans_coffre(app: &ReelinApp, t: &Tokens) -> Div {
     div()
         .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .items_center()

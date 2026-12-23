@@ -230,6 +230,7 @@ fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .child(div().font_weight(ui::W_STRONG).child("Bac à sable"))
@@ -298,6 +299,7 @@ fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(div().font_weight(ui::W_STRONG).child("Versions de Reelin"))

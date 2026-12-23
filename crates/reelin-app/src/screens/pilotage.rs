@@ -245,9 +245,9 @@ pub fn render(
         (
             "Marge réelle",
             c.marge_reelle.map(keur).unwrap_or_else(|| "—".into()),
-            "Dossiers entièrement facturés".into(),
+            "Dossiers soldés".into(),
             t.success_text,
-            "Le facturé moins les achats et le temps interne",
+            "Le facturé moins les achats et le temps interne, des dossiers entièrement facturés",
         ),
     ];
     if droit {
@@ -354,6 +354,7 @@ pub fn render(
         );
         let pile = div()
             .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .justify_end()

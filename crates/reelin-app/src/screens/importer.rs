@@ -305,6 +305,7 @@ fn source(ui: &ImportUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .child(div().font_weight(W_MEDIUM).child("Un tableau Excel ou CSV"))

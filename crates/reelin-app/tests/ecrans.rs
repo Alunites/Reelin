@@ -503,3 +503,15 @@ fn une_longue_journee_se_montre_par_morceaux(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!suite(cx));
 }
+
+/// « Créer un dossier » ouvre sa fenêtre au premier clic, et Échap la ferme.
+#[gpui_kit::test]
+fn creer_un_dossier_s_ouvre_au_clic(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir("dossiers", cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    cliquer(h, "reelin-new-dossier", cx);
+    assert!(app.read_with(cx, |a, _| a.dialogue.is_some()));
+    cx.simulate_keystrokes(h, "escape");
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.dialogue.is_none()));
+}

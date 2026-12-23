@@ -48,7 +48,7 @@ pub fn centre(
     let retard = l
         .echeance
         .as_ref()
-        .filter(|e| e.as_str() <= app.aujourdhui.as_str())
+        .filter(|e| e.as_str() < app.aujourdhui.as_str())
         .is_some();
 
     let pid = piste.to_owned();

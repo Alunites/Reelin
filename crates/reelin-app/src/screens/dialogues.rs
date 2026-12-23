@@ -228,7 +228,7 @@ pub fn render(
                 None => "Créer le dossier".to_owned(),
             };
             c = c
-                .child(kit::label(t, "Projet"))
+                .child(kit::label(t, "Nom du dossier"))
                 .child(Input::new(titre))
                 .child(kit::label(t, "Étape"))
                 .child(div().flex().child(choix))
