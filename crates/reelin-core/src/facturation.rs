@@ -302,6 +302,24 @@ pub fn number(pattern: &str, year: i32, n: u32) -> String {
     out
 }
 
+/// Un motif de numéro que Reelin sait remplir : un compteur, une année, rien d'autre entre
+/// accolades. Le mois n'est pas pris : la série est annuelle, un mois n'y dirait rien de juste.
+pub fn motif_valable(motif: &str) -> bool {
+    let (mut reste, mut compteurs) = (motif, 0);
+    while let Some(i) = reste.find('{') {
+        let Some(j) = reste[i..].find('}') else {
+            return false;
+        };
+        match &reste[i + 1..i + j] {
+            "YYYY" | "YY" => {}
+            t if !t.is_empty() && t.chars().all(|c| c == '#') => compteurs += 1,
+            _ => return false,
+        }
+        reste = &reste[i + j + 1..];
+    }
+    compteurs == 1
+}
+
 /// The counter of a number made by `pattern` this year (`D-2027-041` → 41).
 pub fn counter_of(pattern: &str, year: i32, s: &str) -> Option<u32> {
     // The pattern with the counter marked, the rest filled.
@@ -918,6 +936,10 @@ pub struct Invoice {
     pub notes: String,
     /// Purchases rebilled on it.
     pub rebilled: Vec<DocId>,
+    /// Reelin : le PDF tel qu'il est parti à l'émission (fichier scellé : identifiant, nom).
+    /// L'habillage ou les mentions peuvent changer ensuite, pas la facture déjà émise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<(String, String)>,
     pub created: Timestamp,
     pub updated: Timestamp,
 }

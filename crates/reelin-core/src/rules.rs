@@ -104,9 +104,34 @@ pub fn jours(date: &str) -> Option<i64> {
     Some(era * 146_097 + doe - 719_468)
 }
 
-/// Lundi à vendredi. Le jour 0 (1er janvier 1970) était un jeudi.
+/// Un jour travaillé : lundi à vendredi (le jour 0, 1er janvier 1970, était un jeudi), hors jours
+/// fériés.
 pub fn ouvre(jour: i64) -> bool {
-    (jour + 3).rem_euclid(7) < 5
+    (jour + 3).rem_euclid(7) < 5 && !ferie(jour)
+}
+
+/// Les jours fériés communs à toute la France (Code du travail, L3133-1).
+pub fn ferie(jour: i64) -> bool {
+    let (a, m, j) = civil(jour);
+    if matches!(
+        (m, j),
+        (1, 1) | (5, 1) | (5, 8) | (7, 14) | (8, 15) | (11, 1) | (11, 11) | (12, 25)
+    ) {
+        return true;
+    }
+    // Lundi de Pâques, Ascension, lundi de Pentecôte.
+    let p = paques(a);
+    [p + 1, p + 39, p + 50].contains(&jour)
+}
+
+/// Le dimanche de Pâques (calcul grégorien anonyme).
+fn paques(a: i64) -> i64 {
+    let (g, s, r) = (a % 19, a / 100, a % 100);
+    let h = (19 * g + s - s / 4 - (s - (s + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (s % 4) + 2 * (r / 4) - h - r % 4) % 7;
+    let m = (g + 11 * h + 22 * l) / 451;
+    let n = h + l - 7 * m + 114;
+    jours(&format!("{a}-{:02}-{:02}", n / 31, n % 31 + 1)).unwrap_or_default()
 }
 
 /// Le lundi de la semaine d'une date.
@@ -299,6 +324,27 @@ mod tests {
             )
             .unwrap();
         (b, m1, m2, p)
+    }
+
+    #[test]
+    fn jours_feries_sautes() {
+        let f = |d: &str| ferie(jours(d).unwrap());
+        for d in [
+            "2026-04-06",
+            "2026-05-14",
+            "2026-05-25",
+            "2027-03-29",
+            "2027-05-06",
+            "2027-05-17",
+            "2026-12-25",
+        ] {
+            assert!(f(d), "{d}");
+        }
+        assert!(!f("2026-12-24") && !f("2027-03-28"));
+        assert_eq!(
+            jours_ouvres_apres("2026-12-24", 1).as_deref(),
+            Some("2026-12-28")
+        );
     }
 
     #[test]

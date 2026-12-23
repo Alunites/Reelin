@@ -199,6 +199,7 @@ fn facture(id: u128, kind: InvoiceKind, lines: Vec<Line>) -> Invoice {
         sent_to: String::new(),
         notes: String::new(),
         rebilled: vec![],
+        pdf: None,
         created: 1_800_000_000,
         updated: 1_800_000_000,
     }

@@ -535,6 +535,8 @@ pub fn org(s: &mut crate::app::Session) {
         // Shown only: nothing sent from a screenshot.
         profile_sent: true,
         live: Default::default(),
+        attente: Default::default(),
+        attente_ecrite: None,
     });
 }
 

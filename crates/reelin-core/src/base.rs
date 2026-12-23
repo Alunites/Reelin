@@ -39,6 +39,12 @@ pub struct Base {
     pub a_effacer: Vec<(&'static str, String)>,
     /// Fiches changées, à sceller et enregistrer : (sorte, id, contenu).
     pub a_ecrire: Vec<(&'static str, String, serde_json::Value)>,
+    /// Fiches écrites par une version plus récente, que celle-ci ne sait pas lire.
+    pub illisibles: std::collections::BTreeSet<(&'static str, String)>,
+    /// Champs inconnus de cette version, par fiche.
+    /// Écritures refusées pour cette raison, à dire.
+    pub refusees: usize,
+    pub surplus: BTreeMap<(&'static str, String), serde_json::Map<String, serde_json::Value>>,
     /// Qui agit (nom affiché), pour l'historique.
     pub moi: String,
     /// Son identifiant de membre, dans une organisation (D-57, A4).
@@ -62,48 +68,59 @@ fn note<T: Fiche>(out: &mut Vec<(&'static str, String, serde_json::Value)>, f: &
 }
 
 impl Base {
-    /// Range une fiche lue (coffre ou serveur), sans la noter à écrire.
-    pub fn charger(&mut self, sorte: &str, v: serde_json::Value) {
-        fn put<T: Fiche>(m: &mut BTreeMap<String, T>, v: serde_json::Value) {
-            if let Ok(f) = serde_json::from_value::<T>(v) {
-                m.insert(f.id().to_owned(), f);
-            }
+    /// Range une fiche lue (coffre ou serveur), sans la noter à écrire. Une fiche que cette
+    /// version ne sait pas lire est comptée (`illisibles`) et ne sera pas écrasée ; un champ
+    /// qu'elle ne connaît pas est gardé pour la prochaine écriture (`surplus`).
+    pub fn charger(&mut self, sorte: &'static str, v: serde_json::Value) {
+        fn put<T: Fiche>(
+            m: &mut BTreeMap<String, T>,
+            v: &serde_json::Value,
+        ) -> Option<serde_json::Value> {
+            let f = serde_json::from_value::<T>(v.clone()).ok()?;
+            let relue = serde_json::to_value(&f).ok();
+            m.insert(f.id().to_owned(), f);
+            relue
         }
-        match sorte {
-            "r.brand" => put(&mut self.marques, v),
-            "r.company" => put(&mut self.societes, v),
-            "r.person" => put(&mut self.personnes, v),
-            "r.lead" => put(&mut self.pistes, v),
-            "r.activity" => put(&mut self.echanges, v),
-            "r.fact" => put(&mut self.faits, v),
-            "r.dossier" => put(&mut self.dossiers, v),
-            "r.asset" => put(&mut self.fichiers, v),
-            "r.import" => put(&mut self.lots, v),
-            "r.mapping" => {
-                if let Ok(c) = serde_json::from_value(v) {
-                    self.correspondances = c;
+        fn seule<T: Fiche>(place: &mut T, v: &serde_json::Value) -> Option<serde_json::Value> {
+            *place = serde_json::from_value::<T>(v.clone()).ok()?;
+            serde_json::to_value(&*place).ok()
+        }
+        let relue = match sorte {
+            "r.brand" => put(&mut self.marques, &v),
+            "r.company" => put(&mut self.societes, &v),
+            "r.person" => put(&mut self.personnes, &v),
+            "r.lead" => put(&mut self.pistes, &v),
+            "r.activity" => put(&mut self.echanges, &v),
+            "r.fact" => put(&mut self.faits, &v),
+            "r.dossier" => put(&mut self.dossiers, &v),
+            "r.asset" => put(&mut self.fichiers, &v),
+            "r.import" => put(&mut self.lots, &v),
+            "r.mapping" => seule(&mut self.correspondances, &v),
+            "r.goal" => put(&mut self.objectifs, &v),
+            "r.member" => put(&mut self.membres, &v),
+            "r.key" => put(&mut self.cles, &v),
+            "r.usage" => put(&mut self.depenses, &v),
+            "r.search" => put(&mut self.recherches, &v),
+            "r.export" => put(&mut self.modeles, &v),
+            "r.rights" => seule(&mut self.droits, &v),
+            "r.rules" => seule(&mut self.regles, &v),
+            "r.settings" => seule(&mut self.reglages, &v),
+            _ => return,
+        };
+        let id = v
+            .get("id")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        match (relue, v) {
+            (Some(serde_json::Value::Object(connus)), serde_json::Value::Object(mut plus)) => {
+                plus.retain(|k, _| !connus.contains_key(k));
+                if !plus.is_empty() {
+                    self.surplus.insert((sorte, id), plus);
                 }
             }
-            "r.goal" => put(&mut self.objectifs, v),
-            "r.member" => put(&mut self.membres, v),
-            "r.key" => put(&mut self.cles, v),
-            "r.usage" => put(&mut self.depenses, v),
-            "r.search" => put(&mut self.recherches, v),
-            "r.export" => put(&mut self.modeles, v),
-            "r.rights" => {
-                if let Ok(d) = serde_json::from_value(v) {
-                    self.droits = d;
-                }
-            }
-            "r.rules" => {
-                if let Ok(r) = serde_json::from_value(v) {
-                    self.regles = r;
-                }
-            }
-            "r.settings" => {
-                if let Ok(r) = serde_json::from_value(v) {
-                    self.reglages = r;
-                }
+            (None, _) => {
+                self.illisibles.insert((sorte, id));
             }
             _ => {}
         }
@@ -143,6 +160,15 @@ impl Base {
         v.reverse();
         v.retain(|(sorte, id, _)| vues.insert((*sorte, id.clone())));
         v.reverse();
+        for (sorte, id, f) in &mut v {
+            if let (Some(plus), Some(f)) =
+                (self.surplus.get(&(*sorte, id.clone())), f.as_object_mut())
+            {
+                for (k, x) in plus {
+                    f.entry(k.clone()).or_insert_with(|| x.clone());
+                }
+            }
+        }
         v
     }
 

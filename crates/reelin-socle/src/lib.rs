@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod assets;
+pub mod attente;
 pub mod bill_pdf;
 pub mod billing;
 pub mod catalogue;

@@ -684,6 +684,7 @@ impl SocleApp {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let Ok(idle) = this.update(cx, |app, cx| {
                     cx.notify();
+                    app.garder_attente();
                     app.update_due(cx);
                     // Every organization of the vault, each in turn (D-69).
                     for key in app.org_keys() {
@@ -738,7 +739,11 @@ impl SocleApp {
             mail_stand_in: None,
             menus_closed_at: None,
             _ticker: ticker,
-            _subs: vec![],
+            // Quittée hors connexion : rien n'est perdu.
+            _subs: vec![cx.on_app_quit(|app, _| {
+                app.garder_attente();
+                async {}
+            })],
             _activation: None,
         };
         app._activation = Some(cx.observe_window_activation(window, |this, window, cx| {

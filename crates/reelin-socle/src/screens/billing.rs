@@ -790,6 +790,11 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
         }
         "vat_number" => st.vat_number = v,
         "address" => st.address = v,
+        "quote_pattern" | "invoice_pattern" | "credit_pattern"
+            if !reelin_core::facturation::motif_valable(&v) =>
+        {
+            return Err("Motif de numéro : une suite de # entre accolades ({###}), et au besoin {YYYY} ou {YY}".into());
+        }
         "quote_pattern" => st.quote_pattern = v,
         "invoice_pattern" => st.invoice_pattern = v,
         "credit_pattern" => st.credit_pattern = v,
@@ -936,8 +941,8 @@ fn commit_invoice(
     let Some(mut inv) = doc(id).and_then(|id| b::invoice(s, id)).cloned() else {
         return Ok(());
     };
-    // Issued: never changed (a credit note corrects it), but for its notes.
-    if inv.issued() && f != "notes" {
+    // Issued: never changed (a credit note corrects it).
+    if inv.issued() {
         return Err(tr("An issued invoice is corrected by a credit note").to_owned());
     }
     match line {

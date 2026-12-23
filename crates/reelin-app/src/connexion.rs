@@ -390,7 +390,11 @@ pub fn dialogues(
 
 /// Le voyant de connexion au serveur de Cleis (vert : synchronisé, orange : serveur non joint,
 /// gris : connexion en cours ; un clic relance la synchronisation), pour la barre de Reelin.
-pub fn voyant(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) -> Option<AnyElement> {
+pub fn voyant(
+    cleis: &Entity<SocleApp>,
+    illisibles: usize,
+    cx: &mut gpui_kit::App,
+) -> Option<AnyElement> {
     cleis.update(cx, |app, cx| {
         let t = app.tokens(cx).clone();
         let o = app.session()?.org.as_ref()?;
@@ -408,6 +412,23 @@ pub fn voyant(cleis: &Entity<SocleApp>, cx: &mut gpui_kit::App) -> Option<AnyEle
             });
             (t.success_text, format!("Synchronisé avec {adresse}{quand}"))
         };
+        let s = app.session()?;
+        let mut texte = texte;
+        let mut couleur = couleur;
+        match reelin_socle::attente::combien(s) {
+            0 => {}
+            1 => texte.push_str(" · 1 changement non envoyé, gardé sur ce poste"),
+            n => texte.push_str(&format!(
+                " · {n} changements non envoyés, gardés sur ce poste"
+            )),
+        }
+        let illisibles = s.billing.illisibles.len() + illisibles;
+        if illisibles > 0 {
+            couleur = t.warning_text;
+            texte.push_str(&format!(
+                " · {illisibles} fiche(s) d'une version plus récente : mettez Reelin à jour"
+            ));
+        }
         Some(
             div()
                 .id("sync-status")

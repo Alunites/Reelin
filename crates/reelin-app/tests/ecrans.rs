@@ -819,3 +819,81 @@ fn sans_plateforme_le_statut_se_note(cx: &mut TestAppContext) {
     });
     assert!(session(&app, cx, |s| b::envoi(s, id).is_none()));
 }
+
+/// Une facture émise est figée : son PDF reste celui de l'émission quand les mentions changent,
+/// et Ctrl+Z ne défait pas ce qu'un collègue a changé depuis.
+#[gpui_kit::test]
+fn une_facture_emise_ne_change_plus(cx: &mut TestAppContext) {
+    use reelin_core::facturation::{Invoice, Line, Payment, doc_id};
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::bill_docs::pdf_of;
+    let (_, app) = ouvrir("dossiers", cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let id = doc_id();
+    let pdf = |cx: &mut TestAppContext| session(&app, cx, |s| pdf_of(s, id).unwrap());
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let modele = b::invoices(s)[0].clone();
+            let i = Invoice {
+                id,
+                number: String::new(),
+                steps: vec![],
+                payments: vec![],
+                quote: None,
+                lines: vec![Line {
+                    description: "Affiche".into(),
+                    qty: 1_000,
+                    price: 50_000,
+                    vat: 2_000,
+                    ..Default::default()
+                }],
+                ..modele
+            };
+            b::save(s, i, "essai")
+        });
+        a.bill_issue(id, cx);
+    });
+    let emis = pdf(cx);
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let mut st = b::settings(s);
+            st.legal_name = "Autre Nom SAS".into();
+            b::save(s, st, "mentions")?;
+            let mut i = b::invoice(s, id).unwrap().clone();
+            i.title = "Réécrite".into();
+            assert!(
+                b::write(s, i).is_err(),
+                "une facture émise ne se réécrit pas"
+            );
+            Ok(())
+        });
+    });
+    assert!(emis == pdf(cx), "le PDF envoyé reste le même");
+
+    // Un paiement noté ici, puis un autre par un collègue : Ctrl+Z refuse.
+    let payer = |cents| {
+        move |s: &mut reelin_socle::app::Session| {
+            let mut i = b::invoice(s, id).unwrap().clone();
+            i.payments.push(Payment {
+                cents,
+                ..Default::default()
+            });
+            i
+        }
+    };
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let i = payer(100)(s);
+            b::save(s, i, "paiement")
+        });
+        a.billing_do(cx, |s| {
+            let i = payer(200)(s);
+            b::write(s, i)
+        });
+        a.billing_undo(false, cx);
+    });
+    assert_eq!(
+        session(&app, cx, |s| b::invoice(s, id).unwrap().paid()),
+        300
+    );
+}

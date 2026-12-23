@@ -82,7 +82,13 @@ pub fn ecrire_fiches(
     space: SpaceId,
     base: &mut Base,
 ) -> anyhow::Result<Vec<(&'static str, String, serde_json::Value)>> {
-    let items = base.prendre_a_ecrire();
+    let mut items = base.prendre_a_ecrire();
+    let avant = items.len();
+    items.retain(|(sorte, id, _)| !base.illisibles.contains(&(*sorte, id.clone())));
+    if items.len() < avant {
+        // Écrire par-dessus effacerait ce que la version plus récente y a mis.
+        base.refusees += avant - items.len();
+    }
     let ecrire = || -> cleis_store::Result<()> {
         for (sorte, id, v) in &items {
             let quand = v.get("modifie").and_then(|m| m.as_i64()).unwrap_or(0);

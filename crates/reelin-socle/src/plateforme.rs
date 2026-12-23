@@ -512,6 +512,18 @@ impl SocleApp {
         if s.billing.suivi != tour {
             return;
         }
+        // Un PDF rangé, encore sur le serveur : lu avant de partir.
+        let maintenant = cleis_core::now();
+        let a_lire = b::envois(s).into_iter().find_map(|e| {
+            (!e.plateforme.is_empty()
+                && matches!(e.action(maintenant), Some(Action::Deposer))
+                && !docs::pdf_absent(s, e.facture).is_empty())
+            .then_some(e.facture)
+        });
+        if let Some(id) = a_lire {
+            self.bill_pdf_a_lire(id, cx, move |app, cx| app.bill_tour(tour, pause, cx));
+            return;
+        }
         let taches = preparer(s);
         let reste = b::envois(s).into_iter().any(|e| {
             !e.plateforme.is_empty() && matches!(e.etape, Etape::Attente | Etape::Demande)

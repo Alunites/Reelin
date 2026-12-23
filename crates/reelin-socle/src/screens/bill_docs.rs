@@ -146,6 +146,9 @@ pub fn delete_doc(s: &mut Session, id: DocId) -> Result<(), String> {
     let sp = b::space(s).unwrap_or_default();
     if let Some(q) = b::quote(s, id) {
         let what = crate::trf!("Quote {}", q.number);
+        if b::invoices(s).iter().any(|i| i.quote == Some(id)) {
+            return Err("Ce devis a des factures : il ne se supprime pas".into());
+        }
         if s.billing.ui.view == View::Quote(id) {
             s.billing.ui.view = View::Quotes;
         }
@@ -233,6 +236,7 @@ pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Opti
             .map(|q| q.vat_on_debits)
             .unwrap_or(st.vat_on_debits),
         steps: vec![],
+        pdf: None,
         payments: vec![],
         sent_to: String::new(),
         notes: String::new(),
@@ -591,8 +595,49 @@ impl SocleApp {
             match e.numero {
                 // Numéro déjà reçu, facture pas encore écrite : on finit.
                 Some(n) => self.bill_finir_emission(e, n, cx),
-                None => self.bill_demander_numero(e, cx),
+                None => self.bill_numeroter(e, cx),
             }
+        }
+    }
+
+    /// Le numéro n'est demandé qu'une fois la facture et son émission chez le serveur : si ce
+    /// poste s'arrête juste après, un autre finit l'émission et le numéro n'est pas perdu.
+    fn bill_numeroter(&mut self, e: reelin_core::numerotation::Emission, cx: &mut Context<Self>) {
+        self.garder_attente();
+        let Some(s) = self.session() else { return };
+        if crate::attente::combien(s) == 0 {
+            self.bill_demander_numero(e, cx);
+            return;
+        }
+        s.billing.a_numeroter.retain(|x| x.facture != e.facture);
+        s.billing.a_numeroter.push(e);
+        match s.org.as_mut() {
+            Some(o) if o.busy => o.again = true,
+            _ => self.org_sync(None, cx),
+        }
+    }
+
+    /// Après un tour de synchronisation : les numéros des factures bien arrivées.
+    pub fn bill_apres_envoi(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        if s.billing.a_numeroter.is_empty() {
+            return;
+        }
+        if s.org.as_ref().is_none_or(|o| o.error.is_some()) {
+            self.toast(
+                tr("Invoice not numbered yet: the server does not answer"),
+                cx,
+            );
+            return;
+        }
+        if crate::attente::combien(s) > 0 {
+            if let Some(o) = s.org.as_mut() {
+                o.again = true;
+            }
+            return;
+        }
+        for e in std::mem::take(&mut s.billing.a_numeroter) {
+            self.bill_demander_numero(e, cx);
         }
     }
 
@@ -699,7 +744,8 @@ impl SocleApp {
                     b::also(s, ws, e)
                 },
                 &what,
-            )
+            )?;
+            geler_pdf(s, id)
         });
     }
 
@@ -787,7 +833,8 @@ impl SocleApp {
                     b::also(s, ws, inv)
                 },
                 &what,
-            )
+            )?;
+            geler_pdf(s, id)
         });
     }
 
@@ -832,10 +879,32 @@ impl SocleApp {
         if self.bill_retenu(id, cx) {
             return;
         }
+        if self.bill_pdf_a_lire(id, cx, move |app, cx| app.bill_pdf(id, cx)) {
+            return;
+        }
         let Some((name, pdf)) = self.session().and_then(|s| pdf_of(s, id)) else {
             return;
         };
         self.bill_enregistrer_pdf(name, pdf, cx);
+    }
+
+    /// Le PDF rangé d'une facture émise est encore sur le serveur : il est lu, puis `puis`. Rend
+    /// faux quand il n'y a rien à attendre.
+    pub fn bill_pdf_a_lire(
+        &mut self,
+        id: DocId,
+        cx: &mut Context<Self>,
+        puis: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) -> bool {
+        let Some(s) = self.session() else {
+            return false;
+        };
+        let absents = pdf_absent(s, id);
+        let Some(space) = b::space(s).filter(|_| !absents.is_empty()) else {
+            return false;
+        };
+        self.lire_morceaux(space, absents, cx, puis);
+        true
     }
 
     /// « Enregistrer sous ».
@@ -901,6 +970,12 @@ impl SocleApp {
         }
         if to.trim().is_empty() {
             self.toast(tr("No address to send to"), cx);
+            return;
+        }
+        if !pdf_absent(s, id).is_empty() {
+            self.bill_pdf_a_lire(id, cx, move |app, cx| {
+                app.bill_send(id, to, subject, body, cx)
+            });
             return;
         }
         let Some((name, pdf)) = pdf_of(s, id) else {
@@ -1468,11 +1543,55 @@ fn send_mail(
 }
 
 /// A document's file name and PDF (an invoice's carries its Factur-X).
+///
+/// Une facture émise rend le PDF rangé à son émission, au bit près.
 pub fn pdf_of(s: &Session, id: DocId) -> Option<(String, Vec<u8>)> {
+    if let Some((fichier, nom)) = b::invoice(s, id).and_then(|i| i.pdf.clone()) {
+        let lu = lire_fichier(s, b::space(s)?, &fichier)?;
+        return Some((nom, lu));
+    }
     match rendu(s, id, false)? {
         Rendu::Pdf(name, pdf) => Some((name, pdf)),
         Rendu::Pages(..) => None,
     }
+}
+
+/// Range le PDF d'une facture qui vient d'être émise : l'habillage, les mentions ou les CGV
+/// peuvent changer ensuite, la facture envoyée reste celle-là.
+fn geler_pdf(s: &mut Session, id: DocId) -> Result<(), String> {
+    let Some(mut inv) = b::invoice(s, id)
+        .filter(|i| i.issued() && i.pdf.is_none())
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let (Some(sp), Some((nom, octets))) = (b::space(s), pdf_of(s, id)) else {
+        return Ok(());
+    };
+    inv.pdf = Some(ranger_fichier(s, sp, &nom, &octets)?);
+    b::write(s, inv)
+}
+
+/// Les morceaux du PDF rangé d'une facture restés sur le serveur (L-11).
+pub fn pdf_absent(s: &Session, id: DocId) -> Vec<String> {
+    b::invoice(s, id)
+        .and_then(|i| i.pdf.as_ref())
+        .and_then(|(f, _)| serde_json::from_str::<PageId>(&format!("\"{f}\"")).ok())
+        .map(|f| crate::org::morceaux_absents(s, f))
+        .unwrap_or_default()
+}
+
+/// Un fichier scellé de l'espace `sp`, ouvert ; `None` s'il n'est pas (tout) arrivé.
+pub fn lire_fichier(s: &Session, sp: cleis_core::SpaceId, id: &str) -> Option<Vec<u8>> {
+    let file = serde_json::from_str::<PageId>(&format!("\"{id}\"")).ok()?;
+    let key = s.vault.blob_key(sp).ok()?;
+    let mut octets = vec![];
+    let mut n = 0;
+    while let Ok(Some((_, scelle))) = s.vault.sealed_blob(file, n) {
+        octets.extend(key.open(file, n, &scelle).ok()?);
+        n += 1;
+    }
+    (!octets.is_empty()).then_some(octets)
 }
 
 /// The pages of a quote or an invoice, as its PDF draws them (the preview, 18/12/2026).

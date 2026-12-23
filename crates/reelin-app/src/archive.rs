@@ -39,20 +39,10 @@ fn reelin<'a, T: Fiche + serde::Serialize + 'a>(
 /// encore arrivé).
 pub fn justificatif(s: &Session, p: &Purchase) -> Option<(String, Vec<u8>)> {
     let (cle, nom) = p.file.as_ref()?;
-    Some((nom.clone(), scelle(s, p.space, cle)?))
-}
-
-/// Un fichier scellé dans l'espace `espace`, ouvert.
-fn scelle(s: &Session, espace: reelin_core::ids::SpaceId, cle: &str) -> Option<Vec<u8>> {
-    let id = serde_json::from_str::<cleis_core::PageId>(&format!("\"{cle}\"")).ok()?;
-    let key = s.vault.blob_key(espace.c()).ok()?;
-    let mut octets = vec![];
-    let mut n = 0;
-    while let Ok(Some((_, scelle))) = s.vault.sealed_blob(id, n) {
-        octets.extend(key.open(id, n, &scelle).ok()?);
-        n += 1;
-    }
-    (!octets.is_empty()).then_some(octets)
+    Some((
+        nom.clone(),
+        reelin_socle::screens::bill_docs::lire_fichier(s, p.space.c(), cle)?,
+    ))
 }
 
 /// Toute l'entreprise ouverte, en clair (à chiffrer avant de l'écrire).
@@ -114,10 +104,11 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
         );
     }
     let joints = (bi.purchases.iter().map(|p| (p.space, &p.file)))
-        .chain(bi.recues.iter().map(|r| (r.space, &r.fichier)));
+        .chain(bi.recues.iter().map(|r| (r.space, &r.fichier)))
+        .chain(bi.invoices.iter().map(|i| (i.space, &i.pdf)));
     for (espace, fichier) in joints {
         if let Some((cle, nom)) = fichier
-            && let Some(octets) = scelle(s, espace, cle)
+            && let Some(octets) = reelin_socle::screens::bill_docs::lire_fichier(s, espace.c(), cle)
         {
             a.fichiers.retain(|x| x.cle != *cle);
             a.fichiers.push(Fichier::de(cle, nom, &octets));

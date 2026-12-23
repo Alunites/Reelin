@@ -266,3 +266,55 @@ fn organisation_hors_du_disque(cx: &mut TestAppContext) {
     });
     assert_eq!(sur_disque(&chemin), 0);
 }
+
+/// Le fichier des changements non envoyés, à côté du coffre.
+fn attente(chemin: &Path, cle: &str) -> PathBuf {
+    PathBuf::from(format!("{}.attente-{cle}.json", chemin.display()))
+}
+
+/// Une modification faite puis l'app fermée avant l'envoi : elle repart à l'ouverture suivante.
+#[gpui_kit::test]
+fn changement_non_envoye_garde(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, code) = serveur(dir.path().join("srv"));
+    let chemin = dir.path().join("reelin.cleis");
+    let (h, app) = ouvrir(cx, &chemin);
+    cx.run_until_parked();
+    premier_lancement(cx, h, &app, &addr, &code);
+    synchroniser(cx, &app);
+    let cle = session(cx, &app, |s| s.org.as_ref().unwrap().m.key());
+    let espace = app
+        .update(cx, |a, cx| {
+            a.org_new_contacts_space("Général".into(), false, cx)
+        })
+        .expect("l'espace de l'organisation");
+    synchroniser(cx, &app);
+    let f = attente(&chemin, &cle);
+    app.update(cx, |a, _| a.garder_attente());
+    assert!(!f.exists(), "tout est chez le serveur");
+
+    ecrire(cx, &app, espace, "Exemple Coupure");
+    session(cx, &app, |s| {
+        assert_eq!(reelin_socle::attente::combien(s), 1)
+    });
+    app.update(cx, |a, _| a.garder_attente());
+    let garde = std::fs::read_to_string(&f).expect("gardé à côté du coffre");
+    assert!(
+        !garde.contains("Coupure"),
+        "scellé, illisible sur le disque"
+    );
+    cx.update(|cx| cx.update_window(h.into(), |_, w, _| w.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+
+    let (h, app) = ouvrir(cx, &chemin);
+    cx.run_until_parked();
+    unlock(cx, h, &app);
+    synchroniser(cx, &app);
+    assert!(
+        noms(cx, &app).iter().any(|n| n == "Exemple Coupure"),
+        "parti à l'ouverture suivante, puis relu"
+    );
+    app.update(cx, |a, _| a.garder_attente());
+    assert!(!f.exists(), "plus rien en attente");
+}

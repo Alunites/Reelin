@@ -51,6 +51,20 @@ pub struct Billing {
     /// Ctrl+Z in the Billing tab: the records as they were before each change.
     pub undo: Vec<Step>,
     pub redo: Vec<Step>,
+    /// Les chiffres des dossiers déjà calculés (`figures_of`).
+    pub memo: std::cell::RefCell<(
+        Option<std::time::Instant>,
+        std::collections::HashMap<PageId, Figures>,
+    )>,
+    /// Factures (noms de fiches) refusées par le serveur parce qu'un collègue a écrit après nous.
+    pub conflits: std::collections::BTreeSet<String>,
+    /// Factures à numéroter dès que leur contenu est chez le serveur.
+    pub a_numeroter: Vec<Emission>,
+    /// Fiches présentes mais illisibles par cette version (sorte, nom) : dites, jamais écrasées.
+    pub illisibles: std::collections::BTreeSet<(&'static str, String)>,
+    /// Ce qu'une version plus récente a mis dans une fiche et que celle-ci ne connaît pas : remis
+    /// à chaque écriture.
+    pub surplus: std::collections::BTreeMap<(&'static str, String), Champs>,
     pub ui: crate::screens::billing::BillingUi,
 }
 
@@ -61,7 +75,12 @@ pub struct Was {
     pub id: String,
     pub space: SpaceId,
     pub before: Option<String>,
+    /// Telle que ce pas l'a laissée : si elle a changé depuis (un collègue), Ctrl+Z ne la touche
+    /// pas.
+    pub apres: Option<String>,
 }
+
+pub type Champs = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Clone, Default)]
 pub struct Step {
@@ -203,9 +222,74 @@ pub fn commandes(s: &Session) -> Vec<&Commande> {
     in_space(s, space(s)).collect()
 }
 
+/// Lit une sorte fiche par fiche : une fiche illisible n'en cache aucune autre.
 fn load<R: Rec>(s: &mut Session) {
-    let v: Vec<R> = s.vault.bills(R::KIND).unwrap_or_default();
-    *R::list_mut(&mut s.billing) = v;
+    let brutes: Vec<serde_json::Value> = match s.vault.bills(R::KIND) {
+        Ok(v) => v,
+        // La sorte entière est illisible : ce qui était à l'écran reste.
+        Err(e) => {
+            eprintln!("Lecture impossible : {} : {e}", R::KIND);
+            s.billing.illisibles.insert((R::KIND, String::new()));
+            return;
+        }
+    };
+    s.billing.illisibles.retain(|(k, _)| *k != R::KIND);
+    s.billing.surplus.retain(|(k, _), _| *k != R::KIND);
+    let mut lues = Vec::with_capacity(brutes.len());
+    for v in brutes {
+        match lire::<R>(v) {
+            Ok((r, plus)) => {
+                if !plus.is_empty() {
+                    s.billing.surplus.insert((R::KIND, nom(&r)), plus);
+                }
+                lues.push(r);
+            }
+            Err(n) => {
+                s.billing.illisibles.insert((R::KIND, n));
+            }
+        }
+    }
+    *R::list_mut(&mut s.billing) = lues;
+}
+
+/// Une fiche et ses champs inconnus, ou le nom de celle qui ne se lit pas.
+fn lire<R: Rec>(v: serde_json::Value) -> Result<(R, Champs), String> {
+    let r: R = match serde_json::from_value(v.clone()) {
+        Ok(r) => r,
+        Err(_) => {
+            let texte = |c: &str| v.get(c).and_then(|x| x.as_str()).map(str::to_owned);
+            let cle = texte("id")
+                .or_else(|| texte("page"))
+                .unwrap_or_else(|| "main".into());
+            return Err(format!("{cle}-{}", texte("space").unwrap_or_default()));
+        }
+    };
+    let mut plus = match v {
+        serde_json::Value::Object(m) => m,
+        _ => Champs::new(),
+    };
+    if let Ok(serde_json::Value::Object(connus)) = serde_json::to_value(&r) {
+        plus.retain(|k, _| !connus.contains_key(k));
+    }
+    // Un champ connu laissé vide n'est pas réécrit : il n'est pas « inconnu ».
+    plus.retain(|_, x| !vide(x));
+    Ok((r, plus))
+}
+
+fn vide(x: &serde_json::Value) -> bool {
+    use serde_json::Value as V;
+    match x {
+        V::Null | V::Bool(false) => true,
+        V::String(s) => s.is_empty(),
+        V::Array(a) => a.is_empty(),
+        V::Object(o) => o.is_empty(),
+        V::Number(n) => n.as_f64() == Some(0.),
+        V::Bool(true) => false,
+    }
+}
+
+fn nom<R: Rec>(r: &R) -> String {
+    format!("{}-{}", r.key(), r.space())
 }
 
 /// Takes the Billing spaces out of the vault's spaces (they are never listed in the Vault).
@@ -219,6 +303,7 @@ pub fn take_spaces(s: &mut Session) {
 
 /// Reads every Billing record this vault opens.
 pub fn reload(s: &mut Session) {
+    *s.billing.memo.get_mut() = Default::default();
     load::<Settings>(s);
     load::<Rates>(s);
     load::<Shared>(s);
@@ -235,6 +320,52 @@ pub fn reload(s: &mut Session) {
     load::<ModeleDevis>(s);
     load::<Envoi>(s);
     load::<Recue>(s);
+}
+
+/// Avant de recevoir les fiches des collègues : nos factures émises que cette réception remplace,
+/// et si nos derniers changements dessus étaient encore à envoyer.
+pub fn avant_reception(s: &mut Session, recu: &cleis_core::org::Changes) -> Vec<(Invoice, bool)> {
+    let Some(org) = org_key(s) else {
+        return vec![];
+    };
+    let mut attendues = None;
+    let mut v = vec![];
+    for r in recu.rows.iter().filter(|r| r.kind == Invoice::KIND) {
+        let Some(i) = s.billing.invoices.iter().find(|i| nom(*i) == r.id) else {
+            continue;
+        };
+        if !i.issued() {
+            continue;
+        }
+        let en_attente = s.billing.conflits.contains(&r.id)
+            || attendues
+                .get_or_insert_with(|| s.vault.org_dirty(&org).unwrap_or_default())
+                .iter()
+                .any(|x| x.kind == r.kind && x.id == r.id);
+        v.push((i.clone(), en_attente));
+    }
+    for (i, _) in &v {
+        s.billing.conflits.remove(&nom(i));
+    }
+    v
+}
+
+/// Après : une facture émise ne redevient pas un brouillon, et un paiement noté des deux côtés en
+/// même temps reste des deux côtés.
+pub fn apres_reception(s: &mut Session, miennes: Vec<(Invoice, bool)>) {
+    for (ici, en_attente) in miennes {
+        let Some(recue) = s.billing.invoices.iter().find(|i| nom(*i) == nom(&ici)) else {
+            continue;
+        };
+        if !en_attente && recue.issued() {
+            continue;
+        }
+        if let Some(f) = reelin_core::numerotation::fusionner(&ici, recue)
+            && let Err(e) = write(s, f)
+        {
+            s.toast = Some(e.into());
+        }
+    }
 }
 
 // ------------------------------------------------------------------ scope
@@ -463,7 +594,23 @@ pub fn agenda_de(s: &Session, page: PageId) -> Vec<Work> {
 }
 
 /// A project's figures (70a, 70b).
+///
+/// Demandés à chaque dessin pour chaque dossier : gardés deux secondes, oubliés à chaque
+/// écriture ou lecture de fiches.
 pub fn figures_of(s: &Session, page: PageId) -> Figures {
+    let mut memo = s.billing.memo.borrow_mut();
+    if memo.0.is_none_or(|t| t.elapsed().as_secs() >= 2) {
+        *memo = (Some(std::time::Instant::now()), Default::default());
+    }
+    if let Some(f) = memo.1.get(&page) {
+        return f.clone();
+    }
+    let f = calculer(s, page);
+    memo.1.insert(page, f.clone());
+    f
+}
+
+fn calculer(s: &Session, page: PageId) -> Figures {
     let st = settings(s);
     let r = rates(s);
     let cat = crate::catalogue::catalogue(s);
@@ -632,6 +779,7 @@ pub fn was<R: Rec>(s: &Session, key: &str, space: SpaceId) -> Was {
             .iter()
             .find(|r| r.key() == key && r.space() == space)
             .map(json),
+        apres: None,
     }
 }
 
@@ -639,15 +787,40 @@ pub fn was<R: Rec>(s: &Session, key: &str, space: SpaceId) -> Was {
 pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
     r.touch(cleis_core::now());
     let (key, space) = (r.key(), r.space());
+    let n = nom(&r);
+    if s.billing.illisibles.contains(&(R::KIND, n.clone()))
+        || s.billing.illisibles.contains(&(R::KIND, String::new()))
+    {
+        return Err("Fiche écrite par une version plus récente : mettez Reelin à jour".into());
+    }
+    // Une facture émise ne change plus, d'où que vienne l'écriture.
+    if R::KIND == Invoice::KIND
+        && let (Some(avant), Ok(apres)) = (
+            Invoice::list(&s.billing)
+                .iter()
+                .find(|x| x.key() == key && x.space() == space),
+            serde_json::from_str::<Invoice>(&json(&r)),
+        )
+        && !reelin_core::numerotation::changement_permis(avant, &apres)
+    {
+        return Err(crate::i18n::tr("An issued invoice is corrected by a credit note").to_owned());
+    }
+    let mut v = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+    if let (Some(o), Some(plus)) = (v.as_object_mut(), s.billing.surplus.get(&(R::KIND, n))) {
+        for (k, x) in plus {
+            o.entry(k.clone()).or_insert_with(|| x.clone());
+        }
+    }
     if R::KIND.starts_with("r.") {
         // Reelin : ses sortes passent par le coffre comme celles de la facturation.
         let (nom, date) = R::range(&key, space, cleis_core::now());
-        s.vault.put_reelin(R::KIND, &nom, space, date, &r)
+        s.vault.put_reelin(R::KIND, &nom, space, date, &v)
     } else {
         s.vault
-            .put_bill(R::KIND, &key, space, cleis_core::now(), &r)
+            .put_bill(R::KIND, &key, space, cleis_core::now(), &v)
     }
     .map_err(|e| e.to_string())?;
+    *s.billing.memo.get_mut() = Default::default();
     let list = R::list_mut(&mut s.billing);
     match list
         .iter()
@@ -666,13 +839,51 @@ fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), Strin
         s.vault.purge_bill(R::KIND, key, space)
     }
     .map_err(|e| e.to_string())?;
+    *s.billing.memo.get_mut() = Default::default();
     R::list_mut(&mut s.billing).retain(|x| !(x.key() == key && x.space() == space));
     Ok(())
 }
 
-fn push(s: &mut Session, step: Step) {
+/// Une fiche telle qu'elle est maintenant, sans sa date d'écriture.
+fn etat(s: &Session, w: &Was) -> Option<String> {
+    fn de<R: Rec>(s: &Session, w: &Was) -> Option<String> {
+        was::<R>(s, &w.id, w.space).before
+    }
+    let j = match w.kind {
+        "bset" => de::<Settings>(s, w),
+        "brates" => de::<Rates>(s, w),
+        "bquote" => de::<Quote>(s, w),
+        "binvoice" => de::<Invoice>(s, w),
+        "bpurchase" => de::<Purchase>(s, w),
+        "bproj" => de::<ProjectBill>(s, w),
+        "r.catalog" => de::<crate::catalogue::Catalogue>(s, w),
+        "r.costs" => de::<CoutInterne>(s, w),
+        "r.time" => de::<TempsValide>(s, w),
+        "r.order" => de::<Commande>(s, w),
+        "r.template" => de::<ModeleDevis>(s, w),
+        "r.received" => de::<Recue>(s, w),
+        "contact" => s
+            .contacts
+            .iter()
+            .find(|c| c.id.to_string() == w.id)
+            .map(|c| serde_json::to_string(&c.billing).unwrap_or_default()),
+        // Émissions et transmissions : leurs propres règles (`put_back_any`).
+        _ => None,
+    }?;
+    let mut v: serde_json::Value = serde_json::from_str(&j).ok()?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("updated");
+        o.remove("modifie");
+    }
+    Some(v.to_string())
+}
+
+fn push(s: &mut Session, mut step: Step) {
     if step.records.is_empty() {
         return;
+    }
+    for i in 0..step.records.len() {
+        step.records[i].apres = etat(s, &step.records[i]);
     }
     s.billing.redo.clear();
     s.billing.undo.push(step);
@@ -828,34 +1039,55 @@ pub fn save_contact_billing(
     if c.billing == b {
         return Ok(());
     }
-    if s.tab == crate::app::Tab::Contacts {
+    let pas = if s.tab == crate::app::Tab::Contacts {
         s.remember_contacts(&[id]);
+        None
     } else {
-        push(
-            s,
-            Step {
-                records: vec![Was {
-                    kind: "contact",
-                    id: id.to_string(),
-                    space: c.space,
-                    before: Some(serde_json::to_string(&c.billing).unwrap_or_default()),
-                }],
-                what: c.display_name(),
-            },
-        );
-    }
+        Some(Step {
+            records: vec![Was {
+                kind: "contact",
+                id: id.to_string(),
+                space: c.space,
+                before: Some(serde_json::to_string(&c.billing).unwrap_or_default()),
+                apres: None,
+            }],
+            what: c.display_name(),
+        })
+    };
     c.billing = b;
     c.updated = cleis_core::now();
     s.vault.put_contact(&c).map_err(|e| e.to_string())?;
     if let Some(x) = s.contacts.iter_mut().find(|x| x.id == id) {
         *x = c;
     }
+    if let Some(p) = pas {
+        push(s, p);
+    }
     Ok(())
+}
+
+/// Une fiche effacée d'une organisation ne revient pas sous le même identifiant : le serveur
+/// refuse tout ce qui a été effacé. Ctrl+Z la remet donc sous un nouveau, et les autres pas en
+/// attente suivent.
+fn renommer(s: &mut Session, pas: &mut Step, ancien: &str) {
+    let neuf = reelin_core::facturation::doc_id().to_string();
+    let suivre = |p: &mut Step| {
+        for w in &mut p.records {
+            w.id = w.id.replace(ancien, &neuf);
+            for j in [&mut w.before, &mut w.apres].into_iter().flatten() {
+                *j = j.replace(ancien, &neuf);
+            }
+        }
+    };
+    suivre(pas);
+    s.billing.undo.iter_mut().for_each(suivre);
+    s.billing.redo.iter_mut().for_each(suivre);
 }
 
 impl SocleApp {
     /// Ctrl+Z / Ctrl+Shift+Z in the Billing tab.
     pub fn billing_undo(&mut self, redo: bool, cx: &mut Context<Self>) -> bool {
+        let demo = self.demo;
         let Some(s) = self.session() else {
             return false;
         };
@@ -895,12 +1127,42 @@ impl SocleApp {
             );
             return true;
         }
+        // Une fiche changée depuis par quelqu'un d'autre garde ce changement : pas entier refusé.
+        if step.records.iter().any(|w| etat(s, w) != w.apres) {
+            self.toast(
+                format!("Annulation impossible : {} a changé depuis", step.what),
+                cx,
+            );
+            return true;
+        }
+        let mut step = step;
+        if s.org.is_some() && !demo {
+            let revenus: Vec<String> = step
+                .records
+                .iter()
+                .filter(|w| {
+                    w.before.is_some()
+                        && w.apres.is_none()
+                        && matches!(
+                            w.kind,
+                            "bquote" | "binvoice" | "bpurchase" | "r.order" | "r.template"
+                        )
+                })
+                .map(|w| w.id.clone())
+                .collect();
+            for id in revenus {
+                renommer(s, &mut step, &id);
+            }
+        }
         let mut failed = None;
         for w in step.records.iter().rev() {
             match put_back_any(s, w) {
                 Ok(now) => back.records.push(now),
                 Err(e) => failed = Some(e),
             }
+        }
+        for i in 0..back.records.len() {
+            back.records[i].apres = etat(s, &back.records[i]);
         }
         if redo {
             s.billing.undo.push(back);
@@ -1434,5 +1696,26 @@ mod tests_exact {
         assert!(!rond.contains(",00") && !rond.contains(".00"));
         assert_eq!(parse_cents(&exact(2_850, "EUR")), Some(2_850));
         assert_eq!(whole(66, "EUR"), whole(100, "EUR"));
+    }
+}
+
+#[cfg(test)]
+mod tests_lecture {
+    use super::*;
+
+    #[test]
+    fn champ_inconnu_garde_et_fiche_illisible_nommee() {
+        let q = Quote {
+            id: reelin_core::facturation::doc_id(),
+            title: "Affiche".into(),
+            ..Default::default()
+        };
+        let mut v = serde_json::to_value(&q).unwrap();
+        v["nouveaute"] = serde_json::json!({"a": 1});
+        let (lue, plus) = lire::<Quote>(v.clone()).unwrap();
+        assert_eq!(lue, q);
+        assert_eq!(plus.keys().collect::<Vec<_>>(), ["nouveaute"]);
+        v["lines"] = serde_json::json!("autre forme");
+        assert_eq!(lire::<Quote>(v).unwrap_err(), nom(&q));
     }
 }

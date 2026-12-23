@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(av(&b).contacts, 2, "un autre secteur ne compte pas");
         assert_eq!(b.pistes[&food].statut, Statut::Invitee);
         // Sept jours ouvrés après le mercredi 23 décembre.
-        assert_eq!(b.pistes[&food].echeance.as_deref(), Some("2027-01-01"));
+        assert_eq!(b.pistes[&food].echeance.as_deref(), Some("2027-01-05"));
         b.changer_statut(&food, Statut::Connectee, 11).unwrap();
         b.marquer_envoyee(&food, JOUR, 12).unwrap();
         assert_eq!(b.pistes[&food].statut, Statut::Connectee);

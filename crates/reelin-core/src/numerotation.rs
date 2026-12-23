@@ -273,6 +273,55 @@ pub fn annulable(actuelle: Option<&Invoice>, avant: Option<&Invoice>) -> bool {
     }
 }
 
+/// Une facture émise ne change plus (CGI) : ses étapes, ses paiements, l'adresse d'envoi, les
+/// achats qu'elle refacture et son PDF rangé une fois, si ; le reste se corrige par un avoir.
+pub fn changement_permis(avant: &Invoice, apres: &Invoice) -> bool {
+    if !avant.issued() {
+        return true;
+    }
+    let fige = Invoice {
+        steps: apres.steps.clone(),
+        payments: apres.payments.clone(),
+        sent_to: apres.sent_to.clone(),
+        rebilled: apres.rebilled.clone(),
+        pdf: avant.pdf.clone().or_else(|| apres.pdf.clone()),
+        updated: apres.updated,
+        ..avant.clone()
+    };
+    apres.issued() && fige == *apres
+}
+
+/// Deux postes ont écrit la même facture : `ici` n'avait pas encore été envoyée quand `recue` est
+/// arrivée. La pièce émise l'emporte sur son brouillon, et rien de ce que chacun a noté dessus
+/// (étapes, paiements) n'est perdu. Rend `None` quand il n'y a rien à réécrire.
+pub fn fusionner(ici: &Invoice, recue: &Invoice) -> Option<Invoice> {
+    if !ici.issued() || (recue.issued() && recue.number != ici.number) {
+        return None;
+    }
+    if !recue.issued() {
+        return Some(ici.clone());
+    }
+    let mut f = recue.clone();
+    for e in &ici.steps {
+        if !f.steps.contains(e) {
+            f.steps.push(e.clone());
+        }
+    }
+    f.steps.sort_by_key(|e| e.at);
+    for p in &ici.payments {
+        let combien = |v: &[crate::facturation::Payment]| v.iter().filter(|x| *x == p).count();
+        if combien(&f.payments) < combien(&ici.payments) {
+            f.payments.push(p.clone());
+        }
+    }
+    f.payments.sort_by_key(|p| p.day);
+    f.pdf = f.pdf.or_else(|| ici.pdf.clone());
+    if f.sent_to.is_empty() {
+        f.sent_to.clone_from(&ici.sent_to);
+    }
+    (f != *recue).then_some(f)
+}
+
 /// Les numéros qui manquent dans une série, du plus petit pris jusqu'au plus haut, hors ceux
 /// d'émissions en cours (déjà demandés, pas encore écrits). Un trou expliqué par un orphelin
 /// reste listé : il faut le justifier.
@@ -299,6 +348,65 @@ pub fn manquants<'a>(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn motifs_de_numero() {
+        use crate::facturation::motif_valable;
+        assert!(motif_valable("F-{YYYY}-{####}") && motif_valable("{##}/{YY}"));
+        for m in ["F-{YYYY}{MM}-{###}", "F-{YYYY}", "F-{###", "{#}-{#}", ""] {
+            assert!(!motif_valable(m), "{m}");
+        }
+    }
+
+    #[test]
+    fn facture_emise_figee_et_fusionnee() {
+        use crate::facturation::{Payment, Step};
+        let etape = |state, at| Step {
+            state,
+            at,
+            note: String::new(),
+        };
+        let brouillon = Invoice {
+            title: "Affiche".into(),
+            ..Default::default()
+        };
+        let emise = Invoice {
+            number: "F-1".into(),
+            steps: vec![etape(InvoiceState::Issued, 10)],
+            ..brouillon.clone()
+        };
+        let avec = |cents| {
+            let mut f = emise.clone();
+            f.payments.push(Payment {
+                day: 3,
+                cents,
+                note: String::new(),
+            });
+            f
+        };
+        assert!(changement_permis(&brouillon, &emise));
+        assert!(changement_permis(&emise, &avec(100)));
+        assert!(!changement_permis(&emise, &brouillon));
+        let titre = Invoice {
+            title: "Autre".into(),
+            ..emise.clone()
+        };
+        assert!(!changement_permis(&emise, &titre));
+        // Un PDF rangé ne se remplace pas.
+        let pdf = |n: &str| Invoice {
+            pdf: Some((n.into(), "f.pdf".into())),
+            ..emise.clone()
+        };
+        assert!(changement_permis(&emise, &pdf("a")));
+        assert!(!changement_permis(&pdf("a"), &pdf("b")));
+        // Deux paiements notés chacun de son côté : les deux restent, une seule fois.
+        let f = fusionner(&avec(100), &avec(250)).unwrap();
+        assert_eq!(f.paid(), 350);
+        assert_eq!(fusionner(&avec(100), &f), None);
+        // Le brouillon d'un collègue n'efface pas l'émission.
+        assert_eq!(fusionner(&emise, &brouillon), Some(emise.clone()));
+        assert_eq!(fusionner(&brouillon, &emise), None);
+    }
 
     #[test]
     fn tirage_des_devis_et_commandes() {

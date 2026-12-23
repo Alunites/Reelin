@@ -1071,6 +1071,11 @@ impl ReelinApp {
         if let Err(e) = r {
             self.toast = Some(format!("Enregistrement impossible : {e}"));
         }
+        if std::mem::take(&mut self.base.refusees) > 0 {
+            self.toast = Some(
+                "Non enregistré : fiche d'une version plus récente, mettez Reelin à jour".into(),
+            );
+        }
         if let reelin_socle::app::Phase::Main(s) = &c.read(cx).phase {
             self.empreinte_contacts = crate::contacts::empreinte(&s.contacts);
         }
@@ -2457,7 +2462,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let voyant = if app.lieu == crate::entreprise::Lieu::Reel && !ferme {
         app.cleis
             .clone()
-            .and_then(|c| crate::connexion::voyant(&c, cx))
+            .and_then(|c| crate::connexion::voyant(&c, app.base.illisibles.len(), cx))
     } else {
         None
     };

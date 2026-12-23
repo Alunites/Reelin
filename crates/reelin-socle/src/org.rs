@@ -769,6 +769,10 @@ pub struct OrgSession {
     /// D-192: the live wait on the server (`/v1/wait`): one at a time, the count last seen,
     /// and after a failure, not before this time.
     pub live: Live,
+    /// Changements d'une ouverture précédente, pas encore pris par le serveur (`attente.rs`).
+    pub attente: Changes,
+    /// L'état du fichier d'attente, pour ne l'écrire que quand il change.
+    pub attente_ecrite: Option<u64>,
 }
 
 impl OrgSession {
@@ -958,8 +962,15 @@ impl SocleApp {
                 && local.pin_hours.is_some()
                 && local.pin_until.is_none_or(|t| cleis_core::now() >= t))
             .then(|| prompt_for(&local));
+            let attente = if demo {
+                Changes::default()
+            } else {
+                crate::attente::lire(&path, &key)
+            };
             let mut o = OrgSession {
                 m,
+                attente,
+                attente_ecrite: None,
                 token: None,
                 local,
                 state: None,
@@ -1261,9 +1272,13 @@ impl SocleApp {
         if let Some(k) = &known {
             rows.retain(|r| k.contains(&r.space));
         }
+        // Ce qu'une ouverture précédente n'a pas pu envoyer part d'abord.
+        let mut purged = s.vault.org_unsent_purges(&key).unwrap_or_default();
+        purged.extend(o.attente.purged.iter().cloned());
+        rows.extend(o.attente.rows.iter().cloned());
         let push = Changes {
             rows,
-            purged: s.vault.org_unsent_purges(&key).unwrap_or_default(),
+            purged,
             seq: 0,
             ..Default::default()
         };
@@ -1384,6 +1399,7 @@ impl SocleApp {
                 bare.remembered = None;
                 save_local(&path, &key, &bare);
                 let _ = s.vault.org_pushed(&sent.rows, &sent.purged);
+                o.attente = Changes::default();
                 // A push holds 16 MiB at most (a file's pieces, D-157): the rest goes at once.
                 if s.vault.org_has_dirty(&key).unwrap_or(false) {
                     o.again = true;
@@ -1391,6 +1407,12 @@ impl SocleApp {
                 let refus = !refused.is_empty();
                 // Audit L-1: what the server refused is put back as the server has it.
                 if !refused.is_empty() {
+                    // Un collègue a écrit après nous : sa copie arrive, la nôtre s'y ajoute.
+                    for ((k, id), w) in refused.iter().zip(&refused_why) {
+                        if k == "binvoice" && w.starts_with("older") {
+                            s.billing.conflits.insert(id.clone());
+                        }
+                    }
                     let spaces = s.vault.org_refused(&refused).unwrap_or_default();
                     o.full.extend(spaces);
                     o.again = true;
@@ -1413,7 +1435,9 @@ impl SocleApp {
                         }
                     }
                 }
+                let miennes = crate::billing::avant_reception(s, &changes);
                 apply_state(s, *state, &changes);
+                crate::billing::apres_reception(s, miennes);
                 // L-11 : le passage de cette organisation hors du fichier du poste.
                 crate::hors_disque::apres(s, &key, sent.rows.len(), refus);
                 // D-101: the profile set in Cleis, sent once to an organization showing another.
@@ -1575,6 +1599,7 @@ impl SocleApp {
             self.org_request::<_, MemberView>("/v1/me", req, |_, _, _| {}, cx);
         }
         self.org_followups(cx);
+        self.bill_apres_envoi(cx);
         // Mockup 58a: new members put in the groups their invitation named.
         self.apply_join_groups(cx);
         cx.notify();
