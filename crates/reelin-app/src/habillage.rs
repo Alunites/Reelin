@@ -493,43 +493,43 @@ impl ReelinApp {
     }
 }
 
-/// Un logo fictif (captures, `--menu habillage-essai`) : un bloc de couleur et trois barres.
-pub fn logo_essai() -> Vec<u8> {
-    let (w, h) = (240u32, 80u32);
-    let mut px = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let bloc = x < 70 && (8..72).contains(&y);
-            let barre = x >= 86
-                && [(14, 30), (38, 50), (58, 66)]
-                    .iter()
-                    .any(|(a, b)| (*a..*b).contains(&y))
-                && x < 86 + 150 - y;
-            let c = if bloc {
-                [243, 170, 85, 255]
-            } else if barre {
-                [40, 40, 52, 255]
-            } else {
-                [0, 0, 0, 0]
-            };
-            px.extend_from_slice(&c);
-        }
-    }
-    let mut out = vec![];
-    {
-        let mut e = png::Encoder::new(&mut out, w, h);
-        e.set_color(png::ColorType::Rgba);
-        e.set_depth(png::BitDepth::Eight);
-        if let Ok(mut wr) = e.write_header() {
-            let _ = wr.write_image_data(&px);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un logo fictif : un bloc de couleur et trois barres.
+    fn logo_essai() -> Vec<u8> {
+        let (w, h) = (240u32, 80u32);
+        let mut px = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let bloc = x < 70 && (8..72).contains(&y);
+                let barre = x >= 86
+                    && [(14, 30), (38, 50), (58, 66)]
+                        .iter()
+                        .any(|(a, b)| (*a..*b).contains(&y))
+                    && x < 86 + 150 - y;
+                let c = if bloc {
+                    [243, 170, 85, 255]
+                } else if barre {
+                    [40, 40, 52, 255]
+                } else {
+                    [0, 0, 0, 0]
+                };
+                px.extend_from_slice(&c);
+            }
+        }
+        let mut out = vec![];
+        {
+            let mut e = png::Encoder::new(&mut out, w, h);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            if let Ok(mut wr) = e.write_header() {
+                let _ = wr.write_image_data(&px);
+            }
+        }
+        out
+    }
 
     #[test]
     fn emplacements() {

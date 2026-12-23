@@ -1,21 +1,24 @@
-//! Facturation (décision D-57, A2) : catalogue d'activités et coût des personnes, réglages de
+//! Facturation (décision D-57, A2) : catalogue d'activités, réglages de
 //! l'entreprise, devis, factures et avoirs, achats, chiffres d'un dossier, contrôles des mentions,
 //! XML Factur-X (EN 16931). Reprise de `cleis_core::billing` (Cleis 0.4.8, lot 70, D-245 de Cleis),
 //! formats des fiches `b…` inchangés. Le temps passé arrive déjà converti en [`Work`] : la lecture
 //! de l'agenda reste dans l'app.
 //!
-//! Billing (lot 70, D-245): the activity catalog and each person's cost (70i), the company's
+//! Billing (lot 70, D-245): the activity catalog (70i), the company's
 //! billing settings (70h), quotes (70c), invoices and credit notes (70d), purchases (70e), and
-//! what a project earns: quoted, invoiced, purchases, time spent from the Calendar, gross and net
-//! margins, overruns (70a, 70b, 70j). Amounts in cents, quantities in thousandths, rates in basis
+//! what a project earns: quoted, invoiced, purchases, time spent from the Calendar, planned and
+//! real margins (L-12), overruns (70a, 70b, 70j). Amounts in cents, quantities in thousandths, rates in basis
 //! points (2000 = 20 %). No I/O: the app stores these records in the organization's Billing space
 //! (costs in its admins' space) and lays out the documents.
 
+use crate::catalogue::Catalogue;
+use crate::couts::CoutInterne;
 use crate::ids::{ContactId, EventId, MemberId, PageId, SpaceId, TaskId, Timestamp};
+use crate::marges::{Accord, Estimation};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// ------------------------------------------------------------------ catalog and costs (70i)
+// ------------------------------------------------------------------ catalog (70i)
 
 /// How an activity is sold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,42 +77,6 @@ impl Activity {
     }
 }
 
-/// Staff (cost from salary and charges) or freelancer (their rate).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CostKind {
-    #[default]
-    Staff,
-    Freelancer,
-}
-
-/// A person's cost (kept in the admins' space).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PersonCost {
-    pub id: String,
-    /// A member of the organization, or a contact (a freelancer).
-    pub member: Option<MemberId>,
-    pub contact: Option<ContactId>,
-    pub name: String,
-    pub kind: CostKind,
-    pub per_day: Option<i64>,
-    pub per_hour: Option<i64>,
-    /// Activity ids.
-    pub activities: Vec<String>,
-}
-
-impl PersonCost {
-    /// The cost of a number of minutes.
-    pub fn cost_of(&self, minutes: i64, minutes_a_day: i64) -> i64 {
-        match (self.per_day, self.per_hour) {
-            (Some(d), _) => d * minutes / minutes_a_day.max(1),
-            (None, Some(h)) => h * minutes / 60,
-            _ => 0,
-        }
-    }
-}
-
 /// Who sees something (70i): admins only, admins and a narrower circle (project leads, or the
 /// person themselves), everyone who opens Billing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,8 +91,6 @@ pub enum Who {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Visibility {
-    /// Day costs: admins, leads too, everyone.
-    pub day_costs: Who,
     /// Time per person: admins, the person too, everyone.
     pub time: Who,
     /// Project margins: admins, leads too, everyone.
@@ -137,7 +102,6 @@ pub struct Visibility {
 impl Default for Visibility {
     fn default() -> Self {
         Self {
-            day_costs: Who::Admins,
             time: Who::Some,
             margins: Who::Some,
             done_only: false,
@@ -158,22 +122,6 @@ pub struct Rates {
 impl Rates {
     pub fn activity(&self, id: &str) -> Option<&Activity> {
         self.activities.iter().find(|a| a.id == id)
-    }
-}
-
-/// Each person's cost (record `bcosts`, admins' space).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Costs {
-    /// The organization's admins' space it is kept in.
-    pub space: SpaceId,
-    pub people: Vec<PersonCost>,
-    pub updated: Timestamp,
-}
-
-impl Costs {
-    pub fn of_member(&self, m: MemberId) -> Option<&PersonCost> {
-        self.people.iter().find(|p| p.member == Some(m))
     }
 }
 
@@ -447,6 +395,9 @@ pub struct Line {
     /// Section : le client ne voit que son titre, son descriptif et son sous-total.
     #[serde(skip_serializing_if = "non")]
     pub total_seul: bool,
+    /// L-09 : l'option de l'activité vendue (« Paris », « 5 CV »).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub variante: String,
     /// Section : pas de sous-total.
     #[serde(skip_serializing_if = "non")]
     pub sans_sous_total: bool,
@@ -454,6 +405,10 @@ pub struct Line {
 
 fn non(b: &bool) -> bool {
     !*b
+}
+
+fn sans_estimation(e: &Estimation) -> bool {
+    *e == Estimation::default()
 }
 
 fn zero(n: &u32) -> bool {
@@ -844,6 +799,12 @@ pub struct Quote {
     /// La remise commerciale sur tout le devis, en points de base (500 : 5 %).
     #[serde(skip_serializing_if = "zero")]
     pub remise: u32,
+    /// Reelin (L-12) : l'objectif de coût, figé à l'envoi. Jamais imprimé.
+    #[serde(skip_serializing_if = "sans_estimation")]
+    pub estimation: Estimation,
+    /// Reelin (L-05, L-07) : l'accord d'un responsable, demandé ou donné.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accord: Option<Accord>,
     /// The invoices made from it.
     pub invoices: Vec<DocId>,
     pub created: Timestamp,
@@ -1084,15 +1045,13 @@ pub struct ProjectBill {
 }
 
 /// What an admin's Cleis computes for the others (record `bshared`, Billing space): each
-/// project's internal cost and net margin, and the people's costs when Who sees what lets
-/// others see them.
+/// project's internal cost.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shared {
     pub space: SpaceId,
     /// Page → (internal cost, minutes by person cost, cost per activity).
     pub projects: BTreeMap<String, SharedProject>,
-    pub costs: Option<Costs>,
     pub updated: Timestamp,
 }
 
@@ -1129,6 +1088,8 @@ pub struct ActivityLine {
     pub sold: i64,
     pub spent: i64,
     pub sale: i64,
+    /// L'objectif de coût de ses lignes au devis (L-12).
+    pub objectif: i64,
     pub cost: i64,
     /// Who did it: members, names.
     pub members: Vec<MemberId>,
@@ -1155,6 +1116,8 @@ pub struct Figures {
     pub invoiced: i64,
     pub to_invoice: i64,
     pub purchases: i64,
+    /// L'objectif de coût du devis (L-12) ; `None` sans devis.
+    pub objectif: Option<i64>,
     /// Internal time: minutes, and their cost (`None` when the costs are not known here).
     pub internal: i64,
     pub internal_cost: Option<i64>,
@@ -1168,18 +1131,27 @@ pub struct Figures {
 }
 
 impl Figures {
-    pub fn gross(&self) -> Option<i64> {
-        (self.quoted > 0).then(|| self.quoted - self.purchases)
+    /// La marge prévue : le devis moins son objectif de coût.
+    pub fn prevue(&self) -> Option<i64> {
+        Some(self.quoted - self.objectif?)
     }
-    pub fn net(&self) -> Option<i64> {
-        Some(self.gross()? - self.internal_cost?)
+    /// Ce que le dossier a coûté à ce jour : achats, frais et temps interne (`None` : le coût
+    /// moyen d'une journée n'est pas connu ici).
+    pub fn depense(&self) -> Option<i64> {
+        Some(self.purchases + self.internal_cost?)
+    }
+    /// La marge réelle à ce jour : le facturé moins les dépenses. `None` tant que rien n'est
+    /// facturé.
+    pub fn reelle(&self) -> Option<i64> {
+        (self.invoiced != 0).then_some(())?;
+        Some(self.invoiced - self.depense()?)
+    }
+    /// Le devis est entièrement facturé : la marge réelle est celle du dossier fini.
+    pub fn soldee(&self) -> bool {
+        self.quoted > 0 && self.invoiced >= self.quoted
     }
     pub fn over(&self) -> i64 {
         self.lines.iter().map(ActivityLine::over).sum()
-    }
-    /// Percent of the quote, rounded.
-    pub fn pct(&self, v: i64) -> Option<i64> {
-        (self.quoted > 0).then(|| (v * 100 + self.quoted / 2).div_euclid(self.quoted))
     }
 }
 
@@ -1232,8 +1204,9 @@ pub struct Inputs<'a> {
     pub work: Vec<Work>,
     pub rates: &'a Rates,
     pub settings: &'a Settings,
-    /// Known only to who may see the costs.
-    pub costs: Option<&'a Costs>,
+    pub catalogue: &'a Catalogue,
+    /// Le coût moyen d'une journée interne, connu des administrateurs.
+    pub interne: Option<&'a CoutInterne>,
     /// The internal cost computed by an admin (`bshared`), for the others.
     pub shared: Option<&'a SharedProject>,
     pub today: i64,
@@ -1272,8 +1245,15 @@ pub fn figures(i: &Inputs) -> Figures {
                 lines.entry(Some(a.clone())).or_default().sale += ql.amount();
             }
         }
+        let mut total = 0;
+        for o in crate::marges::objectifs(q, i.catalogue, i.rates) {
+            total += o.cout;
+            if let LineKind::Activity(a) = &q.lines[o.rang].kind {
+                lines.entry(Some(a.clone())).or_default().objectif += o.cout;
+            }
+        }
+        f.objectif = Some(total);
     }
-    let mut internal_cost = i.costs.map(|_| 0i64);
     for w in &i.work {
         let l = lines.entry(w.activity.clone()).or_default();
         l.activity = w.activity.clone();
@@ -1283,17 +1263,8 @@ pub fn figures(i: &Inputs) -> Figures {
                 if !l.members.contains(&m) {
                     l.members.push(m);
                 }
-                if let Some(c) = i.costs.and_then(|c| c.of_member(m)) {
-                    // A freelancer's time is paid through their purchases.
-                    if c.kind == CostKind::Staff {
-                        let cost = c.cost_of(w.minutes, mad);
-                        l.cost += cost;
-                        if let Some(t) = internal_cost.as_mut() {
-                            *t += cost;
-                        }
-                        f.internal += w.minutes;
-                    }
-                } else {
+                // Une personne payée sur facture est comptée dans les achats.
+                if i.interne.is_none_or(|c| c.interne(m)) {
                     f.internal += w.minutes;
                 }
             }
@@ -1304,10 +1275,13 @@ pub fn figures(i: &Inputs) -> Figures {
             }
         }
     }
-    if internal_cost.is_none()
-        && let Some(sh) = i.shared
-    {
-        internal_cost = Some(sh.internal_cost);
+    let calcule = i.interne.map(|c| c.du_temps(&i.work, mad));
+    let interne = match &calcule {
+        Some(v) => v.as_ref(),
+        None => i.shared,
+    };
+    if let Some(sh) = interne {
+        f.internal_cost = Some(sh.internal_cost);
         for (a, c) in &sh.by_activity {
             if let Some(l) = lines.get_mut(&Some(a.clone())) {
                 l.cost += c;
@@ -1336,7 +1310,6 @@ pub fn figures(i: &Inputs) -> Figures {
             )),
         }
     }
-    f.internal_cost = internal_cost;
     f.sold = lines.values().map(|l| l.sold).sum();
     f.spent = lines.values().map(|l| l.spent).sum();
     let order: Vec<&str> = i.rates.activities.iter().map(|a| a.id.as_str()).collect();
@@ -1994,16 +1967,11 @@ mod tests {
             ..Default::default()
         };
         let hugo = MemberId::new();
-        let costs = Costs {
-            people: vec![PersonCost {
-                id: "h".into(),
-                member: Some(hugo),
-                kind: CostKind::Staff,
-                per_day: Some(32_000),
-                ..Default::default()
-            }],
+        let interne = CoutInterne {
+            jour: Some(32_000),
             ..Default::default()
         };
+        let catalogue = Catalogue::default();
         let page = PageId::new();
         let q = Quote {
             id: doc_id(),
@@ -2038,14 +2006,18 @@ mod tests {
             work,
             rates: &rates,
             settings: &settings,
-            costs: Some(&costs),
+            catalogue: &catalogue,
+            interne: Some(&interne),
             shared: None,
             today: 0,
         });
         assert_eq!(f.quoted, 360_000);
-        assert_eq!(f.gross(), Some(240_000));
+        // Objectif : 75 % du devis. Rien n'est facturé, la marge réelle attend.
+        assert_eq!(f.objectif, Some(270_000));
+        assert_eq!(f.prevue(), Some(90_000));
         assert_eq!(f.internal_cost, Some(144_000));
-        assert_eq!(f.net(), Some(96_000));
+        assert_eq!(f.depense(), Some(264_000));
+        assert_eq!(f.reelle(), None);
         let edit = f
             .lines
             .iter()

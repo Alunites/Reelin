@@ -4,10 +4,12 @@
 
 pub mod app;
 pub mod archive;
+pub mod captures;
 pub mod connexion;
 pub mod contacts;
 pub mod entreprise;
 pub mod export;
+pub mod export_facturation;
 pub mod facturation;
 pub mod habillage;
 pub mod ia;

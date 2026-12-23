@@ -182,154 +182,6 @@ fn apercu_prix(
         )
 }
 
-/// « Coût selon » : le coût de référence de l'activité (le métier) ou celui d'une personne qui
-/// la fait (statut, base, coefficient), pour simuler la marge (14/12/2026). Rien n'est enregistré.
-fn cout_selon(
-    s: &Session,
-    a: &Activity,
-    f: &crate::catalogue::Fiche,
-    t: &Tokens,
-    cx: &mut Context<SocleApp>,
-) -> Option<Div> {
-    let costs = b::costs(s).filter(|_| b::sees_costs(s))?;
-    let gens: Vec<_> = costs
-        .people
-        .iter()
-        .filter(|p| p.activities.contains(&a.id))
-        .collect();
-    if gens.is_empty() {
-        return None;
-    }
-    let cur = b::settings(s).currency;
-    let heures = i64::from(b::settings(s).hours_a_day.max(1));
-    let couts = crate::couts::couts(s);
-    let prix = k::prix(a);
-    // Le coût d'une personne ramené à l'unité vendue.
-    let par_unite = |jour: Option<i64>| match a.unit {
-        Unit::Hour => jour.map(|j| j / heures),
-        _ => jour,
-    };
-    let choisie = s.billing.ui.cat_cout_qui.clone();
-    let ligne = |id: String,
-                 nom: String,
-                 detail: String,
-                 cout: Option<i64>,
-                 on: bool,
-                 cx: &mut Context<SocleApp>| {
-        let mg = k::marge(prix, cout);
-        let qui = (!id.is_empty()).then_some(id.clone());
-        div()
-            .id(SharedString::from(format!("cat-qui-{id}")))
-            .px(px(8.))
-            .py(px(5.))
-            .rounded(RADIUS_SM)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_pointer()
-            .when(on, |d| d.bg(t.accent_soft))
-            .when(!on, |d| d.hover(|d| d.bg(t.surface_hover)))
-            .child(
-                div()
-                    .w(px(14.))
-                    .when(on, |d| d.child(icon("check", 13., t.accent_text))),
-            )
-            .child(
-                div().flex_1().min_w_0().flex().flex_col().child(nom).child(
-                    div()
-                        .text_size(TEXT_XS)
-                        .text_color(t.text_faint)
-                        .child(detail),
-                ),
-            )
-            .child(
-                div().text_color(t.text_muted).child(
-                    cout.map(|v| b::exact(v, &cur))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(44.))
-                    .flex()
-                    .justify_end()
-                    .text_color(match mg {
-                        Some(m) if m < 25 => t.warning_text,
-                        Some(_) => t.success_text,
-                        None => t.text_faint,
-                    })
-                    .child(mg.map(|m| format!("{m} %")).unwrap_or_default()),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(s) = this.session() {
-                    s.billing.ui.cat_cout_qui = qui.clone();
-                }
-                cx.notify();
-            }))
-            .test_support()
-    };
-    let mut liste = div()
-        .flex()
-        .flex_col()
-        .gap(px(1.))
-        .p(px(4.))
-        .rounded(RADIUS_MD)
-        .border_1()
-        .border_color(t.line)
-        .child(ligne(
-            String::new(),
-            format!("Métier : {}", a.name),
-            "coût de référence".into(),
-            f.cout,
-            choisie.is_none(),
-            cx,
-        ));
-    for p in gens {
-        let base = couts.base(&p.id);
-        let st = base
-            .map(|b| b.statut)
-            .unwrap_or_else(|| crate::couts::statut_de(p.kind));
-        let detail = match base.and_then(|b| b.montant) {
-            Some(m) if st == crate::couts::Statut::Independant => {
-                format!("{} · {} HT", st.libelle(), b::exact(m, &cur))
-            }
-            Some(m) => format!(
-                "{} · {} {} {}",
-                st.libelle(),
-                b::exact(m, &cur),
-                st.base(),
-                crate::couts::ecrire_coef(couts.coef(st))
-            ),
-            None => st.libelle().to_owned(),
-        };
-        let on = choisie.as_deref() == Some(p.id.as_str());
-        liste = liste.child(ligne(
-            p.id.clone(),
-            p.name.clone(),
-            detail,
-            par_unite(p.per_day),
-            on,
-            cx,
-        ));
-    }
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .id("cat-cout-selon")
-                    .text_size(TEXT_XS)
-                    .font_weight(W_MEDIUM)
-                    .text_color(t.text_faint)
-                    .child("Coût selon")
-                    .tooltip(tip("Simulation : la marge avec le coût du métier ou d'une personne qui le fait")),
-            )
-            .child(liste),
-    )
-}
-
 fn en_attente_app(app: &mut SocleApp, key: &str, cx: &gpui_kit::App) -> bool {
     app.session().is_some_and(|s| en_attente(s, key, cx))
 }
@@ -765,8 +617,8 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<
                 side_item(
                     "cat-couts",
                     t,
-                    Some("users"),
-                    "Coût des personnes",
+                    Some("pie"),
+                    "Coûts et marges",
                     None,
                     v == View::Costs,
                 )
@@ -1188,9 +1040,6 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             .when(!ouverte, |d| d.hover(|d| d.bg(t.surface_hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(s) = this.session() {
-                    if s.billing.ui.cat_fiche.as_deref() != Some(id.as_str()) {
-                        s.billing.ui.cat_cout_qui = None;
-                    }
                     s.billing.ui.cat_fiche = Some(id.clone());
                 }
                 cx.notify();
@@ -1589,6 +1438,179 @@ fn menu_prix(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> gpui_kit::A
     popup_below_left(drop_in(m.test_support()), CONTROL_SM).into_any_element()
 }
 
+/// Une ligne de cases sous un petit titre, dans la fiche d'une activité.
+fn bloc_fiche(t: &Tokens, id: &'static str, titre: &'static str, aide: &'static str) -> Div {
+    div().w_full().flex().flex_col().gap(px(4.)).child(
+        div()
+            .id(id)
+            .text_size(TEXT_XS)
+            .font_weight(W_MEDIUM)
+            .text_color(t.text_faint)
+            .child(titre)
+            .tooltip(tip(aide)),
+    )
+}
+
+/// Le prix encadré (L-07) : entre ces deux montants, le devis change le prix librement.
+fn prix_encadre(
+    s: &Session,
+    a: &Activity,
+    f: &crate::catalogue::Fiche,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Option<Div> {
+    let cur = b::settings(s).currency;
+    let admin = b::is_admin(s);
+    if !admin && !f.encadree() {
+        return None;
+    }
+    let mut case = |cle: &str, v: Option<i64>, ph: &'static str| {
+        let texte = v.map(|x| b::exact(x, &cur)).unwrap_or_default();
+        if admin {
+            let key = format!("catf.{}.{cle}", a.id);
+            a_valider_case(
+                s,
+                key.clone(),
+                field_box(s, key, &texte, ph, t, true),
+                t,
+                cx,
+            )
+            .into_any_element()
+        } else {
+            div().child(texte).into_any_element()
+        }
+    };
+    let bas = case("plancher", f.plancher, "Prix fixe");
+    let haut = case("plafond", f.plafond, "Prix fixe");
+    Some(
+        bloc_fiche(
+            t,
+            "cat-encadre",
+            "Prix modifiable dans le devis, de … à …",
+            "Vides : le prix du catalogue ne se change pas dans un devis. Hors de cette fourchette, un responsable donne son accord",
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(bas))
+                .child(div().text_color(t.text_faint).child("à"))
+                .child(div().flex_1().min_w_0().child(haut)),
+        ),
+    )
+}
+
+/// Les options d'une activité (L-09) : repas à Paris ou en province, puissance fiscale…
+fn options_prix(
+    s: &Session,
+    a: &Activity,
+    f: &crate::catalogue::Fiche,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Option<Div> {
+    let cur = b::settings(s).currency;
+    let admin = b::is_admin(s);
+    if !admin && f.options.is_empty() {
+        return None;
+    }
+    let mut d = bloc_fiche(
+        t,
+        "cat-options",
+        "Options",
+        "Le devis propose ces options ; chacune a son prix, et son coût s'il diffère de l'objectif",
+    );
+    for (i, o) in f.options.iter().enumerate() {
+        let mut case = |cle: &str, v: String, ph: &'static str, droite: bool| {
+            if admin {
+                let key = format!("cato.{}.{i}.{cle}", a.id);
+                a_valider_case(s, key.clone(), field_box(s, key, &v, ph, t, droite), t, cx)
+                    .into_any_element()
+            } else {
+                div().child(v).into_any_element()
+            }
+        };
+        let nom = case("nom", o.nom.clone(), "Nom", false);
+        let prix = case("prix", b::exact(o.prix, &cur), "Prix", true);
+        let cout = case(
+            "cout",
+            o.cout.map(|x| b::exact(x, &cur)).unwrap_or_default(),
+            "Coût",
+            true,
+        );
+        let id = a.id.clone();
+        d = d.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().flex_1().min_w_0().child(nom))
+                .child(div().w(px(76.)).flex_none().child(prix))
+                .when(admin, |d| {
+                    d.child(div().w(px(70.)).flex_none().child(cout)).child(
+                        icon_button(SharedString::from(format!("cat-opt-x-{i}")), t, "x", true)
+                            .tooltip(tip("Retirer cette option"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let id = id.clone();
+                                this.billing_do(cx, |s| {
+                                    k::changer_options(s, &id, |v| {
+                                        if i < v.len() {
+                                            v.remove(i);
+                                        }
+                                    })
+                                })
+                            }))
+                            .test_support(),
+                    )
+                }),
+        );
+    }
+    if admin {
+        let (id1, id2) = (a.id.clone(), a.id.clone());
+        d = d.child(
+            div()
+                .flex()
+                .gap(px(4.))
+                .child(
+                    button("cat-opt-plus", t, BtnKind::Ghost, true)
+                        .child(icon("plus", 14., t.text_muted))
+                        .child("Option")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let id = id1.clone();
+                            this.billing_do(cx, |s| {
+                                k::changer_options(s, &id, |v| {
+                                    let nom = k::nom_option(v);
+                                    v.push(k::OptionPrix {
+                                        nom,
+                                        ..Default::default()
+                                    })
+                                })
+                            })
+                        }))
+                        .test_support(),
+                )
+                .when(f.options.is_empty(), |d| {
+                    d.child(
+                        button("cat-opt-km", t, BtnKind::Ghost, true)
+                            .child(icon("car", 14., t.text_muted))
+                            .child("Barème kilométrique")
+                            .tooltip(tip(
+                                "Une option par puissance fiscale, au barème 2026 (voiture, jusqu'à 5 000 km par an)",
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let id = id2.clone();
+                                this.billing_do(cx, |s| {
+                                    k::changer_options(s, &id, |v| *v = k::bareme_kilometrique())
+                                })
+                            }))
+                            .test_support(),
+                    )
+                }),
+        );
+    }
+    Some(d)
+}
+
 /// La fiche de l'activité ouverte.
 fn panneau(
     s: &Session,
@@ -1720,7 +1742,8 @@ fn panneau(
             })
             .collect(),
     );
-    let simulation = cout_selon(s, a, &f, t, cx);
+    let encadre = prix_encadre(s, a, &f, t, cx);
+    let options = options_prix(s, a, &f, t, cx);
     let unites = [
         (Unit::Day, "Au jour"),
         (Unit::Hour, "À l'heure"),
@@ -2036,7 +2059,8 @@ fn panneau(
             )
         })
         .children(sous_le_cout)
-        .children(simulation)
+        .children(encadre)
+        .children(options)
         .child(ch_texte)
         .child(
             div()
@@ -2178,6 +2202,7 @@ impl SocleApp {
                 }
                 .into(),
                 parent,
+                part: None,
             });
             k::enregistrer(s, c, "Nouveau dossier")
         });

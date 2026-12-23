@@ -1,10 +1,12 @@
-//! Export des pistes en Excel (.xlsx) ou en CSV, avec les colonnes que l'import relit : un
-//! fichier exporté se réimporte sans réglage.
+//! Écriture d'un tableau en Excel (.xlsx) ou en CSV, et export des pistes avec les colonnes que
+//! l'import relit : un fichier exporté se réimporte sans réglage.
 
 use crate::app::ReelinApp;
 use gpui_kit::Context;
 use reelin_core::Base;
-use std::path::Path;
+use reelin_core::export::Cellule;
+use reelin_socle::catalogue_fichiers::champ_csv;
+use std::path::{Path, PathBuf};
 
 pub const COLONNES: [&str; 12] = [
     "Prénom",
@@ -52,57 +54,86 @@ pub fn lignes(base: &Base) -> Vec<[String; 12]> {
     v
 }
 
-fn csv_champ(s: &str) -> String {
-    if s.contains([';', '"', '\n']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
-    } else {
-        s.to_owned()
-    }
-}
-
-/// Écrit le fichier ; l'extension choisit le format (`.csv`, sinon Excel).
-pub fn ecrire(base: &Base, chemin: &Path) -> anyhow::Result<usize> {
-    let lignes = lignes(base);
+/// Écrit un tableau ; l'extension choisit le format (`.csv`, sinon Excel).
+pub fn ecrire_tableau(
+    chemin: &Path,
+    feuille: &str,
+    titres: &[&str],
+    lignes: &[Vec<Cellule>],
+) -> anyhow::Result<()> {
     let csv = chemin
         .extension()
-        .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
     if csv {
         let mut out = String::from("\u{feff}");
-        out.push_str(&COLONNES.join(";"));
-        out.push_str("\r\n");
-        for l in &lignes {
-            out.push_str(&l.iter().map(|c| csv_champ(c)).collect::<Vec<_>>().join(";"));
+        let mut ligne = |v: Vec<String>| {
+            out.push_str(&v.join(";"));
             out.push_str("\r\n");
+        };
+        ligne(titres.iter().map(|t| champ_csv(t)).collect());
+        for l in lignes {
+            ligne(l.iter().map(|c| champ_csv(&c.en_texte())).collect());
         }
         std::fs::write(chemin, out)?;
-    } else {
-        use rust_xlsxwriter::{Format, Workbook};
-        let mut wb = Workbook::new();
-        let ws = wb.add_worksheet();
-        ws.set_name("Pistes")?;
-        let gras = Format::new().set_bold();
-        for (c, h) in COLONNES.iter().enumerate() {
-            ws.write_string_with_format(0, c as u16, *h, &gras)?;
-        }
-        for (r, l) in lignes.iter().enumerate() {
-            for (c, v) in l.iter().enumerate() {
-                ws.write_string(r as u32 + 1, c as u16, v)?;
+        return Ok(());
+    }
+    use rust_xlsxwriter::{Format, Workbook};
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.set_name(feuille)?;
+    let gras = Format::new().set_bold();
+    let euros = Format::new().set_num_format("#,##0.00");
+    let jour = Format::new().set_num_format("dd/mm/yyyy");
+    for (c, h) in titres.iter().enumerate() {
+        ws.write_string_with_format(0, c as u16, *h, &gras)?;
+    }
+    for (r, l) in lignes.iter().enumerate() {
+        for (c, v) in l.iter().enumerate() {
+            let (r, c) = (r as u32 + 1, c as u16);
+            match v {
+                Cellule::Vide => {}
+                Cellule::Texte(s) => {
+                    ws.write_string(r, c, s)?;
+                }
+                Cellule::Montant(m) => {
+                    ws.write_number_with_format(r, c, *m as f64 / 100., &euros)?;
+                }
+                // Excel compte les jours depuis le 30/12/1899.
+                Cellule::Date(j) => {
+                    ws.write_number_with_format(r, c, (*j + 25_569) as f64, &jour)?;
+                }
+                Cellule::Nombre(n) => {
+                    ws.write_number(r, c, *n)?;
+                }
             }
         }
-        ws.set_freeze_panes(1, 0)?;
-        ws.autofit();
-        wb.save(chemin)?;
     }
+    ws.set_freeze_panes(1, 0)?;
+    ws.autofit();
+    wb.save(chemin)?;
+    Ok(())
+}
+
+/// Écrit les pistes ; rend leur nombre.
+pub fn ecrire(base: &Base, chemin: &Path) -> anyhow::Result<usize> {
+    let lignes: Vec<Vec<Cellule>> = lignes(base)
+        .into_iter()
+        .map(|l| l.into_iter().map(Cellule::Texte).collect())
+        .collect();
+    ecrire_tableau(chemin, "Pistes", &COLONNES, &lignes)?;
     Ok(lignes.len())
+}
+
+/// Le dossier des téléchargements, où un export se range par défaut.
+pub fn telechargements() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|u| u.download_dir().map(|d| d.to_path_buf()))
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// Demande où enregistrer, puis exporte.
 pub fn choisir_et_exporter(cx: &mut Context<ReelinApp>) {
-    let dir = directories::UserDirs::new()
-        .and_then(|u| u.download_dir().map(|d| d.to_path_buf()))
-        .unwrap_or_else(std::env::temp_dir);
-    let rx = cx.prompt_for_new_path(&dir, Some("Pistes Reelin.xlsx"));
+    let rx = cx.prompt_for_new_path(&telechargements(), Some("Pistes Reelin.xlsx"));
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(Some(chemin))) = rx.await {
             let _ = this.update(cx, |this, cx| {

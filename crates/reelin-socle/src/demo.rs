@@ -1167,82 +1167,17 @@ pub fn billing(s: &mut crate::app::Session) {
         visibility: Visibility::default(),
         updated: 0,
     };
-    let pc = |member: Option<cleis_core::MemberId>,
-              contact: Option<cleis_core::ContactId>,
-              name: &str,
-              kind: CostKind,
-              day: Option<i64>,
-              hour: Option<i64>,
-              acts: &[&str]| PersonCost {
-        id: uid(),
-        member: member.r(),
-        contact: contact.r(),
-        name: name.into(),
-        kind,
-        per_day: day,
-        per_hour: hour,
-        activities: acts.iter().map(|x| x.to_string()).collect(),
-    };
-    let mut costs = Costs {
+    let interne = reelin_core::couts::CoutInterne {
         space: admins.r(),
-        people: vec![
-            pc(
-                lea,
-                None,
-                "Lea Martin",
-                CostKind::Staff,
-                Some(38_000),
-                None,
-                &["pm"],
-            ),
-            pc(
-                hugo,
-                None,
-                "Hugo Bernard",
-                CostKind::Staff,
-                Some(32_000),
-                None,
-                &["edit", "grade"],
-            ),
-            pc(
-                ines,
-                None,
-                "Ines Petit",
-                CostKind::Staff,
-                Some(35_000),
-                None,
-                &["motion"],
-            ),
-            pc(
-                None,
-                Some(nadia),
-                "Nadia Petit",
-                CostKind::Freelancer,
-                Some(40_000),
-                None,
-                &["cam"],
-            ),
-            pc(
-                None,
-                Some(theo),
-                "Theo Roux",
-                CostKind::Freelancer,
-                None,
-                Some(9_000),
-                &["sound"],
-            ),
-        ],
-        updated: 0,
+        jour: Some(33_000),
+        ..Default::default()
     };
     let _ = crate::billing::write(s, settings.clone());
     // Reelin (D-43) : un catalogue fictif en français, rangé en dossiers.
     let (rates, catalogue) = crate::catalogue::demo(rates, cleis_core::now());
     let _ = crate::billing::write(s, rates);
     let _ = crate::billing::write(s, catalogue);
-    // Reelin (D-50) : statuts, bases et coefficients ; les coûts par jour en découlent.
-    let couts = crate::couts::demo(&mut costs);
-    let _ = crate::billing::write(s, costs);
-    let _ = crate::billing::write(s, couts);
+    let _ = crate::billing::write(s, interne);
     // The projects of the demo Library, given their clients.
     let tr = |x: &str| crate::i18n::tr_dynamic(x);
     let project = |s: &crate::app::Session, title: &str| {
@@ -1744,7 +1679,7 @@ pub fn billing(s: &mut crate::app::Session) {
             2,
             12_000,
             2_400,
-            "Train, 2 people",
+            "Train, 2 personnes",
             film,
             None,
             "Travel",

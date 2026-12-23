@@ -1,0 +1,112 @@
+//! `--menu` : ouvre l'app directement sur un écran, pour le regarder ou le capturer. Rien ici ne
+//! change les données.
+
+use crate::app::{FiltrePistes, Onglet, ReelinApp};
+use crate::screens::reglages;
+use gpui_kit::{Context, Window};
+use reelin_socle::app::Session;
+use reelin_socle::screens::billing::{ProjTab, View};
+
+/// Change la session de la facturation ouverte.
+fn session(app: &ReelinApp, cx: &mut Context<ReelinApp>, f: impl FnOnce(&mut Session)) {
+    if let Some(c) = &app.cleis {
+        c.update(cx, |a, _| {
+            if let Some(s) = a.session() {
+                f(s);
+            }
+        });
+    }
+}
+
+/// Le devis le plus long, le plus parlant à regarder.
+fn devis(app: &mut ReelinApp, cx: &mut Context<ReelinApp>, f: impl FnOnce(&mut Session)) {
+    let mut id = None;
+    session(app, cx, |s| {
+        id = reelin_socle::billing::quotes(s)
+            .into_iter()
+            .max_by_key(|q| q.lines.len())
+            .map(|q| q.id);
+        f(s);
+    });
+    if let Some(id) = id {
+        app.voir_liste(View::Quote(id), cx);
+    }
+}
+
+/// Le dossier où l'agenda compte le plus de temps, sur un de ses onglets.
+fn dossier(app: &mut ReelinApp, onglet: ProjTab, cx: &mut Context<ReelinApp>) {
+    let mut page = None;
+    session(app, cx, |s| {
+        use reelin_socle::billing as b;
+        page = b::projects(s)
+            .into_iter()
+            .map(|p| p.page)
+            .max_by_key(|p| b::work_of(s, *p).iter().map(|w| w.minutes).sum::<i64>());
+        s.billing.ui.proj_tab = onglet;
+    });
+    if let Some(p) = page {
+        app.voir_liste(View::Project(p), cx);
+    }
+}
+
+pub fn ouvrir(
+    app: &mut ReelinApp,
+    menu: Option<&str>,
+    piste: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<ReelinApp>,
+) {
+    if matches!(app.onglet, Onglet::Prospection | Onglet::Journee) {
+        let premiere = || {
+            app.base
+                .pistes
+                .values()
+                .filter(|l| l.statut == reelin_core::Statut::Connectee)
+                .min_by_key(|l| l.cree)
+                .map(|l| l.id.clone())
+        };
+        let piste = piste.or_else(|| (menu == Some("fiche")).then(premiere).flatten());
+        if let Some(p) = piste {
+            app.ouvrir_piste(&p, window, cx);
+        }
+    }
+    let Some(menu) = menu else { return };
+    match menu {
+        "trouver" => app.filtre_pistes = FiltrePistes::Trouver,
+        "equipe" => app.filtre_pistes = FiltrePistes::Equipe,
+        "pistes" => app.filtre_pistes = FiltrePistes::Toutes,
+        "nouvelle-piste" => app.dialogue_nouvelle_piste(window, cx),
+        "coller" => app.dialogue_import(window, cx),
+        "objectif" => app.dialogue_objectif(window, cx),
+        "exports" => app.exports.ouvert = true,
+        "reglages" => app.dialogue_reglages(window, cx),
+        "regles" => app.ouvrir_page_reglages(reglages::REGLES, window, cx),
+        "ia" => app.ouvrir_page_reglages(reglages::IA, window, cx),
+        "entreprises" => app.ouvrir_page_reglages(reglages::ORGANISATIONS, window, cx),
+        "habillage" => app.ouvrir_page_reglages(reglages::HABILLAGE, window, cx),
+        "exercice" => app.ouvrir_page_reglages(reglages::EXERCICE, window, cx),
+        "reglages-facturation" => app.ouvrir_page_reglages("Billing", window, cx),
+        "ajouter-organisation" => app.ajouter_organisation(window, cx),
+        "menu-entreprise" => app.menu_entreprise = true,
+        "nouveau-dossier" => app.dialogue_nouveau_dossier(None, window, cx),
+        "liste-devis" => app.voir_liste(View::Quotes, cx),
+        "liste-achats" => app.voir_liste(View::Purchases, cx),
+        "liste-commandes" => app.voir_liste(View::Orders, cx),
+        "couts" => app.voir_liste(View::Costs, cx),
+        "catalogue" => app.voir_liste(View::Rates, cx),
+        "catalogue-fiche" => {
+            app.voir_liste(View::Rates, cx);
+            session(app, cx, |s| {
+                s.billing.ui.cat_choix = Some("trn".into());
+                s.billing.ui.cat_fiche = Some("edit".into());
+            });
+        }
+        "catalogue-echange" => app.voir_liste(View::CatEchange, cx),
+        "devis" => devis(app, cx, |_| {}),
+        "devis-cote" => devis(app, cx, |s| s.billing.ui.cote_a_cote = true),
+        "devis-apercu" => devis(app, cx, |s| s.billing.ui.preview = true),
+        "dossier" => dossier(app, ProjTab::Overview, cx),
+        "dossier-temps" => dossier(app, ProjTab::Time, cx),
+        _ => {}
+    }
+}

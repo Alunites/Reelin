@@ -92,5 +92,12 @@ r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l1
 r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
 r.activity: {"auteur":"","date":"","dossier":null,"envoi":"a_inviter","id":"e11","modifie":0,"personne":null,"piste":null,"texte":""}
 r.activity vide: {"auteur":"","date":"","dossier":null,"id":"","modifie":0,"personne":null,"piste":null,"texte":""}
-sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier", "r.asset", "r.import", "r.mapping", "r.goal", "r.member", "r.rights", "r.rules", "r.key", "r.usage", "r.search"]
+r.export: {"colonnes":["ht"],"contenu":"achats","cree":1,"csv":true,"etats":["Payé"],"id":"x","justificatifs":true,"marques":["m"],"modifie":2,"nom":"Comptable","periode":"mois_dernier"}
+r.export vide: {"colonnes":[],"contenu":"dossiers","cree":0,"csv":false,"etats":[],"id":"","justificatifs":false,"marques":[],"modifie":0,"nom":"","periode":"tout"}
+r.catalog: {"dossiers":[{"id":"d","nom":"Frais","parent":null,"part":100},{"id":"e","nom":"Repas","parent":"d"}],"fiches":[{"archivee":true,"code":"FRA-001","cout":2,"dossier":"e","historique":[{"apres":4,"avant":null,"quand":3,"qui":"Camille"}],"id":"a","marques":["M"],"nom_en":"n","options":[{"cout":8,"nom":"Paris","prix":7}],"plafond":6,"plancher":5,"texte":"t","texte_en":"te"},{"archivee":false,"code":"","cout":null,"dossier":null,"historique":[],"id":"","marques":[],"nom_en":"","texte":"","texte_en":""}],"part_defaut":75,"remise_max":1500,"space":"00000000-0000-0000-0000-000000000001","updated":1}
+r.costs: {"jour":9,"space":"00000000-0000-0000-0000-000000000001","sur_facture":["00000000-0000-0000-0000-000000000002"],"updated":10}
+r.time: {"dossier":"00000000-0000-0000-0000-000000000003","membre":"00000000-0000-0000-0000-000000000002","minutes":{"":60,"a":420},"par":"00000000-0000-0000-0000-000000000004","propose":400,"space":"00000000-0000-0000-0000-000000000001","updated":12,"valide":11}
+estimation: {"corrections":[{"apres":17,"avant":16,"ligne":"Montage","quand":15,"qui":"Camille"}],"couts":{"l":13},"fige":14,"precises":["l"]}
+accord: {"donne":true,"ecarts":["devis:2000"],"quand":18,"qui":"Camille"}
+sortes chargées: ["r.settings", "r.brand", "r.company", "r.person", "r.lead", "r.activity", "r.fact", "r.dossier", "r.asset", "r.import", "r.mapping", "r.goal", "r.member", "r.rights", "r.rules", "r.key", "r.usage", "r.search", "r.export"]
 pistes chargées: ["l3"]

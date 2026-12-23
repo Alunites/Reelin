@@ -6,7 +6,7 @@
 //! espace de facturation : sorte `r.catalog`, clé `main`, annulable par Ctrl+Z comme le reste.
 
 use crate::facturation::{
-    Activity, Costs, Invoice, Line, LineKind, Purchase, Quote, QuoteStatus, Rates, Unit,
+    Activity, Invoice, Line, LineKind, Purchase, Quote, QuoteStatus, Rates, Unit,
 };
 use crate::ids::SpaceId;
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,12 @@ pub struct Catalogue {
     pub updated: Timestamp,
     pub dossiers: Vec<DossierCat>,
     pub fiches: Vec<Fiche>,
+    /// L-12 : la part du prix visée en coût pour un dossier sans réglage, en pour cent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_defaut: Option<u32>,
+    /// L-05 : la remise accordée sans demander, en points de base.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remise_max: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -33,6 +39,9 @@ pub struct DossierCat {
     pub nom: String,
     /// Dossier parent (un seul niveau de sous-dossiers dans l'interface).
     pub parent: Option<String>,
+    /// L-12 : la part du prix visée en coût pour ses activités, en pour cent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
 }
 
 /// Ce que Reelin ajoute à une activité (même identifiant).
@@ -53,6 +62,77 @@ pub struct Fiche {
     pub marques: Vec<String>,
     pub archivee: bool,
     pub historique: Vec<Prix>,
+    /// L-07, prix encadré : le prix du catalogue se change dans le devis, dans cette fourchette ;
+    /// en dehors, avec l'accord d'un responsable. Les deux vides : prix fixe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plancher: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plafond: Option<i64>,
+    /// L-09 : les options de l'activité (repas à Paris ou en province, puissance fiscale…),
+    /// chacune avec son prix.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<OptionPrix>,
+}
+
+/// Une option d'une activité : elle remplace son prix, et son coût s'il est connu.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptionPrix {
+    pub nom: String,
+    pub prix: i64,
+    pub cout: Option<i64>,
+}
+
+impl Fiche {
+    pub fn encadree(&self) -> bool {
+        self.plancher.is_some() || self.plafond.is_some()
+    }
+    pub fn option(&self, nom: &str) -> Option<&OptionPrix> {
+        self.options
+            .iter()
+            .find(|o| !nom.is_empty() && o.nom == nom)
+    }
+}
+
+/// Le barème kilométrique des voitures, première tranche (jusqu'à 5 000 km par an), en vigueur en
+/// 2026, arrondi au centime : un devis compte en centimes. Inchangé depuis 2023.
+pub fn bareme_kilometrique() -> Vec<OptionPrix> {
+    [
+        ("3 CV et moins", 53),
+        ("4 CV", 61),
+        ("5 CV", 64),
+        ("6 CV", 67),
+        ("7 CV et plus", 70),
+    ]
+    .into_iter()
+    .map(|(nom, prix)| OptionPrix {
+        nom: nom.into(),
+        prix,
+        cout: None,
+    })
+    .collect()
+}
+
+/// La part proposée pour un dossier d'après son nom : ce qui n'est pas du travail humain n'a pas
+/// de marge par défaut.
+fn part_proposee(nom: &str) -> Option<u32> {
+    const SANS_MARGE: [&str; 13] = [
+        "frais",
+        "repas",
+        "deplacement",
+        "transport",
+        "voyage",
+        "hebergement",
+        "hotel",
+        "location",
+        "materiel",
+        "lieu",
+        "decor",
+        "achat",
+        "fourniture",
+    ];
+    let nom = crate::texte::fold(nom);
+    SANS_MARGE.iter().any(|m| nom.contains(m)).then_some(100)
 }
 
 /// Un changement de prix : qui, quand, avant, après (prix de l'unité vendue).
@@ -66,6 +146,25 @@ pub struct Prix {
 }
 
 impl Catalogue {
+    pub fn remise_max(&self) -> u32 {
+        self.remise_max.unwrap_or(crate::marges::REMISE_MAX)
+    }
+    pub fn part_defaut(&self) -> u32 {
+        self.part_defaut.unwrap_or(crate::marges::PART_DEFAUT)
+    }
+    /// La part du prix visée en coût dans un dossier : la sienne, sinon celle de son parent, sinon
+    /// celle du catalogue.
+    pub fn part_de(&self, dossier: Option<&str>) -> u32 {
+        let Some(d) = dossier.and_then(|d| self.dossier(d)) else {
+            return self.part_defaut();
+        };
+        let parent = d.parent.as_deref().and_then(|p| self.dossier(p));
+        d.part
+            .or_else(|| parent.and_then(|p| p.part))
+            .or_else(|| part_proposee(&d.nom))
+            .or_else(|| parent.and_then(|p| part_proposee(&p.nom)))
+            .unwrap_or(self.part_defaut())
+    }
     pub fn fiche(&self, id: &str) -> Option<&Fiche> {
         self.fiches.iter().find(|f| f.id == id)
     }
@@ -373,13 +472,12 @@ pub fn compte(r: &Rates, c: &Catalogue, dossier: &str) -> usize {
         .count()
 }
 
-/// L'activité est-elle employée par une pièce (devis, facture, achat) ou une personne ?
+/// L'activité est-elle employée par une pièce (devis, facture, achat) ?
 pub fn utilisee<'a>(
     id: &str,
     devis: impl IntoIterator<Item = &'a Quote>,
     factures: impl IntoIterator<Item = &'a Invoice>,
     achats: impl IntoIterator<Item = &'a Purchase>,
-    couts: Option<&Costs>,
 ) -> bool {
     let dans = |l: &Line| matches!(&l.kind, LineKind::Activity(a) if a == id);
     devis.into_iter().any(|q| q.lines.iter().any(dans))
@@ -387,11 +485,6 @@ pub fn utilisee<'a>(
         || achats
             .into_iter()
             .any(|p| p.activity.as_deref() == Some(id))
-        || couts.is_some_and(|c| {
-            c.people
-                .iter()
-                .any(|p| p.activities.iter().any(|a| a == id))
-        })
 }
 
 /// Les devis encore ouverts (brouillon ou envoyés) qui contiennent l'activité : ils gardent
@@ -502,6 +595,7 @@ pub fn demo(mut r: Rates, maintenant: Timestamp) -> (Rates, Catalogue) {
                 id: (*id).into(),
                 nom: (*nom).into(),
                 parent: p.map(Into::into),
+                part: None,
             })
             .collect(),
         ..Default::default()
@@ -830,11 +924,13 @@ mod tests_sections {
             id: "d1".into(),
             nom: "Tournage".into(),
             parent: None,
+            ..Default::default()
         });
         c.dossiers.push(DossierCat {
             id: "d2".into(),
             nom: "Drone".into(),
             parent: Some("d1".into()),
+            ..Default::default()
         });
         c.fiche_mut("cadreur").dossier = Some("d1".into());
         c.fiche_mut("droniste").dossier = Some("d2".into());
@@ -912,11 +1008,13 @@ mod tests {
                     id: "t".into(),
                     nom: "Tournage".into(),
                     parent: None,
+                    ..Default::default()
                 },
                 DossierCat {
                     id: "e".into(),
                     nom: "Équipe".into(),
                     parent: Some("t".into()),
+                    ..Default::default()
                 },
             ],
             ..Default::default()

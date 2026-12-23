@@ -35,8 +35,9 @@ fn reelin<'a, T: Fiche + serde::Serialize + 'a>(
     }
 }
 
-/// Le justificatif d'un achat, lu et déchiffré (absent s'il n'est pas encore arrivé).
-fn justificatif(s: &Session, p: &Purchase) -> Option<Fichier> {
+/// Le justificatif d'un achat, lu et déchiffré : son nom et son contenu (absent s'il n'est pas
+/// encore arrivé).
+pub fn justificatif(s: &Session, p: &Purchase) -> Option<(String, Vec<u8>)> {
     let (cle, nom) = p.file.clone()?;
     let id = serde_json::from_str::<cleis_core::PageId>(&format!("\"{cle}\"")).ok()?;
     let key = s.vault.blob_key(p.space.c()).ok()?;
@@ -46,7 +47,7 @@ fn justificatif(s: &Session, p: &Purchase) -> Option<Fichier> {
         octets.extend(key.open(id, n, &scelle).ok()?);
         n += 1;
     }
-    (!octets.is_empty()).then(|| Fichier::de(&cle, &nom, &octets))
+    (!octets.is_empty()).then_some((nom, octets))
 }
 
 /// Toute l'entreprise ouverte, en clair (à chiffrer avant de l'écrire).
@@ -69,6 +70,7 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     reelin(&mut a, std::iter::once(&base.regles));
     reelin(&mut a, base.recherches.values());
     reelin(&mut a, base.depenses.values());
+    reelin(&mut a, base.modeles.values());
     // Les clés des IA (`r.key`) restent dans le coffre : une archive se transmet.
     for c in &s.contacts {
         if let Ok(v) = serde_json::to_value(c) {
@@ -79,7 +81,6 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     fiches(&mut a, &bi.markers);
     fiches(&mut a, &bi.settings);
     fiches(&mut a, &bi.rates);
-    fiches(&mut a, &bi.costs);
     fiches(&mut a, &bi.quotes);
     fiches(&mut a, &bi.invoices);
     fiches(&mut a, &bi.purchases);
@@ -87,6 +88,7 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     fiches(&mut a, &bi.shared);
     fiches(&mut a, &bi.catalogue);
     fiches(&mut a, &bi.couts);
+    fiches(&mut a, &bi.temps);
     fiches(&mut a, &bi.emissions);
     for o in &bi.orders {
         if let Ok(v) = serde_json::to_value(o) {
@@ -113,9 +115,9 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
         );
     }
     for p in &bi.purchases {
-        if let Some(f) = justificatif(s, p) {
-            a.fichiers.retain(|x| x.cle != f.cle);
-            a.fichiers.push(f);
+        if let (Some((cle, _)), Some((nom, octets))) = (&p.file, justificatif(s, p)) {
+            a.fichiers.retain(|x| x.cle != *cle);
+            a.fichiers.push(Fichier::de(cle, &nom, &octets));
         }
     }
     a

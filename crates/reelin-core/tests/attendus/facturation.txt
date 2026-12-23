@@ -54,14 +54,10 @@ Flat None Some(9000) None: prix 0 dépassement 90 min 13500 / 0 j 13500
 Flat Some(65000) None None: prix 65000 dépassement 90 min 13928 / 0 j 5850000
 Flat None None Some(120000): prix 120000 dépassement 90 min 0 / 0 j 0
 Flat None None None: prix 0 dépassement 90 min 0 / 0 j 0
-coût Some(32000) Some(5000): 630 min 48000 / 7 min 533
-coût None Some(5000): 630 min 52500 / 7 min 583
-coût None None: 630 min 0 / 7 min 0
 minutes par jour 420 ; taux appliqué 2000
 0 h -> minutes par jour 60 ; franchise -> taux 0
 vendu par activité {"cam": 1260, "edit": 1050, "pm": 450}
 activité edit trouvée true ; inconnue false
-coût du membre 7 true ; du membre 8 false
 ## États des factures
 Draft payé 0 avoir false: état Draft émise false compte false payé 0 à encaisser 0 retard(échéance-1) None retard(+10) None
 Draft payé 0 avoir true: état Draft émise false compte false payé 0 à encaisser 0 retard(échéance-1) None retard(+10) None
@@ -114,99 +110,99 @@ deux signés: Some(00000000-0000-0000-0000-000000000003)
 refusé récent: Some(00000000-0000-0000-0000-000000000001)
 ## Chiffres d'un dossier
 ### complet, coûts connus, jour 20850
-devis Some(00000000-0000-0000-0000-000000000064) Some(Signed) devisé 538473 facturé 211541 à facturer 326932 achats 170000 interne 2070 coût interne Some(148571) vendu 2760 passé 2820 retard false encaissé 161541
-marge brute Some(368473) nette Some(219902) dépassement 900 pct(achats) Some(32) pct(0) Some(0)
-  Some("edit") vendu 1050 passé 1950 vente 123750 coût 148571 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 1260 passé 750 vente 195000 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  Some("pm") vendu 450 passé 0 vente 67500 coût 0 dépasse 0 membres [] noms []
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+devis Some(00000000-0000-0000-0000-000000000064) Some(Signed) devisé 538473 facturé 211541 à facturer 326932 achats 170000 interne 2070 coût interne Some(157713) vendu 2760 passé 2820 retard false encaissé 161541
+objectif Some(444999) marge prévue Some(93474) dépensé Some(327713) marge réelle Some(-116172) soldé false dépassement 900
+  Some("edit") vendu 1050 passé 1950 vente 123750 objectif 103125 coût 148571 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 1260 passé 750 vente 195000 objectif 146250 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  Some("pm") vendu 450 passé 0 vente 67500 objectif 50625 coût 0 dépasse 0 membres [] noms []
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut InProduction / terminé ToInvoice
 ### complet, coûts connus, jour 20878
-devis Some(00000000-0000-0000-0000-000000000064) Some(Signed) devisé 538473 facturé 211541 à facturer 326932 achats 170000 interne 2070 coût interne Some(148571) vendu 2760 passé 2820 retard true encaissé 161541
-marge brute Some(368473) nette Some(219902) dépassement 900 pct(achats) Some(32) pct(0) Some(0)
-  Some("edit") vendu 1050 passé 1950 vente 123750 coût 148571 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 1260 passé 750 vente 195000 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  Some("pm") vendu 450 passé 0 vente 67500 coût 0 dépasse 0 membres [] noms []
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+devis Some(00000000-0000-0000-0000-000000000064) Some(Signed) devisé 538473 facturé 211541 à facturer 326932 achats 170000 interne 2070 coût interne Some(157713) vendu 2760 passé 2820 retard true encaissé 161541
+objectif Some(444999) marge prévue Some(93474) dépensé Some(327713) marge réelle Some(-116172) soldé false dépassement 900
+  Some("edit") vendu 1050 passé 1950 vente 123750 objectif 103125 coût 148571 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 1260 passé 750 vente 195000 objectif 146250 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  Some("pm") vendu 450 passé 0 vente 67500 objectif 50625 coût 0 dépasse 0 membres [] noms []
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut Overdue / terminé Overdue
 ### complet, coûts partagés, jour 20850
 devis Some(00000000-0000-0000-0000-000000000064) Some(Signed) devisé 538473 facturé 211541 à facturer 326932 achats 170000 interne 2490 coût interne Some(77700) vendu 2760 passé 2820 retard false encaissé 161541
-marge brute Some(368473) nette Some(290773) dépassement 900 pct(achats) Some(32) pct(0) Some(0)
-  Some("edit") vendu 1050 passé 1950 vente 123750 coût 50000 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 1260 passé 750 vente 195000 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  Some("pm") vendu 450 passé 0 vente 67500 coût 0 dépasse 0 membres [] noms []
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+objectif Some(444999) marge prévue Some(93474) dépensé Some(247700) marge réelle Some(-36159) soldé false dépassement 900
+  Some("edit") vendu 1050 passé 1950 vente 123750 objectif 103125 coût 50000 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 1260 passé 750 vente 195000 objectif 146250 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  Some("pm") vendu 450 passé 0 vente 67500 objectif 50625 coût 0 dépasse 0 membres [] noms []
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut InProduction / terminé ToInvoice
 ### complet, coûts partagés, jour 20878
 devis Some(00000000-0000-0000-0000-000000000064) Some(Signed) devisé 538473 facturé 211541 à facturer 326932 achats 170000 interne 2490 coût interne Some(77700) vendu 2760 passé 2820 retard true encaissé 161541
-marge brute Some(368473) nette Some(290773) dépassement 900 pct(achats) Some(32) pct(0) Some(0)
-  Some("edit") vendu 1050 passé 1950 vente 123750 coût 50000 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 1260 passé 750 vente 195000 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  Some("pm") vendu 450 passé 0 vente 67500 coût 0 dépasse 0 membres [] noms []
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+objectif Some(444999) marge prévue Some(93474) dépensé Some(247700) marge réelle Some(-36159) soldé false dépassement 900
+  Some("edit") vendu 1050 passé 1950 vente 123750 objectif 103125 coût 50000 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 1260 passé 750 vente 195000 objectif 146250 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  Some("pm") vendu 450 passé 0 vente 67500 objectif 50625 coût 0 dépasse 0 membres [] noms []
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut Overdue / terminé Overdue
 ### sans coûts ni partage, jour 20850
 devis Some(00000000-0000-0000-0000-000000000065) Some(Draft) devisé 538473 facturé 161541 à facturer 376932 achats 170000 interne 2490 coût interne None vendu 2760 passé 2820 retard false encaissé 161541
-marge brute Some(368473) nette None dépassement 900 pct(achats) Some(32) pct(0) Some(0)
-  Some("edit") vendu 1050 passé 1950 vente 123750 coût 0 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 1260 passé 750 vente 195000 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  Some("pm") vendu 450 passé 0 vente 67500 coût 0 dépasse 0 membres [] noms []
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+objectif Some(444999) marge prévue Some(93474) dépensé None marge réelle None soldé false dépassement 900
+  Some("edit") vendu 1050 passé 1950 vente 123750 objectif 103125 coût 0 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 1260 passé 750 vente 195000 objectif 146250 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  Some("pm") vendu 450 passé 0 vente 67500 objectif 50625 coût 0 dépasse 0 membres [] noms []
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut QuoteDraft / terminé QuoteDraft
 ### sans coûts ni partage, jour 20878
 devis Some(00000000-0000-0000-0000-000000000065) Some(Draft) devisé 538473 facturé 161541 à facturer 376932 achats 170000 interne 2490 coût interne None vendu 2760 passé 2820 retard false encaissé 161541
-marge brute Some(368473) nette None dépassement 900 pct(achats) Some(32) pct(0) Some(0)
-  Some("edit") vendu 1050 passé 1950 vente 123750 coût 0 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 1260 passé 750 vente 195000 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  Some("pm") vendu 450 passé 0 vente 67500 coût 0 dépasse 0 membres [] noms []
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+objectif Some(444999) marge prévue Some(93474) dépensé None marge réelle None soldé false dépassement 900
+  Some("edit") vendu 1050 passé 1950 vente 123750 objectif 103125 coût 0 dépasse 900 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 1260 passé 750 vente 195000 objectif 146250 coût 120000 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  Some("pm") vendu 450 passé 0 vente 67500 objectif 50625 coût 0 dépasse 0 membres [] noms []
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut QuoteDraft / terminé QuoteDraft
 ### sans devis, jour 20850
-devis None None devisé 0 facturé 161541 à facturer 0 achats 170000 interne 2070 coût interne Some(148571) vendu 0 passé 2820 retard false encaissé 161541
-marge brute None nette None dépassement 2700 pct(achats) None pct(0) None
-  Some("edit") vendu 0 passé 1950 vente 0 coût 148571 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 0 passé 750 vente 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+devis None None devisé 0 facturé 161541 à facturer 0 achats 170000 interne 2070 coût interne Some(157713) vendu 0 passé 2820 retard false encaissé 161541
+objectif None marge prévue None dépensé Some(327713) marge réelle Some(-166172) soldé false dépassement 2700
+  Some("edit") vendu 0 passé 1950 vente 0 objectif 0 coût 148571 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 0 passé 750 vente 0 objectif 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut Paid / terminé Paid
 ### sans devis, jour 20878
-devis None None devisé 0 facturé 161541 à facturer 0 achats 170000 interne 2070 coût interne Some(148571) vendu 0 passé 2820 retard false encaissé 161541
-marge brute None nette None dépassement 2700 pct(achats) None pct(0) None
-  Some("edit") vendu 0 passé 1950 vente 0 coût 148571 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 0 passé 750 vente 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+devis None None devisé 0 facturé 161541 à facturer 0 achats 170000 interne 2070 coût interne Some(157713) vendu 0 passé 2820 retard false encaissé 161541
+objectif None marge prévue None dépensé Some(327713) marge réelle Some(-166172) soldé false dépassement 2700
+  Some("edit") vendu 0 passé 1950 vente 0 objectif 0 coût 148571 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 0 passé 750 vente 0 objectif 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut Paid / terminé Paid
 ### vide, jour 20850
 devis None None devisé 0 facturé 0 à facturer 0 achats 170000 interne 2490 coût interne None vendu 0 passé 2820 retard false encaissé 0
-marge brute None nette None dépassement 2700 pct(achats) None pct(0) None
-  Some("edit") vendu 0 passé 1950 vente 0 coût 0 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 0 passé 750 vente 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+objectif None marge prévue None dépensé None marge réelle None soldé false dépassement 2700
+  Some("edit") vendu 0 passé 1950 vente 0 objectif 0 coût 0 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 0 passé 750 vente 0 objectif 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut NoQuote / terminé NoQuote
 ### vide, jour 20878
 devis None None devisé 0 facturé 0 à facturer 0 achats 170000 interne 2490 coût interne None vendu 0 passé 2820 retard false encaissé 0
-marge brute None nette None dépassement 2700 pct(achats) None pct(0) None
-  Some("edit") vendu 0 passé 1950 vente 0 coût 0 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
-  Some("cam") vendu 0 passé 750 vente 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
-  None vendu 0 passé 120 vente 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
-  Some("son") vendu 0 passé 0 vente 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
+objectif None marge prévue None dépensé None marge réelle None soldé false dépassement 2700
+  Some("edit") vendu 0 passé 1950 vente 0 objectif 0 coût 0 dépasse 1950 membres [MemberId(00000000-0000-0000-0000-000000000007)] noms []
+  Some("cam") vendu 0 passé 750 vente 0 objectif 0 coût 120000 dépasse 750 membres [MemberId(00000000-0000-0000-0000-000000000008)] noms ["Renfort Exemple", "Prestataire Exemple"]
+  None vendu 0 passé 120 vente 0 objectif 0 coût 0 dépasse 0 membres [MemberId(00000000-0000-0000-0000-000000000009)] noms []
+  Some("son") vendu 0 passé 0 vente 0 objectif 0 coût 5000 dépasse 0 membres [] noms ["Son Exemple"]
   autres achats [("Travel", "Train Exemple", 30000), ("Location", "", 15000)]
   statut NoQuote / terminé NoQuote
 ## Statuts
@@ -385,11 +381,10 @@ days_from_ymd(2027, 1, 0) = None
 bquote: {"client":{"address":"4 rue de l'Exemple\n75002 Paris","contact":"00000000-0000-0000-0000-000000000014","delivery":"","email":"factures@example-banque.com","legal_name":"Banque Exemple SA","name":"Banque Exemple","person":"Claire Exemple · Responsable","person_email":"claire@example-banque.com","purchase_order":"BC-778 & <urgent>","siren":"900 990 001","vat_number":"FR 12 900990001"},"created":1799000000,"date":20822,"deposit":30,"id":"00000000-0000-0000-0000-000000000064","invoices":["00000000-0000-0000-0000-0000000000c8"],"lines":[{"description":"Ligne s1","discount":0,"id":"s1","kind":{"t":"section"},"price":0,"qty":0,"unit":"flat","vat":2000},{"description":"Ligne a1","discount":0,"id":"a1","kind":{"t":"activity","v":"cam"},"price":65000,"qty":3000,"unit":"day","vat":2000},{"description":"Ligne a2","discount":1000,"id":"a2","kind":{"t":"activity","v":"edit"},"price":55000,"qty":2500,"unit":"day","vat":2000},{"description":"Ligne a3","discount":0,"id":"a3","kind":{"t":"activity","v":"pm"},"price":9000,"qty":7500,"unit":"hour","vat":2000},{"description":"Ligne n1","discount":0,"id":"n1","kind":{"t":"note"},"price":5000,"qty":1000,"unit":"flat","vat":2000},{"description":"Ligne t1","discount":333,"id":"t1","kind":{"t":"text"},"price":33333,"qty":1000,"unit":"flat","vat":550},{"description":"Ligne p1","discount":0,"id":"p1","kind":{"t":"purchase","v":"00000000-0000-0000-0000-00000000012c"},"price":120000,"qty":1000,"unit":"flat","vat":2000},{"description":"Ligne t0","discount":0,"id":"t0","kind":{"t":"text"},"price":0,"qty":1000,"unit":"flat","vat":1000}],"notes":"Notes","number":"D-2027-041","operation":"services","payment":"30 jours","project":"00000000-0000-0000-0000-0000000001f4","sent":1800000000,"signed":20828,"space":"00000000-0000-0000-0000-000000000001","status":"signed","title":"Film de marque","updated":1800000100,"valid_days":30,"vat_on_debits":false}
 binvoice: {"client":{"address":"4 rue de l'Exemple\n75002 Paris","contact":"00000000-0000-0000-0000-000000000014","delivery":"","email":"factures@example-banque.com","legal_name":"Banque Exemple SA","name":"Banque Exemple","person":"Claire Exemple · Responsable","person_email":"claire@example-banque.com","purchase_order":"BC-778 & <urgent>","siren":"900 990 001","vat_number":"FR 12 900990001"},"created":1800000000,"date":20826,"due":20856,"id":"00000000-0000-0000-0000-00000000000c","kind":{"t":"deposit","v":30},"lines":[{"description":"Ligne s1","discount":0,"id":"s1","kind":{"t":"section"},"price":0,"qty":0,"unit":"flat","vat":2000},{"description":"Ligne a1","discount":0,"id":"a1","kind":{"t":"activity","v":"cam"},"price":65000,"qty":3000,"unit":"day","vat":2000},{"description":"Ligne a2","discount":1000,"id":"a2","kind":{"t":"activity","v":"edit"},"price":55000,"qty":2500,"unit":"day","vat":2000},{"description":"Ligne a3","discount":0,"id":"a3","kind":{"t":"activity","v":"pm"},"price":9000,"qty":7500,"unit":"hour","vat":2000},{"description":"Ligne n1","discount":0,"id":"n1","kind":{"t":"note"},"price":5000,"qty":1000,"unit":"flat","vat":2000},{"description":"Ligne t1","discount":333,"id":"t1","kind":{"t":"text"},"price":33333,"qty":1000,"unit":"flat","vat":550},{"description":"Ligne p1","discount":0,"id":"p1","kind":{"t":"purchase","v":"00000000-0000-0000-0000-00000000012c"},"price":120000,"qty":1000,"unit":"flat","vat":2000},{"description":"Ligne t0","discount":0,"id":"t0","kind":{"t":"text"},"price":0,"qty":1000,"unit":"flat","vat":1000}],"notes":"","number":"F-2027-0012","operation":"services","payments":[{"cents":4,"day":3,"note":"n"}],"project":"00000000-0000-0000-0000-0000000001f4","quote":"00000000-0000-0000-0000-000000000064","rebilled":["00000000-0000-0000-0000-00000000012c"],"sent_to":"","space":"00000000-0000-0000-0000-000000000001","steps":[{"at":1800000000,"note":"","state":"issued"}],"title":"Film de marque","updated":1800000000,"vat_on_debits":false}
 bpurchase: {"activity":"cam","category":"Freelance","created":1,"date":5,"description":"Cadreur","excl":120000,"file":["blob-1","facture.pdf"],"id":"00000000-0000-0000-0000-00000000012c","mention":"","number":"FA-1","person":"00000000-0000-0000-0000-000000000016","project":"00000000-0000-0000-0000-0000000001f4","rebill":true,"rebilled_on":"00000000-0000-0000-0000-00000000000c","space":"00000000-0000-0000-0000-000000000001","status":"approved","supplier":"00000000-0000-0000-0000-000000000015","supplier_name":"Prestataire Exemple","updated":2,"vat":24000}
-brates: {"activities":[{"day":65000,"flat":1,"hour":null,"icon":"camera","id":"cam","name":"Cadreur","section":"Tournage","unit":"day"}],"space":"00000000-0000-0000-0000-000000000001","updated":3,"visibility":{"day_costs":"admins","done_only":false,"margins":"some","time":"some"}}
-bcosts: {"people":[{"activities":["cam"],"contact":null,"id":"p","kind":"freelancer","member":"00000000-0000-0000-0000-000000000007","name":"Personne","per_day":1,"per_hour":2}],"space":"00000000-0000-0000-0000-000000000002","updated":4}
+brates: {"activities":[{"day":65000,"flat":1,"hour":null,"icon":"camera","id":"cam","name":"Cadreur","section":"Tournage","unit":"day"}],"space":"00000000-0000-0000-0000-000000000001","updated":3,"visibility":{"done_only":false,"margins":"some","time":"some"}}
 bset: {"address":"8 rue de l'Exemple, 69002 Lyon","bic":"EXAMFRPP","credit_pattern":"A-{YYYY}-{###}","currency":"EUR","deposit":30,"doc_language":"fr","hours_a_day":7,"iban":"FR76 9999 9999 9999 9999 9999 999","invoice_pattern":"F-{YYYY}-{####}","legal_name":"Exemple Studio SAS","payment_days":30,"payment_terms":"30 days, transfer","penalties":"3 × legal rate + €40 flat fee","quote_pattern":"D-{YYYY}-{###}","quote_valid_days":30,"regime":"standard","siren":"900990042","siret":"90099004200017","space":"00000000-0000-0000-0000-000000000001","updated":0,"vat_number":"FR 34 900990042","vat_on_debits":false,"vat_rate":2000}
 bproj: {"carried":"client","lead":"00000000-0000-0000-0000-000000000007","page":"00000000-0000-0000-0000-0000000001f4","space":"00000000-0000-0000-0000-000000000001","updated":5}
-bshared: {"costs":{"people":[{"activities":["cam"],"contact":null,"id":"p","kind":"freelancer","member":"00000000-0000-0000-0000-000000000007","name":"Personne","per_day":1,"per_hour":2}],"space":"00000000-0000-0000-0000-000000000002","updated":4},"projects":{"p":{"by_activity":{"cam":2},"internal_cost":1}},"space":"00000000-0000-0000-0000-000000000001","updated":6}
+bshared: {"projects":{"p":{"by_activity":{"cam":2},"internal_cost":1}},"space":"00000000-0000-0000-0000-000000000001","updated":6}
 bspace: {"billing":"00000000-0000-0000-0000-000000000001","space":"00000000-0000-0000-0000-000000000003","updated":7}
 contact.billing: {"billing_address":"","delivery_address":"","head_office":"","invoice_email":"","legal_name":"Banque Exemple SA","operation":"both","payment_terms":"","purchase_order":true,"rate_day":1,"rate_hour":null,"siren":"900990001","siret":"","vat_number":"","vat_rate":550}
 ## Fiches incomplètes

@@ -23,15 +23,38 @@ pub const COLUMNS: [(&str, &str); 10] = [
     ("quoted", "Devisé HT"),
     ("invoiced", "Invoiced"),
     ("purchases", "Purchases"),
-    ("gross", "Gross margin"),
+    ("prevue", "Marge prévue"),
     ("time", "Vendu / passé"),
-    ("net", "Net margin"),
+    ("reelle", "Marge réelle"),
 ];
+
+/// La part d'un montant dans un autre, en pour cent.
+fn part(v: i64, sur: i64) -> i64 {
+    if sur > 0 {
+        (v * 100 + sur / 2).div_euclid(sur)
+    } else {
+        0
+    }
+}
 
 struct Line {
     p: b::Project,
     f: Figures,
     st: ProjectStatus,
+}
+
+/// La marge réelle : en rouge sous zéro, en orange sous la marge prévue ; neutre tant que le
+/// devis n'est pas entièrement facturé.
+fn couleur_reelle(f: &Figures, reelle: i64, t: &Tokens) -> gpui_kit::Hsla {
+    if !f.soldee() {
+        t.text_muted
+    } else if reelle < 0 {
+        t.danger_text
+    } else if f.prevue().is_some_and(|p| reelle < p) {
+        t.warning_text
+    } else {
+        t.success_text
+    }
 }
 
 fn in_period(s: &Session, p: &b::Project, f: &Figures) -> bool {
@@ -107,9 +130,9 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
             "quoted" => l.f.quoted,
             "invoiced" => l.f.invoiced,
             "purchases" => l.f.purchases,
-            "gross" => l.f.gross().unwrap_or(0),
+            "prevue" => l.f.prevue().unwrap_or(0),
             "time" => l.f.spent,
-            "net" => l.f.net().unwrap_or(0),
+            "reelle" => l.f.reelle().unwrap_or(0),
             _ => 0,
         }
     };
@@ -135,13 +158,20 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
     let invoiced: i64 = lines.iter().map(|l| l.f.invoiced).sum();
     let to_invoice: i64 = lines.iter().map(|l| l.f.to_invoice).sum();
     let purchases: i64 = lines.iter().map(|l| l.f.purchases).sum();
-    let gross: i64 = lines.iter().filter_map(|l| l.f.gross()).sum();
-    let nets: Vec<i64> = lines
-        .iter()
-        .filter(|l| b::sees_margin(s, l.p.page))
-        .filter_map(|l| l.f.net())
+    // Les marges des dossiers que la personne connectée peut voir ; la réelle, quand un dossier
+    // est entièrement facturé.
+    let vus = || lines.iter().filter(|l| b::sees_margin(s, l.p.page));
+    let prevues: Vec<(i64, i64)> = vus()
+        .filter_map(|l| Some((l.f.prevue()?, l.f.quoted)))
         .collect();
-    let net: Option<i64> = (!nets.is_empty()).then(|| nets.iter().sum());
+    let reelles: Vec<(i64, i64)> = vus()
+        .filter(|l| l.f.soldee())
+        .filter_map(|l| Some((l.f.reelle()?, l.f.invoiced)))
+        .collect();
+    let somme = |v: &[(i64, i64)]| {
+        (!v.is_empty()).then(|| v.iter().fold((0, 0), |(a, b), (x, y)| (a + x, b + y)))
+    };
+    let (prevue, reelle) = (somme(&prevues), somme(&reelles));
     let over: i64 = lines.iter().map(|l| l.f.over()).sum();
     let over_n = lines.iter().filter(|l| l.f.over() > 0).count();
     let r = b::rates(s);
@@ -159,13 +189,6 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
         .sum();
     let sold: i64 = lines.iter().map(|l| l.f.sold).sum();
     let spent: i64 = lines.iter().map(|l| l.f.spent).sum();
-    let pct = |v: i64| {
-        if quoted > 0 {
-            (v * 100 + quoted / 2) / quoted
-        } else {
-            0
-        }
-    };
     let strip = stats(
         t,
         vec![
@@ -194,25 +217,40 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
                 None,
             ),
             stat(
-                "pr-gross",
-                t,
-                "chart",
-                "Gross margin",
-                b::whole(gross, &cur),
-                t.success_text,
-                format!("{} · {} %", tr("Quoted minus purchases"), pct(gross)),
-                Some("The quotes minus the purchases (freelancers, suppliers)"),
-            ),
-            stat(
-                "pr-net",
+                "pr-prevue",
                 t,
                 "pie",
-                "Net margin",
-                net.map(|n| b::whole(n, &cur)).unwrap_or_else(|| "—".into()),
+                "Marge prévue",
+                prevue
+                    .map(|(m, _)| b::whole(m, &cur))
+                    .unwrap_or_else(|| "—".into()),
                 t.success_text,
-                net.map(|n| format!("{} · {} %", tr("After internal time"), pct(n)))
-                    .unwrap_or_else(|| tr("Admins only").to_owned()),
-                Some("The gross margin minus the internal time at each person's day cost"),
+                prevue
+                    .map(|(m, v)| format!("{} % des devis", part(m, v)))
+                    .unwrap_or_default(),
+                Some("Les devis moins leur objectif de coût"),
+            ),
+            stat(
+                "pr-reelle",
+                t,
+                "chart",
+                "Marge réelle",
+                reelle
+                    .map(|(m, _)| b::whole(m, &cur))
+                    .unwrap_or_else(|| "—".into()),
+                t.success_text,
+                reelle
+                    .map(|(m, v)| {
+                        format!(
+                            "{} % du facturé · {}",
+                            part(m, v),
+                            crate::i18n::plural(reelles.len(), "{} dossier", "{} dossiers")
+                        )
+                    })
+                    .unwrap_or_default(),
+                Some(
+                    "Le facturé moins les achats et le temps interne, des dossiers entièrement facturés",
+                ),
             ),
             stat(
                 "pr-over",
@@ -255,15 +293,12 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
             "quoted" => num(100.),
             "invoiced" => num(90.),
             "purchases" => num(85.),
-            "gross" => num(110.),
+            "prevue" => num(100.),
             "time" => num(132.),
             _ => num(100.),
         };
         cols.push((k, c, name));
     }
-    let cs: Vec<Col> = cols.iter().map(|c| c.1).collect();
-    let names: Vec<&str> = cols.iter().map(|c| c.2).collect();
-    let _ = (&cs, &names);
     let mut table = div()
         .flex()
         .flex_col()
@@ -366,15 +401,24 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
                             .into_any_element()
                     }
                 }
-                "gross" => match (l.f.gross(), l.f.pct(l.f.gross().unwrap_or(0))) {
-                    (Some(_), Some(p)) => div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(bar(t, p, 100, t.success_text, 60.))
-                        .child(format!("{p} %"))
-                        .into_any_element(),
-                    _ => div().text_color(t.text_faint).child("—").into_any_element(),
+                "prevue" => match l.f.prevue().filter(|_| sees) {
+                    Some(m) => {
+                        let p = part(m, l.f.quoted);
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(bar(
+                                t,
+                                p,
+                                100,
+                                if m < 0 { t.danger_text } else { t.success_text },
+                                36.,
+                            ))
+                            .child(format!("{p} %"))
+                            .into_any_element()
+                    }
+                    None => div().text_color(t.text_faint).child("—").into_any_element(),
                 },
                 "time" => div()
                     .flex()
@@ -387,26 +431,17 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
                     ))
                     .when(l.f.over() > 0, |d| d.child(over_chip(t, l.f.over(), mad)))
                     .into_any_element(),
-                _ => match l.f.net().filter(|_| sees) {
-                    Some(n) => div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .font_weight(W_MEDIUM)
-                                .text_color(if n < l.f.gross().unwrap_or(0) / 5 {
-                                    t.warning_text
-                                } else {
-                                    t.success_text
-                                })
-                                .child(b::whole(n, &cur)),
-                        )
-                        .child(
-                            div()
-                                .text_color(t.text_muted)
-                                .child(format!("{} %", l.f.pct(n).unwrap_or(0))),
-                        )
+                _ => match l.f.reelle().filter(|_| sees) {
+                    Some(m) => div()
+                        .id(SharedString::from(format!("pr-reelle-{page}")))
+                        .font_weight(W_MEDIUM)
+                        .text_color(couleur_reelle(&l.f, m, t))
+                        .child(b::whole(m, &cur))
+                        .tooltip(tip(if l.f.soldee() {
+                            format!("{} % du facturé", part(m, l.f.invoiced))
+                        } else {
+                            "À ce jour : le devis n'est pas entièrement facturé".to_owned()
+                        }))
                         .into_any_element(),
                     None => div().text_color(t.text_faint).child("—").into_any_element(),
                 },
@@ -434,13 +469,16 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
             "quoted" => b::whole(quoted, &cur).into_any_element(),
             "invoiced" => b::whole(invoiced, &cur).into_any_element(),
             "purchases" => b::whole(purchases, &cur).into_any_element(),
-            "gross" => format!("{} %", pct(gross)).into_any_element(),
+            "prevue" => prevue
+                .map(|(m, v)| format!("{} %", part(m, v)))
+                .unwrap_or_default()
+                .into_any_element(),
             "time" => {
                 format!("{} / {}", b::days_n(sold, mad), b::days(spent, mad)).into_any_element()
             }
-            "net" => div()
+            "reelle" => div()
                 .text_color(t.success_text)
-                .child(net.map(|n| b::whole(n, &cur)).unwrap_or_default())
+                .child(reelle.map(|(m, _)| b::whole(m, &cur)).unwrap_or_default())
                 .into_any_element(),
             _ => div().into_any_element(),
         };
@@ -755,7 +793,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
     let body: AnyElement = match tab {
         ProjTab::Overview => overview(s, &p, &f, sees, t, cx).into_any_element(),
         ProjTab::Quote => quotes_of(s, page, t, cx).into_any_element(),
-        ProjTab::Time => time_of(s, &work, t, cx).into_any_element(),
+        ProjTab::Time => time_of(s, page, &b::agenda_de(s, page), t, cx).into_any_element(),
         ProjTab::Orders => orders_of(s, page, t, cx).into_any_element(),
         ProjTab::Purchases => purchases_of(s, page, t, cx).into_any_element(),
         ProjTab::Invoices => invoices_of(s, page, t, cx).into_any_element(),
@@ -906,7 +944,7 @@ fn proj_tabs(tab: ProjTab, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     for (k, name) in [
         (ProjTab::Overview, "Overview"),
         (ProjTab::Quote, "Quote"),
-        (ProjTab::Time, "Time"),
+        (ProjTab::Time, "Temps"),
         (ProjTab::Orders, "Commandes"),
         (ProjTab::Purchases, "Purchases"),
         (ProjTab::Invoices, "Invoices"),
@@ -1069,7 +1107,7 @@ fn overview(
                 t.text,
                 quote
                     .map(|q| match q.signed {
-                        Some(d) => crate::trf!("{} · signed {}", q.number, b::short_day(d)),
+                        Some(d) => format!("{} · signé le {}", q.number, b::short_day(d)),
                         None => format!(
                             "{} · {}",
                             q.number,
@@ -1097,19 +1135,23 @@ fn overview(
                 None,
             ),
             stat(
-                "pj-gross",
+                "pj-prevue",
                 t,
-                "chart",
-                "Gross margin",
-                f.gross()
+                "pie",
+                "Marge prévue",
+                f.prevue()
+                    .filter(|_| sees)
                     .map(|g| b::whole(g, &cur))
                     .unwrap_or_else(|| "—".into()),
                 t.success_text,
-                f.gross()
-                    .and_then(|g| f.pct(g))
-                    .map(|p| crate::trf!("{} % of the quote", p))
-                    .unwrap_or_default(),
-                Some("The quote minus the purchases"),
+                match (f.prevue(), f.objectif) {
+                    _ if !sees => tr("Admins and the project's lead").to_owned(),
+                    (Some(m), Some(o)) => {
+                        format!("{} % · objectif {}", part(m, f.quoted), b::whole(o, &cur))
+                    }
+                    _ => tr("No quote").to_owned(),
+                },
+                Some("Le devis moins son objectif de coût"),
             ),
             stat(
                 "pj-internal",
@@ -1127,25 +1169,23 @@ fn overview(
                 Some("The project's tasks and events in the Calendar"),
             ),
             stat(
-                "pj-net",
+                "pj-reelle",
                 t,
-                "pie",
-                "Net margin",
-                f.net()
+                "chart",
+                "Marge réelle",
+                f.reelle()
                     .filter(|_| sees)
                     .map(|n| b::whole(n, &cur))
                     .unwrap_or_else(|| "—".into()),
-                if f.net().is_some_and(|n| n < 0) {
-                    t.danger_text
-                } else {
-                    t.warning_text
+                f.reelle().map_or(t.text_muted, |m| couleur_reelle(f, m, t)),
+                match f.reelle() {
+                    _ if !sees => tr("Admins and the project's lead").to_owned(),
+                    Some(m) if f.soldee() => format!("{} % du facturé", part(m, f.invoiced)),
+                    Some(m) => format!("{} % du facturé, à ce jour", part(m, f.invoiced)),
+                    None if f.invoiced == 0 => "Rien n'est encore facturé".to_owned(),
+                    None => "Coût d'une journée à fixer".to_owned(),
                 },
-                f.net()
-                    .filter(|_| sees)
-                    .and_then(|n| f.pct(n))
-                    .map(|p| crate::trf!("{} % after internal time", p))
-                    .unwrap_or_else(|| tr("Admins and the project's lead").to_owned()),
-                Some("The gross margin minus the internal time at each person's day cost"),
+                Some("Le facturé moins les achats et le temps interne"),
             ),
         ],
     );
@@ -1163,10 +1203,10 @@ fn overview(
         t,
         &cols,
         &[
-            "Activity", "Sold", "Spent", "Done by", "Sale", "Cost", "Margin",
+            "Activity", "Sold", "Spent", "Done by", "Sale", "Objectif", "Cost",
         ],
     ));
-    let (mut tsold, mut tspent, mut tsale, mut tcost) = (0, 0, 0, 0);
+    let (mut tsold, mut tspent, mut tsale, mut tcost, mut tvise) = (0, 0, 0, 0, 0);
     for (i, l) in f.lines.iter().enumerate() {
         let a = l.activity.as_deref().and_then(|x| r.activity(x));
         let name = a
@@ -1176,6 +1216,7 @@ fn overview(
         tspent += l.spent;
         tsale += l.sale;
         tcost += l.cost;
+        tvise += l.objectif;
         let who: AnyElement = match (l.members.first(), l.names.first()) {
             (Some(m), _) => {
                 let (n, ini) = b::member(s, m.c());
@@ -1208,7 +1249,6 @@ fn overview(
                 .into_any_element(),
             _ => div().text_color(t.text_faint).child("—").into_any_element(),
         };
-        let margin = l.sale - l.cost;
         table = table.child(
             div()
                 .id(SharedString::from(format!("pj-act-{i}")))
@@ -1250,20 +1290,24 @@ fn overview(
                 ))
                 .child(cell(
                     cols[5],
-                    div().text_color(t.text_muted).child(
-                        if sees || l.cost > 0 && l.members.is_empty() {
-                            b::whole(l.cost, &cur)
+                    div()
+                        .text_color(t.text_muted)
+                        .child(if sees && l.objectif > 0 {
+                            b::whole(l.objectif, &cur)
                         } else {
                             "—".into()
-                        },
-                    ),
+                        }),
                 ))
                 .child(cell(
                     cols[6],
                     div()
-                        .text_color(if margin < 0 { t.danger_text } else { t.text })
-                        .child(if sees {
-                            b::whole(margin, &cur)
+                        .text_color(if sees && l.cost > l.objectif {
+                            t.warning_text
+                        } else {
+                            t.text
+                        })
+                        .child(if sees || l.cost > 0 && l.members.is_empty() {
+                            b::whole(l.cost, &cur)
                         } else {
                             "—".into()
                         }),
@@ -1305,18 +1349,8 @@ fn overview(
                         ),
                 ))
                 .child(cell(cols[4], div().text_color(t.text_faint).child("—")))
-                .child(cell(
-                    cols[5],
-                    div()
-                        .text_color(t.text_muted)
-                        .child(b::whole(*amount, &cur)),
-                ))
-                .child(cell(
-                    cols[6],
-                    div()
-                        .text_color(t.danger_text)
-                        .child(b::whole(-amount, &cur)),
-                ))
+                .child(cell(cols[5], div().text_color(t.text_faint).child("—")))
+                .child(cell(cols[6], b::whole(*amount, &cur)))
                 .test_support(),
         );
     }
@@ -1334,19 +1368,18 @@ fn overview(
             .child(cell(
                 cols[5],
                 if sees {
-                    b::whole(tcost, &cur)
+                    b::whole(tvise, &cur)
                 } else {
                     "—".into()
                 },
             ))
             .child(cell(
                 cols[6],
-                div().text_color(t.warning_text).child(
-                    f.net()
-                        .filter(|_| sees)
-                        .map(|n| b::whole(n, &cur))
-                        .unwrap_or_default(),
-                ),
+                if sees {
+                    b::whole(tcost, &cur)
+                } else {
+                    "—".into()
+                },
             )),
     );
     let by_activity = card(t)
@@ -1680,7 +1713,137 @@ pub fn quote_chip(t: &Tokens, st: QuoteStatus) -> Div {
     chip(t, tone, crate::i18n::tr_owned(st.label()), false)
 }
 
-fn time_of(s: &Session, work: &[Work], t: &Tokens, _cx: &mut Context<SocleApp>) -> Div {
+/// Le temps de chaque personne sur le dossier, à valider (L-13) : l'agenda propose, la personne
+/// ajuste d'une demi-journée si besoin et valide.
+fn temps_a_valider(
+    s: &Session,
+    page: PageId,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Option<Div> {
+    let mad = b::settings(s).minutes_a_day();
+    let lignes = crate::couts::lignes(s, page);
+    if lignes.is_empty() {
+        return None;
+    }
+    let mut d = card(t).child(card_head(
+        "pj-temps",
+        t,
+        "clock",
+        "Temps passé",
+        Some("Proposé d'après l'agenda ; ajusté à la demi-journée si besoin, puis validé. Il compte dans la marge réelle"),
+    ));
+    for l in lignes {
+        let m = l.membre.c();
+        let (nom, ini) = b::member(s, m);
+        let depart = match l.valide {
+            Some(v) if !l.change => v,
+            _ => l.agenda,
+        };
+        let total = s
+            .billing
+            .ui
+            .temps
+            .get(&(page, m))
+            .copied()
+            .unwrap_or(depart);
+        let a_valider = l.a_valider() || Some(total) != l.valide;
+        let peut = crate::couts::peut_valider(s, page, m);
+        let etat = match l.valide {
+            Some(v) if l.change => format!(
+                "Validé {}, l'agenda a changé : {}",
+                b::days(v, mad),
+                b::days(l.agenda, mad)
+            ),
+            Some(_) => "Validé".to_owned(),
+            None => format!("Agenda : {}", b::days(l.agenda, mad)),
+        };
+        let pas = |sens: i64, ico: &'static str, aide: &'static str| {
+            icon_button(
+                SharedString::from(format!("pj-temps-{m}-{ico}")),
+                t,
+                ico,
+                true,
+            )
+            .tooltip(tip(aide))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(s) = this.session() {
+                    s.billing
+                        .ui
+                        .temps
+                        .insert((page, m), (total + sens * mad / 2).max(0));
+                }
+                cx.notify();
+            }))
+            .test_support()
+        };
+        let moins = pas(-1, "minus", "Une demi-journée de moins");
+        let plus = pas(1, "plus", "Une demi-journée de plus");
+        d = d.child(
+            div()
+                .min_h(px(38.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(t.line)
+                .child(avatar(t, &ini, 20.))
+                .child(div().flex_1().min_w_0().child(nom))
+                .child(
+                    div()
+                        .text_size(TEXT_SM)
+                        .text_color(if l.change {
+                            t.warning_text
+                        } else if l.valide.is_some() {
+                            t.success_text
+                        } else {
+                            t.text_muted
+                        })
+                        .child(etat),
+                )
+                .when(peut, |d| d.child(moins))
+                .child(
+                    div()
+                        .w(px(56.))
+                        .flex()
+                        .justify_center()
+                        .font_weight(W_MEDIUM)
+                        .child(b::days(total, mad)),
+                )
+                .when(peut, |d| {
+                    d.child(plus)
+                        .child(div().w(px(80.)).flex().justify_end().when(a_valider, |d| {
+                            d.child(
+                                button(
+                                    SharedString::from(format!("pj-temps-ok-{m}")),
+                                    t,
+                                    BtnKind::Default,
+                                    true,
+                                )
+                                .child("Valider")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.billing_do(cx, |s| {
+                                        crate::couts::valider(s, page, m, total)?;
+                                        s.billing.ui.temps.remove(&(page, m));
+                                        Ok(())
+                                    })
+                                }))
+                                .test_support(),
+                            )
+                        }))
+                }),
+        );
+    }
+    Some(d)
+}
+
+fn time_of(
+    s: &Session,
+    page: PageId,
+    work: &[Work],
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Div {
     let mad = b::settings(s).minutes_a_day();
     let r = b::rates(s);
     let cols = [col(110.), col(200.), col(180.), FILL, num(80.)];
@@ -1747,7 +1910,12 @@ fn time_of(s: &Session, work: &[Work], t: &Tokens, _cx: &mut Context<SocleApp>) 
                 .child(tr("No task or event of this project in the Calendar")),
         );
     }
-    div().child(list)
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .children(temps_a_valider(s, page, t, cx))
+        .child(list)
 }
 
 fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {

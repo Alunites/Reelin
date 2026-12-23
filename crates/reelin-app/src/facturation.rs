@@ -61,7 +61,7 @@ pub fn vue(cleis: &Entity<SocleApp>, window: &mut Window, cx: &mut gpui_kit::App
         let Some(s) = app.session() else {
             return div().into_any_element();
         };
-        let page = reelin_socle::screens::billing::page(s, &t, window, cx).into_any_element();
+        let page = reelin_socle::screens::billing::page(s, &t, cx).into_any_element();
         let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
         if !s.billing.ui.boxes.want.borrow().is_empty() {
             cx.notify();
@@ -189,5 +189,87 @@ pub fn aller(cleis: &Entity<SocleApp>, view: View, cx: &mut gpui_kit::App) {
             s.billing.ui.view = view;
         }
         cx.notify();
+    });
+}
+
+/// Ce que la facturation attend de la personne connectée, montré dans Ma journée.
+pub enum Attente {
+    /// Un devis dont l'accord est demandé à un responsable (L-05, L-07).
+    Accord {
+        devis: reelin_core::facturation::DocId,
+        titre: String,
+        client: String,
+        raison: String,
+    },
+    /// Le temps d'un dossier terminé, à valider (L-13).
+    Temps {
+        dossier: cleis_core::PageId,
+        titre: String,
+        client: String,
+        personnes: usize,
+    },
+}
+
+/// Les devis à accorder (administrateurs), puis le temps à valider des dossiers terminés : le
+/// sien, ou celui de l'équipe pour qui en est responsable.
+pub fn attentes(s: &reelin_socle::app::Session) -> Vec<Attente> {
+    use reelin_core::marges;
+    use reelin_socle::billing::{self as b, VersCleis};
+    let mut v = vec![];
+    if b::is_admin(s) {
+        let (c, r) = (reelin_socle::catalogue::catalogue(s), b::rates(s));
+        for q in b::quotes(s) {
+            if !marges::en_attente(q, &c, &r) {
+                continue;
+            }
+            v.push(Attente::Accord {
+                devis: q.id,
+                titre: format!("{} · {}", q.number, q.title),
+                client: q.client.shown_name().to_owned(),
+                raison: marges::a_accorder(q, &c, &r)
+                    .into_iter()
+                    .map(|e| e.texte)
+                    .collect::<Vec<_>>()
+                    .join(" ; "),
+            });
+        }
+    }
+    let moi = b::me(s);
+    if moi.is_none() {
+        return v;
+    }
+    for p in b::projects(s).into_iter().filter(|p| p.done) {
+        let responsable = b::lead_of(s, &p) == moi;
+        let personnes = reelin_socle::couts::lignes(s, p.page)
+            .iter()
+            .filter(|l| l.a_valider() && (responsable || Some(l.membre.c()) == moi))
+            .count();
+        if personnes > 0 {
+            v.push(Attente::Temps {
+                dossier: p.page,
+                client: b::contact_name(s, p.client),
+                titre: if p.no.is_empty() {
+                    p.name
+                } else {
+                    format!("{} · {}", p.no, p.name)
+                },
+                personnes,
+            });
+        }
+    }
+    v
+}
+
+/// Ouvre le dossier sur son temps.
+pub fn aller_au_temps(
+    cleis: &Entity<SocleApp>,
+    dossier: cleis_core::PageId,
+    cx: &mut gpui_kit::App,
+) {
+    aller(cleis, View::Project(dossier), cx);
+    cleis.update(cx, |app, _| {
+        if let Some(s) = app.session() {
+            s.billing.ui.proj_tab = reelin_socle::screens::billing::ProjTab::Time;
+        }
     });
 }

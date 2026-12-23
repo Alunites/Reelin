@@ -8,9 +8,18 @@ use gpui_kit::{
 use reelin_app::app::{Ouverture, ReelinApp};
 
 fn ouvrir(onglet: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ReelinApp>) {
+    ouvrir_sur(onglet, None, cx)
+}
+
+fn ouvrir_sur(
+    onglet: &str,
+    menu: Option<&str>,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<ReelinApp>) {
     let ouverture = Ouverture {
         demo: true,
         onglet: Some(onglet.into()),
+        menu: menu.map(Into::into),
         ..Default::default()
     };
     let (h, app) = cx.update(|cx| {
@@ -244,5 +253,137 @@ fn une_recherche_se_trie(cx: &mut TestAppContext) {
     app.read_with(cx, |a, _| {
         assert_eq!(a.base.pistes.len(), avant + 1);
         assert!(a.base.pistes.values().any(|l| l.a_verifier));
+    });
+}
+
+/// Lit la session de la facturation.
+fn session<R>(
+    app: &Entity<ReelinApp>,
+    cx: &mut TestAppContext,
+    f: impl FnOnce(&reelin_socle::app::Session) -> R,
+) -> R {
+    app.read_with(cx, |a, cx| {
+        match &a.cleis.as_ref().unwrap().read(cx).phase {
+            reelin_socle::app::Phase::Main(s) => f(s),
+            _ => panic!("facturation fermée"),
+        }
+    })
+}
+
+/// Un devis à la remise trop forte demande l'accord d'un responsable, arrive dans Ma journée, et
+/// l'accord donné, il peut partir ; son objectif de coût se fige à l'envoi (L-05, L-12).
+#[gpui_kit::test]
+fn un_devis_demande_un_accord(cx: &mut TestAppContext) {
+    use reelin_core::facturation::QuoteStatus;
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir_sur("dossiers", Some("devis"), cx);
+    let id = session(&app, cx, |s| match s.billing.ui.view {
+        reelin_socle::screens::billing::View::Quote(id) => id,
+        v => panic!("{v:?}"),
+    });
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let mut q = b::quote(s, id).unwrap().clone();
+            q.remise = 3_000;
+            b::save(s, q, "essai")
+        });
+        a.bill_accord(id, false, cx);
+    });
+    session(&app, cx, |s| {
+        let v = reelin_app::facturation::attentes(s);
+        assert!(
+            matches!(&v[..], [reelin_app::facturation::Attente::Accord { devis, .. }, ..] if *devis == id)
+        );
+    });
+    cliquer(h, "bq-accord", cx);
+    session(&app, cx, |s| {
+        assert!(b::quote(s, id).unwrap().accord.as_ref().unwrap().donne);
+        assert!(reelin_app::facturation::attentes(s).is_empty());
+    });
+    socle.update(cx, |a, cx| a.bill_quote_status(id, QuoteStatus::Sent, cx));
+    session(&app, cx, |s| {
+        let q = b::quote(s, id).unwrap();
+        assert_eq!(q.status, QuoteStatus::Sent);
+        assert!(q.estimation.fige.is_some());
+    });
+}
+
+/// Le temps proposé par l'agenda s'ajuste d'une demi-journée et se valide (L-13).
+#[gpui_kit::test]
+fn le_temps_se_valide(cx: &mut TestAppContext) {
+    use reelin_socle::billing::{self as b, VersCleis};
+    let (h, app) = ouvrir_sur("dossiers", Some("dossier-temps"), cx);
+    let (page, l, mad) = session(&app, cx, |s| {
+        let reelin_socle::screens::billing::View::Project(p) = s.billing.ui.view else {
+            panic!("un dossier ouvert");
+        };
+        (
+            p,
+            reelin_socle::couts::lignes(s, p)[0].clone(),
+            b::settings(s).minutes_a_day(),
+        )
+    });
+    assert!(l.a_valider());
+    let m = l.membre.c();
+    cliquer(h, format!("pj-temps-{m}-plus").leak(), cx);
+    cliquer(h, format!("pj-temps-ok-{m}").leak(), cx);
+    session(&app, cx, |s| {
+        let v = reelin_socle::couts::lignes(s, page);
+        let v = v.iter().find(|x| x.membre == l.membre).unwrap();
+        assert_eq!(v.valide, Some(l.agenda + mad / 2));
+        assert!(!v.a_valider());
+        let compte: i64 = b::work_of(s, page)
+            .iter()
+            .filter(|w| w.member == Some(l.membre))
+            .map(|w| w.minutes)
+            .sum();
+        assert_eq!(compte, l.agenda + mad / 2, "le temps validé compte");
+    });
+}
+
+/// Chaque contenu s'exporte en Excel et en CSV ; un modèle se garde (L-15).
+#[gpui_kit::test]
+fn les_exports_s_ecrivent(cx: &mut TestAppContext) {
+    use reelin_core::export::{Contenu, Modele};
+    let (h, app) = ouvrir_sur("pilotage", Some("exports"), cx);
+    let dir = std::env::temp_dir().join(format!("reelin-exports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for contenu in Contenu::TOUS {
+        for ext in ["xlsx", "csv"] {
+            let m = Modele {
+                contenu,
+                justificatifs: true,
+                ..Default::default()
+            };
+            let f = dir.join(format!("{contenu:?}.{ext}"));
+            let base = app.read_with(cx, |a, _| a.base.modeles.len());
+            assert_eq!(base, 0);
+            let n = app.read_with(cx, |a, cx| {
+                let reelin_socle::app::Phase::Main(s) = &a.cleis.as_ref().unwrap().read(cx).phase
+                else {
+                    panic!("facturation fermée");
+                };
+                reelin_app::export_facturation::ecrire(s, &a.base, &m, &f).unwrap();
+                reelin_app::export_facturation::calculer(s, &a.base, &m)
+                    .lignes
+                    .len()
+            });
+            assert!(n > 0, "{contenu:?}");
+            let lu = &reelin_app::import::lire_fichier(&f).unwrap()[0];
+            assert_eq!(lu.lignes.len(), n + 1, "{contenu:?} {ext}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    cliquer(h, "ex-c-Achats", cx);
+    let nom = app.read_with(cx, |a, _| a.exports.nom.clone());
+    ecrire_dans(h, &nom, "Achats du mois", cx);
+    cliquer(h, "ex-garder", cx);
+    app.read_with(cx, |a, _| {
+        let m = a.base.modeles.values().next().unwrap();
+        assert_eq!(
+            (m.nom.as_str(), m.contenu),
+            ("Achats du mois", Contenu::Achats)
+        );
     });
 }

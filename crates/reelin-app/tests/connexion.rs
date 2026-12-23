@@ -70,6 +70,27 @@ fn serveur(dir: PathBuf) -> (String, String, tokio::sync::oneshot::Sender<()>) {
     (rx.recv().unwrap(), code, stop)
 }
 
+/// L'invitation est lue une fois la frappe arrêtée : attend la réponse du serveur, vrai, et donc
+/// plus ou moins rapide selon la charge du poste.
+fn lire_invitation(cx: &mut TestAppContext, h: WindowHandle<Root>, champ: &'static str) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    for _ in 0..200 {
+        cx.run_until_parked();
+        let la = cx
+            .update_window(h.into(), |_, w, cx| {
+                w.render_frame(cx);
+                w.try_find(champ).is_some()
+            })
+            .unwrap();
+        if la {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("invitation sans réponse");
+}
+
 fn synchroniser(cx: &mut TestAppContext, app: &Entity<SocleApp>) {
     for _ in 0..8 {
         app.update(cx, |a, cx| a.org_sync(None, cx));
@@ -91,9 +112,7 @@ fn premier_lancement(
         w.input(code, cx);
     });
     // L'invitation est lue une fois la frappe arrêtée.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    cx.run_until_parked();
+    lire_invitation(cx, h, "org-name");
     agir(cx, h, |w, cx| {
         w.click("org-name", cx);
         w.input("Léa Martin", cx);
@@ -246,9 +265,7 @@ fn organisation_ajoutee(cx: &mut TestAppContext) {
             )
         });
     });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    cx.run_until_parked();
+    lire_invitation(cx, h2, "usual-password");
 
     // Un autre mot de passe que celui du poste : refusé, aucun coffre créé.
     let essayer = |cx: &mut TestAppContext, mot: &str| {

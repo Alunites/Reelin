@@ -1,6 +1,7 @@
 //! Toutes les fiches ouvertes par ce poste, et les opérations qui les changent. Chaque opération
 //! passe par les règles (`rules`) et note les fiches à enregistrer (`a_ecrire`).
 
+use crate::export::Modele;
 use crate::ia::{Cle, Depense, Recherche};
 use crate::importation::{Correspondances, Lot};
 use crate::model::*;
@@ -32,6 +33,8 @@ pub struct Base {
     pub cles: BTreeMap<String, Cle>,
     pub depenses: BTreeMap<String, Depense>,
     pub recherches: BTreeMap<String, Recherche>,
+    /// Modèles d'export de la facturation.
+    pub modeles: BTreeMap<String, Modele>,
     /// Fiches retirées (import défait), à effacer du coffre : (sorte, id).
     pub a_effacer: Vec<(&'static str, String)>,
     /// Fiches changées, à sceller et enregistrer : (sorte, id, contenu).
@@ -86,6 +89,7 @@ impl Base {
             "r.key" => put(&mut self.cles, v),
             "r.usage" => put(&mut self.depenses, v),
             "r.search" => put(&mut self.recherches, v),
+            "r.export" => put(&mut self.modeles, v),
             "r.rights" => {
                 if let Ok(d) = serde_json::from_value(v) {
                     self.droits = d;
@@ -105,7 +109,7 @@ impl Base {
         }
     }
 
-    pub const SORTES: [&'static str; 18] = [
+    pub const SORTES: [&'static str; 19] = [
         "r.settings",
         "r.brand",
         "r.company",
@@ -124,6 +128,7 @@ impl Base {
         "r.key",
         "r.usage",
         "r.search",
+        "r.export",
     ];
 
     /// Si rien n'attend d'être écrit ni effacé.

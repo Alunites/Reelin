@@ -3374,10 +3374,10 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div
     if let (Some(id), Some(st)) = (o.ui.delete_space, st) {
         let n = st.spaces.iter().find(|x| x.id == id).map_or(0, |x| x.items);
         let body = card(t, &crate::trf!("Delete “{}”?", o.space_name(id)))
-            .child(div().text_color(t.text_muted).child(crate::trf!(
-                "Its {} item{} are erased for every member.",
-                n,
-                if n == 1 { "" } else { "s" }
+            .child(div().text_color(t.text_muted).child(crate::i18n::plural(
+                n as usize,
+                "Son élément est effacé pour tous les membres.",
+                "Ses {} éléments sont effacés pour tous les membres.",
             )))
             .child(
                 div()

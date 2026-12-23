@@ -1401,16 +1401,11 @@ impl SocleApp {
                     // Comme Cleis 0.5.7 : le serveur refuse pour un droit, mais aussi pour une
                     // copie plus ancienne que la sienne ; dit sans accuser le rôle.
                     s.toast = Some(
-                        if refused.len() == 1 {
-                            crate::i18n::tr_owned(
-                                "1 change not taken by the server: its copy put back",
-                            )
-                        } else {
-                            crate::trf!(
-                                "{} changes not taken by the server: their copies put back",
-                                refused.len()
-                            )
-                        }
+                        crate::i18n::plural(
+                            refused.len(),
+                            "Un changement refusé par le serveur : sa copie est remise",
+                            "{} changements refusés par le serveur : ses copies sont remises",
+                        )
                         .into(),
                     );
                     // Pourquoi chaque fiche (Seamline 0.5.8), pour qui lance Reelin depuis un

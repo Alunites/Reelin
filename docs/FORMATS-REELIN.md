@@ -33,7 +33,9 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.fact` | `reelin_core::Fait` | Reelin | Fait sourcé, vérifié par un humain |
 | `r.dossier` | `reelin_core::Dossier` | Reelin | Suivi commercial d'un dossier : numéro (clé partagée avec Cleis), étape, marque, probabilité |
 | `r.catalog` | `reelin_core::catalogue::Catalogue` | Facturation | Dossiers d'activités, codes, coûts, textes, marques, historique des prix |
-| `r.costs` | `reelin_core::couts::CoutsPersonnes` | Administrateurs | Statut, base et coefficients du coût des personnes |
+| `r.costs` | `reelin_core::couts::CoutInterne` | Administrateurs | Coût moyen d'une journée interne, et membres payés sur facture |
+| `r.time` | `reelin_core::temps::TempsValide` | Facturation | Temps validé d'une personne sur un dossier : minutes par activité, minutes proposées par l'agenda, par qui et quand |
+| `r.export` | `reelin_core::export::Modele` | Reelin | Modèle d'export de la facturation : contenu, colonnes, états, marques, période, format |
 | `r.order` | `reelin_core::commandes::Commande` | Facturation | Commande fournisseur (BC-AAAA-NNNN), étapes, rapprochement |
 | `r.emission` | `reelin_core::numerotation::Emission` | Facturation | Émission d'une facture commencée : compteur, plancher, jour, clé de reprise, numéro reçu, orphelins |
 
@@ -52,6 +54,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **23/12/2026, nuit** : marges, temps et exports. Nouvelles sortes `r.time` et `r.export`. `r.costs` ne garde plus qu'un coût moyen d'une journée (aucune donnée de salaire) ; les anciennes fiches de coûts par personne ne sont plus lues. Sur `r.catalog` : `part_defaut`, `remise_max`, `part` d'un dossier, `plancher`, `plafond` et `options` d'une activité. Sur le devis : `estimation` (objectif de coût, figé à l'envoi, corrections datées) et `accord` ; sur une ligne : `variante`. Tous écrits seulement quand ils servent.
 - **23/12/2026, soir** : prospection assistée. Nouvelles sortes `r.goal`, `r.member`, `r.rights`, `r.rules`, `r.key`, `r.usage`, `r.search` ; `objectif` sur `r.lead` et `envoi` sur `r.activity`, écrits seulement quand ils servent.
 - **23/12/2026** : import de tableaux. Nouvelles sortes `r.import` et `r.mapping` ; `lot` sur `r.company`, `r.person`, `r.lead` ; `cible` sur `r.company` ; `priorite` et `a_verifier` sur `r.lead`. Tous écrits seulement quand ils servent : les fiches d'avant restent identiques.
 - **21/12/2026** : fichier du catalogue (JSON format 1, Excel, CSV). Aucune sorte ne change.

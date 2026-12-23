@@ -44,18 +44,27 @@ pub fn render(
 
     // Colonne de gauche.
     let mut side = kit::sidebar(t)
-        .child(kit::side_item(
-            "pl-vue",
-            t,
-            "Vue d'ensemble",
-            None,
-            None,
-            true,
+        .child(clic(
+            kit::side_item(
+                "pl-vue",
+                t,
+                "Vue d'ensemble",
+                None,
+                None,
+                !app.exports.ouvert,
+            ),
+            cx,
+            |this, _, _| this.exports.ouvert = false,
         ))
         .child(clic(
             kit::side_item("pl-marges", t, "Marges par dossier", None, None, false),
             cx,
             |this, _, cx| this.voir_liste(View::Projects(Default::default()), cx),
+        ))
+        .child(clic(
+            kit::side_item("pl-exports", t, "Exports", None, None, app.exports.ouvert),
+            cx,
+            |this, _, _| this.exports.ouvert = true,
         ));
     if droit {
         side = side
@@ -100,6 +109,14 @@ pub fn render(
         )
         .when(!droit, |d| d.opacity(0.5)),
     );
+
+    if app.exports.ouvert {
+        return div()
+            .size_full()
+            .flex()
+            .child(side)
+            .child(super::exports::centre(app, t, cx));
+    }
 
     // En-tête : exercice, période, comparaison.
     let mut choix = div()
@@ -226,11 +243,11 @@ pub fn render(
             "Facturé, en cours et probable (devis envoyés × probabilité)",
         ),
         (
-            "Marge nette",
-            c.marge_nette.map(keur).unwrap_or_else(|| "—".into()),
-            "Dossiers facturés".into(),
+            "Marge réelle",
+            c.marge_reelle.map(keur).unwrap_or_else(|| "—".into()),
+            "Dossiers entièrement facturés".into(),
             t.success_text,
-            "Ventes, moins achats, moins temps interne",
+            "Le facturé moins les achats et le temps interne",
         ),
     ];
     if droit {

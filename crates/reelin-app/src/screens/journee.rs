@@ -1,6 +1,7 @@
 //! Ma journée : ce qui est à faire aujourd'hui ou en retard, rangé par sorte.
 
 use crate::app::{FiltreJour, ReelinApp};
+use crate::facturation::{Attente, attentes};
 use crate::kit::{self, clic};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
@@ -15,6 +16,10 @@ pub fn render(
     cx: &mut Context<ReelinApp>,
 ) -> Div {
     let actions = actions_du_jour(&app.base, &app.aujourdhui, Some(app.base.qui()));
+    let attentes = match app.cleis.as_ref().map(|c| &c.read(cx).phase) {
+        Some(reelin_socle::app::Phase::Main(s)) => attentes(s),
+        _ => vec![],
+    };
     let n = |f: &dyn Fn(&Action) -> bool| actions.iter().filter(|a| f(a)).count();
     let n_pistes = n(&|a| matches!(a, Action::Piste { .. }));
     let n_dossiers = n(&|a| matches!(a, Action::Dossier { .. }));
@@ -28,7 +33,7 @@ pub fn render(
             "j-tout",
             FiltreJour::Tout,
             "Tout aujourd'hui",
-            actions.len(),
+            actions.len() + attentes.len(),
             false,
         ),
         (
@@ -42,7 +47,7 @@ pub fn render(
             "j-dossiers",
             FiltreJour::Dossiers,
             "Dossiers",
-            n_dossiers,
+            n_dossiers + attentes.len(),
             false,
         ),
         ("j-retard", FiltreJour::Retard, "En retard", n_retard, true),
@@ -146,6 +151,13 @@ pub fn render(
             }));
         }
     }
+    if !attentes.is_empty() && matches!(filtre, FiltreJour::Tout | FiltreJour::Dossiers) {
+        vide = false;
+        liste = liste.child(groupe(t, "À valider", "", attentes.len()));
+        for a in &attentes {
+            liste = liste.child(ligne_attente(t, a, cx));
+        }
+    }
     if vide {
         liste = liste.child(
             div()
@@ -175,7 +187,7 @@ pub fn render(
                 .child(ui::chip(
                     t,
                     Tone::Neutral,
-                    format!("{} actions", actions.len()),
+                    format!("{} actions", actions.len() + attentes.len()),
                     false,
                 ))
                 .when(n_retard > 0, |d| {
@@ -212,6 +224,63 @@ pub fn render(
             row.child(super::fiche_piste::centre(app, t, &p, window, cx))
         }
         _ => row.child(center),
+    }
+}
+
+/// Un devis à accorder ou du temps à valider : le clic ouvre le devis ou le temps du dossier.
+fn ligne_attente(t: &Tokens, a: &Attente, cx: &mut Context<ReelinApp>) -> impl IntoElement + use<> {
+    use reelin_socle::screens::billing::View;
+    match a {
+        Attente::Accord {
+            devis,
+            titre,
+            client,
+            raison,
+        } => {
+            let id = *devis;
+            let row = div()
+                .id(SharedString::from(format!("ja-{id}")))
+                .child(rangee(
+                    t,
+                    titre.clone(),
+                    client.clone(),
+                    "Accord demandé".into(),
+                    raison.clone(),
+                    Tone::Warn,
+                ));
+            clic(row, cx, move |this, _, cx| {
+                this.voir_liste(View::Quote(id), cx)
+            })
+            .into_any_element()
+        }
+        Attente::Temps {
+            dossier,
+            titre,
+            client,
+            personnes,
+        } => {
+            let page = *dossier;
+            let row = div()
+                .id(SharedString::from(format!("jt-{page}")))
+                .child(rangee(
+                    t,
+                    titre.clone(),
+                    client.clone(),
+                    "Temps à valider".into(),
+                    format!(
+                        "Dossier terminé · {personnes} personne{}",
+                        if *personnes > 1 { "s" } else { "" }
+                    ),
+                    Tone::Neutral,
+                ));
+            clic(row, cx, move |this, _, cx| {
+                this.onglet = crate::app::Onglet::Dossiers;
+                if let Some(c) = this.cleis.clone() {
+                    crate::facturation::aller_au_temps(&c, page, cx);
+                }
+            })
+            .into_any_element()
+        }
     }
 }
 

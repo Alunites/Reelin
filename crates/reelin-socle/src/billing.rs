@@ -6,7 +6,9 @@ use crate::app::{Session, SocleApp};
 use cleis_core::{ContactId, MemberId, PageId, SpaceId};
 use cleis_store::SpaceInfo;
 use gpui_kit::Context;
+use reelin_core::couts::CoutInterne;
 use reelin_core::facturation::*;
+use reelin_core::temps::{self, TempsValide};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -18,7 +20,6 @@ pub struct Billing {
     pub markers: Vec<Marker>,
     pub settings: Vec<Settings>,
     pub rates: Vec<Rates>,
-    pub costs: Vec<Costs>,
     pub quotes: Vec<Quote>,
     pub invoices: Vec<Invoice>,
     pub purchases: Vec<Purchase>,
@@ -28,8 +29,10 @@ pub struct Billing {
     pub orders: Vec<crate::commandes::Commande>,
     /// Reelin : le catalogue des activités (dossiers, codes, coûts, historique ; D-43).
     pub catalogue: Vec<crate::catalogue::Catalogue>,
-    /// Reelin : statuts, bases et coefficients du coût des personnes (D-50).
-    pub couts: Vec<crate::couts::CoutsPersonnes>,
+    /// Reelin : le coût moyen d'une journée interne, dans l'espace des administrateurs (L-12).
+    pub couts: Vec<CoutInterne>,
+    /// Reelin : le temps validé, par dossier et par personne (L-13).
+    pub temps: Vec<TempsValide>,
     /// Reelin : les émissions de factures commencées (D-57, A6).
     pub emissions: Vec<reelin_core::numerotation::Emission>,
     /// Les émissions en attente ont été reprises depuis l'ouverture.
@@ -92,7 +95,6 @@ macro_rules! rec {
 
 rec!(Settings, "bset", settings, |_r| "main".into());
 rec!(Rates, "brates", rates, |_r| "main".into());
-rec!(Costs, "bcosts", costs, |_r| "main".into());
 rec!(Shared, "bshared", shared, |_r| "main".into());
 rec!(Marker, "bspace", markers, |_r| "main".into());
 rec!(Quote, "bquote", quotes, |r| r.id.to_string());
@@ -102,8 +104,8 @@ rec!(ProjectBill, "bproj", projects, |r| r.page.to_string());
 rec!(crate::catalogue::Catalogue, "r.catalog", catalogue, |_r| {
     "main".into()
 });
-rec!(crate::couts::CoutsPersonnes, "r.costs", couts, |_r| "main"
-    .into());
+rec!(CoutInterne, "r.costs", couts, |_r| "main".into());
+rec!(TempsValide, "r.time", temps, |r| r.cle());
 
 impl Rec for reelin_core::numerotation::Emission {
     const KIND: &'static str = "r.emission";
@@ -155,7 +157,6 @@ pub fn take_spaces(s: &mut Session) {
 pub fn reload(s: &mut Session) {
     load::<Settings>(s);
     load::<Rates>(s);
-    load::<Costs>(s);
     load::<Shared>(s);
     load::<Marker>(s);
     load::<Quote>(s);
@@ -163,7 +164,8 @@ pub fn reload(s: &mut Session) {
     load::<Purchase>(s);
     load::<ProjectBill>(s);
     load::<crate::catalogue::Catalogue>(s);
-    load::<crate::couts::CoutsPersonnes>(s);
+    load::<CoutInterne>(s);
+    load::<TempsValide>(s);
     load::<reelin_core::numerotation::Emission>(s);
     crate::commandes::charger(s);
 }
@@ -260,35 +262,19 @@ pub fn rates(s: &Session) -> Rates {
         .unwrap_or_else(|| default_rates(sp.unwrap_or_default()))
 }
 
-/// Each person's cost: admins only (kept in the admins' space), or published by an admin when
-/// Who sees what lets everyone see the day costs.
-pub fn costs(s: &Session) -> Option<Costs> {
-    if let Some(a) = admin_space(s) {
-        return Some(
-            in_space::<Costs>(s, Some(a))
-                .next()
-                .cloned()
-                .unwrap_or(Costs {
-                    space: a.r(),
-                    ..Default::default()
-                }),
-        );
-    }
-    shared(s).and_then(|sh| sh.costs)
-}
-
-/// Reelin : statuts, bases et coefficients, dans l'espace des administrateurs (D-50).
-pub fn couts_personnes(s: &Session) -> crate::couts::CoutsPersonnes {
-    let Some(a) = admin_space(s) else {
-        return Default::default();
-    };
-    in_space::<crate::couts::CoutsPersonnes>(s, Some(a))
-        .next()
-        .cloned()
-        .unwrap_or(crate::couts::CoutsPersonnes {
-            space: a.r(),
-            ..Default::default()
-        })
+/// Le coût moyen d'une journée interne et les membres payés sur facture ; `None` hors des
+/// administrateurs.
+pub fn cout_interne(s: &Session) -> Option<CoutInterne> {
+    let a = admin_space(s)?;
+    Some(
+        in_space::<CoutInterne>(s, Some(a))
+            .next()
+            .cloned()
+            .unwrap_or(CoutInterne {
+                space: a.r(),
+                ..Default::default()
+            }),
+    )
 }
 
 pub fn shared(s: &Session) -> Option<Shared> {
@@ -380,8 +366,20 @@ pub fn projects(s: &Session) -> Vec<Project> {
         .collect()
 }
 
-/// The time counted on each project: its tasks and events (Calendar, 70f).
+/// Le temps validé d'un dossier.
+pub fn temps_de(s: &Session, page: PageId) -> Vec<&TempsValide> {
+    in_space::<TempsValide>(s, space(s))
+        .filter(|v| v.dossier == page.r())
+        .collect()
+}
+
+/// Le temps compté sur un dossier : le temps validé, sinon celui de l'agenda (L-13).
 pub fn work_of(s: &Session, page: PageId) -> Vec<Work> {
+    temps::compter(agenda_de(s, page), &temps_de(s, page))
+}
+
+/// The time of a project in the Calendar: its tasks and events (70f).
+pub fn agenda_de(s: &Session, page: PageId) -> Vec<Work> {
     let st = settings(s);
     let done_only = rates(s).visibility.done_only;
     let mad = st.minutes_a_day();
@@ -406,7 +404,8 @@ pub fn work_of(s: &Session, page: PageId) -> Vec<Work> {
 pub fn figures_of(s: &Session, page: PageId) -> Figures {
     let st = settings(s);
     let r = rates(s);
-    let c = costs(s);
+    let cat = crate::catalogue::catalogue(s);
+    let interne = cout_interne(s);
     let sh = shared(s);
     let qs: Vec<&Quote> = quotes(s)
         .into_iter()
@@ -431,7 +430,8 @@ pub fn figures_of(s: &Session, page: PageId) -> Figures {
         work: work_of(s, page),
         rates: &r,
         settings: &st,
-        costs: c.as_ref().filter(|_| is_admin(s)),
+        catalogue: &cat,
+        interne: interne.as_ref().filter(|_| is_admin(s)),
         shared: sp.filter(|_| sees),
         today: crate::screens::commun::today(),
     })
@@ -445,7 +445,7 @@ pub fn lead_of(s: &Session, p: &Project) -> Option<MemberId> {
         .or_else(|| p.people.first().copied())
 }
 
-/// Whether this member sees a project's net margin (70i).
+/// Whether this member sees a project's margins (70i).
 pub fn sees_margin(s: &Session, page: PageId) -> bool {
     if is_admin(s) {
         return true;
@@ -458,11 +458,6 @@ pub fn sees_margin(s: &Session, page: PageId) -> bool {
             .find(|p| p.page == page)
             .is_some_and(|p| lead_of(s, p) == me(s) && me(s).is_some()),
     }
-}
-
-/// Whether this member sees the people's day costs (70i).
-pub fn sees_costs(s: &Session) -> bool {
-    is_admin(s) && admin_space(s).is_some() || rates(s).visibility.day_costs == Who::Everyone
 }
 
 /// Whether this member sees another's time (70i, Calendar's Time view).
@@ -541,7 +536,7 @@ pub fn clients(s: &Session) -> Vec<ContactId> {
     v
 }
 
-/// The freelancers: contacts with a purchase rate, or in the costs as freelancers.
+/// The freelancers: contacts with a purchase rate.
 pub fn freelancers(s: &Session) -> Vec<ContactId> {
     let mut v: Vec<ContactId> = s
         .contacts
@@ -553,14 +548,6 @@ pub fn freelancers(s: &Session) -> Vec<ContactId> {
         })
         .map(|c| c.id)
         .collect();
-    if let Some(c) = costs(s) {
-        v.extend(
-            c.people
-                .iter()
-                .filter(|p| p.kind == CostKind::Freelancer)
-                .filter_map(|p| p.contact.map(VersCleis::c)),
-        );
-    }
     v.sort();
     v.dedup();
     v.retain(|id| s.contacts.iter().any(|c| c.id == *id));
@@ -722,13 +709,13 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
     match w.kind {
         "bset" => put_back::<Settings>(s, w),
         "brates" => put_back::<Rates>(s, w),
-        "bcosts" => put_back::<Costs>(s, w),
         "bquote" => put_back::<Quote>(s, w),
         "binvoice" => put_back::<Invoice>(s, w),
         "bpurchase" => put_back::<Purchase>(s, w),
         "bproj" => put_back::<ProjectBill>(s, w),
         "r.catalog" => put_back::<crate::catalogue::Catalogue>(s, w),
-        "r.costs" => put_back::<crate::couts::CoutsPersonnes>(s, w),
+        "r.costs" => put_back::<CoutInterne>(s, w),
+        "r.time" => put_back::<TempsValide>(s, w),
         // Une émission commencée reste : son numéro est peut-être donné (D-57, A6).
         "r.emission" => Ok(was::<reelin_core::numerotation::Emission>(
             s, &w.id, w.space,
@@ -950,41 +937,25 @@ pub fn default_rates(space: SpaceId) -> Rates {
     }
 }
 
-/// An admin's Cleis computes each project's internal cost for the members who may not see the
-/// people's costs (`bshared`), and the costs themselves when Who sees what lets everyone.
+/// Chez un administrateur : le coût du temps interne de chaque dossier, calculé pour ceux qui
+/// voient sa marge sans connaître le coût moyen d'une journée (`bshared`).
 pub fn publish(s: &mut Session) {
     let (Some(sp), true) = (space(s), is_admin(s) && admin_space(s).is_some()) else {
         return;
     };
-    let r = rates(s);
-    let Some(c) = costs(s) else { return };
-    let st = settings(s);
-    let mad = st.minutes_a_day();
+    let Some(c) = cout_interne(s) else { return };
+    let mad = settings(s).minutes_a_day();
     let mut projects_out = std::collections::BTreeMap::new();
     for p in projects(s) {
-        let mut sp_out = SharedProject::default();
-        for w in work_of(s, p.page) {
-            if let Some(pc) = w.member.and_then(|m| c.of_member(m))
-                && pc.kind == CostKind::Staff
-            {
-                let cost = pc.cost_of(w.minutes, mad);
-                sp_out.internal_cost += cost;
-                if let Some(a) = &w.activity {
-                    *sp_out.by_activity.entry(a.clone()).or_default() += cost;
-                }
-            }
-        }
-        if sp_out.internal_cost > 0 {
-            projects_out.insert(p.page.to_string(), sp_out);
+        if let Some(x) = c.du_temps(&work_of(s, p.page), mad)
+            && x.internal_cost > 0
+        {
+            projects_out.insert(p.page.to_string(), x);
         }
     }
     let new = Shared {
         space: sp.r(),
         projects: projects_out,
-        costs: (r.visibility.day_costs == Who::Everyone).then(|| Costs {
-            space: sp.r(),
-            ..c.clone()
-        }),
         updated: 0,
     };
     let old = in_space::<Shared>(s, Some(sp)).next().cloned();

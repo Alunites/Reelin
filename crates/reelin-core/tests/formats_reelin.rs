@@ -6,14 +6,20 @@
 //! Régénérer (seulement quand un format change volontairement, noté dans
 //! `docs/FORMATS-REELIN.md`) : `REELIN_FIGER=1 cargo test -p reelin-core --test formats_reelin`.
 
+use reelin_core::catalogue::{Catalogue, DossierCat, Fiche as FicheCat, OptionPrix, Prix};
+use reelin_core::couts::CoutInterne;
+use reelin_core::export::{Contenu, Modele, Periode};
 use reelin_core::ia::{
     Branchement, Cle, ContactTrouve, Criteres, Depense, Proposition, Recherche, SocieteTrouvee,
     Sort, Tache,
 };
+use reelin_core::ids::{MemberId, PageId, SpaceId};
 use reelin_core::importation::{Champ, Complement, Correspondances, Lot, Traduit};
+use reelin_core::marges::{Accord, Correction, Estimation};
 use reelin_core::prospection::{
     Consignes, Droits, Membre, Objectif, Personnel, Regles, Terme, Version,
 };
+use reelin_core::temps::TempsValide;
 use reelin_core::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -55,6 +61,124 @@ fn canon(v: &serde_json::Value) -> String {
         }
         autre => autre.to_string(),
     }
+}
+
+/// Les fiches de Reelin rangées avec la facturation (catalogue, coût interne, temps validé).
+fn facturation(r: &mut String) {
+    fn relue<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
+        r: &mut String,
+        sorte: &str,
+        f: &T,
+    ) {
+        let v = serde_json::to_value(f).unwrap();
+        writeln!(r, "{sorte}: {}", canon(&v)).unwrap();
+        assert_eq!(&serde_json::from_value::<T>(v).unwrap(), f, "{sorte}");
+        assert!(serde_json::from_str::<T>("{}").is_ok(), "{sorte} vide");
+    }
+    let u = uuid::Uuid::from_u128;
+    let space = SpaceId(u(1));
+    relue(
+        r,
+        "r.catalog",
+        &Catalogue {
+            space,
+            updated: 1,
+            dossiers: vec![
+                DossierCat {
+                    id: "d".into(),
+                    nom: "Frais".into(),
+                    parent: None,
+                    part: Some(100),
+                },
+                DossierCat {
+                    id: "e".into(),
+                    nom: "Repas".into(),
+                    parent: Some("d".into()),
+                    part: None,
+                },
+            ],
+            fiches: vec![
+                FicheCat {
+                    id: "a".into(),
+                    code: "FRA-001".into(),
+                    dossier: Some("e".into()),
+                    cout: Some(2),
+                    texte: "t".into(),
+                    nom_en: "n".into(),
+                    texte_en: "te".into(),
+                    marques: vec!["M".into()],
+                    archivee: true,
+                    historique: vec![Prix {
+                        quand: 3,
+                        qui: "Camille".into(),
+                        avant: None,
+                        apres: Some(4),
+                    }],
+                    plancher: Some(5),
+                    plafond: Some(6),
+                    options: vec![OptionPrix {
+                        nom: "Paris".into(),
+                        prix: 7,
+                        cout: Some(8),
+                    }],
+                },
+                FicheCat::default(),
+            ],
+            part_defaut: Some(75),
+            remise_max: Some(1500),
+        },
+    );
+    relue(
+        r,
+        "r.costs",
+        &CoutInterne {
+            space,
+            jour: Some(9),
+            sur_facture: vec![MemberId(u(2))],
+            updated: 10,
+        },
+    );
+    relue(
+        r,
+        "r.time",
+        &TempsValide {
+            space,
+            dossier: PageId(u(3)),
+            membre: MemberId(u(2)),
+            minutes: [("a".to_string(), 420), (String::new(), 60)].into(),
+            propose: 400,
+            valide: 11,
+            par: Some(MemberId(u(4))),
+            updated: 12,
+        },
+    );
+    // Ce que Reelin ajoute à un devis (`bquote`).
+    relue(
+        r,
+        "estimation",
+        &Estimation {
+            couts: [("l".to_string(), 13)].into(),
+            precises: ["l".to_string()].into(),
+            fige: Some(14),
+            corrections: vec![Correction {
+                quand: 15,
+                qui: "Camille".into(),
+                ligne: "Montage".into(),
+                avant: 16,
+                apres: 17,
+            }],
+        },
+    );
+    relue(
+        r,
+        "accord",
+        &Accord {
+            qui: "Camille".into(),
+            quand: 18,
+            donne: true,
+            ecarts: ["devis:2000".to_string()].into(),
+        },
+    );
 }
 
 /// Prospection assistée (L-16, L-17, 23/12/2026).
@@ -558,6 +682,23 @@ fn rapport() -> String {
         },
     );
     prospection(&mut r);
+    ligne(
+        &mut r,
+        &Modele {
+            id: "x".into(),
+            nom: "Comptable".into(),
+            contenu: Contenu::Achats,
+            colonnes: vec!["ht".into()],
+            etats: vec!["Payé".into()],
+            marques: vec!["m".into()],
+            periode: Periode::MoisDernier,
+            csv: true,
+            justificatifs: true,
+            cree: 1,
+            modifie: 2,
+        },
+    );
+    facturation(&mut r);
     writeln!(r, "sortes chargées: {:?}", Base::SORTES).unwrap();
     // Une fiche inconnue ou mal formée n'empêche pas de charger les autres.
     let mut b = Base::default();

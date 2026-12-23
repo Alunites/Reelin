@@ -636,6 +636,8 @@ fn page_import(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                     }
                     Changement::Texte => aussi.push("Texte du devis modifié".into()),
                     Changement::Anglais => aussi.push("Textes anglais modifiés".into()),
+                    Changement::Fourchette => aussi.push("Fourchette de prix modifiée".into()),
+                    Changement::Options => aussi.push("Options modifiées".into()),
                     Changement::Marques => aussi.push("Marques modifiées".into()),
                     Changement::Archivee(true) => aussi.push("Archivée".into()),
                     Changement::Archivee(false) => aussi.push("Restaurée".into()),

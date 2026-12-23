@@ -15,7 +15,7 @@
 //! code inconnu et libre est gardé, pour que les mises à jour suivantes le retrouvent.
 
 use crate::catalogue::{
-    Catalogue, DossierCat, Fiche, Prix, code_valide, marge, normaliser_chemin, prix,
+    Catalogue, DossierCat, Fiche, OptionPrix, Prix, code_valide, marge, normaliser_chemin, prix,
 };
 use crate::facturation::{Activity, Rates, Unit};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,13 @@ pub struct ActiviteEchange {
     pub marques: Vec<String>,
     pub icone: Option<String>,
     pub archivee: bool,
+    /// Prix encadré et options (L-07, L-09). Absents d'un fichier : ceux du catalogue restent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plancher: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plafond: Option<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<OptionPrix>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub historique: Vec<Prix>,
 }
@@ -157,6 +164,9 @@ fn activite(a: &Activity, f: Option<&Fiche>, c: &Catalogue, historique: bool) ->
         marques: f.marques,
         icone: a.icon.clone(),
         archivee: f.archivee,
+        plancher: f.plancher,
+        plafond: f.plafond,
+        options: f.options,
         historique: if historique { f.historique } else { vec![] },
     }
 }
@@ -361,6 +371,9 @@ pub enum Changement {
     Texte,
     Anglais,
     Marques,
+    /// Fourchette du prix encadré.
+    Fourchette,
+    Options,
     Archivee(bool),
 }
 
@@ -444,6 +457,7 @@ pub fn planifier(
                         id: id.clone(),
                         nom: (*m).to_owned(),
                         parent,
+                        part: None,
                     });
                     nouveaux.push(fait.clone());
                     id
@@ -607,6 +621,14 @@ fn changements(
         if f.marques != a.marques {
             v.push(Changement::Marques);
         }
+        if (a.plancher, a.plafond) != (None, None)
+            && (a.plancher, a.plafond) != (f.plancher, f.plafond)
+        {
+            v.push(Changement::Fourchette);
+        }
+        if !a.options.is_empty() && a.options != f.options {
+            v.push(Changement::Options);
+        }
         if f.archivee != a.archivee {
             v.push(Changement::Archivee(a.archivee));
         }
@@ -647,6 +669,7 @@ fn dossier_cree(
                     id: id.clone(),
                     nom: m.to_owned(),
                     parent,
+                    part: None,
                 });
                 bilan.dossiers += 1;
                 id
@@ -696,6 +719,9 @@ pub fn appliquer(
                 f.texte_en = a.texte_en.clone();
                 f.marques = a.marques.clone();
                 f.archivee = a.archivee;
+                f.plancher = a.plancher;
+                f.plafond = a.plafond;
+                f.options = a.options.clone();
                 f.historique = a.historique.clone();
                 bilan.ajouts += 1;
             }
@@ -732,6 +758,11 @@ pub fn appliquer(
                             }
                         }
                         Changement::Marques => c.fiche_mut(id).marques = a.marques.clone(),
+                        Changement::Fourchette => {
+                            let f = c.fiche_mut(id);
+                            (f.plancher, f.plafond) = (a.plancher, a.plafond);
+                        }
+                        Changement::Options => c.fiche_mut(id).options = a.options.clone(),
                         Changement::Archivee(b) => c.fiche_mut(id).archivee = *b,
                     }
                 }
@@ -782,16 +813,19 @@ mod tests {
                     id: "t".into(),
                     nom: "Tournage".into(),
                     parent: None,
+                    ..Default::default()
                 },
                 DossierCat {
                     id: "e".into(),
                     nom: "Équipe".into(),
                     parent: Some("t".into()),
+                    ..Default::default()
                 },
                 DossierCat {
                     id: "p".into(),
                     nom: "Post-production".into(),
                     parent: None,
+                    ..Default::default()
                 },
             ],
             ..Default::default()

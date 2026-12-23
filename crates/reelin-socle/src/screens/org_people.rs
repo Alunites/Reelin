@@ -107,10 +107,8 @@ pub fn code_mail(org: &str, address: &str, code: &str, device: bool) -> (String,
     } else {
         crate::trf!("You are invited to {}", org)
     };
-    let body = crate::trf!(
-        "1. Install Cleis: https://github.com/matv-studio/Cleis/releases\n2. Choose \"Join an organization\"\n3. Enter:\nServer: {}\nInvitation code: {}",
-        address,
-        code
+    let body = format!(
+        "1. Installez Reelin : https://github.com/Alunites/Reelin/releases\n2. Choisissez « Rejoindre une organisation »\n3. Entrez :\nServeur : {address}\nCode d'invitation : {code}"
     );
     (subject, body)
 }

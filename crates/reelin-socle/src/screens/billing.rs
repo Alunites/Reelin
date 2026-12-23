@@ -21,10 +21,8 @@ use reelin_core::facturation::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    #[default]
-    Overview,
     Projects(Pick),
     Project(PageId),
     Quotes,
@@ -34,12 +32,18 @@ pub enum View {
     Clients,
     Freelancers,
     Rates,
-    /// Reelin : le coût des personnes, sous-page du catalogue (navigation B, D-44).
+    /// Reelin : coûts et marges, sous-page du catalogue (L-12).
     Costs,
     /// Reelin : les commandes fournisseurs passées, pas encore facturées, tous dossiers.
     Orders,
     /// Reelin (D-75) : importer et exporter le catalogue, sous-page du catalogue.
     CatEchange,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View::Projects(Pick::All)
+    }
 }
 
 /// The views of the projects (70a's sidebar).
@@ -179,12 +183,9 @@ pub enum Field {
     QuoteProject(DocId),
     QuoteClient(DocId),
     LineUnit(DocId, usize),
+    /// Reelin : l'option d'une ligne d'activité (L-09).
+    LineOption(DocId, usize),
     InvoiceState(DocId),
-    ActUnit(usize),
-    CostKind(usize),
-    CostPerson(usize),
-    /// Reelin : le statut d'une personne (coût des personnes, D-50).
-    CoutStatut(usize),
     ProjectLead(PageId),
     NewInvoice(PageId),
     InvoiceClient(DocId),
@@ -305,12 +306,8 @@ pub struct BillingUi {
     pub cat_renomme: Option<String>,
     /// Reelin : la case à focaliser dès qu'elle existe (renommer, nouvelle activité).
     pub focus_box: Option<String>,
-    /// Reelin : la personne ouverte dans Coût des personnes.
-    pub cout_sel: Option<String>,
     /// Reelin : la fiche de l'activité montrée en anglais.
     pub cat_en: bool,
-    /// Reelin : la personne choisie pour simuler la marge d'une activité.
-    pub cat_cout_qui: Option<String>,
     /// Reelin : les marques (nom, couleur), données par Reelin à chaque dessin.
     pub marques: Vec<(String, Hsla)>,
     /// Reelin : la marque de chaque dossier (identifiant de page), donnée par Reelin.
@@ -325,6 +322,8 @@ pub struct BillingUi {
     pub habillage_defaut: Option<Habillage>,
     pub period: Period,
     pub proj_tab: ProjTab,
+    /// Reelin : le temps ajusté avant d'être validé, par dossier et par personne (L-13).
+    pub temps: HashMap<(PageId, cleis_core::MemberId), i64>,
     pub bought: Bought,
     pub menu: Option<Menu>,
     pub dialog: Option<Dialog>,
@@ -639,13 +638,17 @@ impl SocleApp {
         if let Some(bx) = s.billing.ui.boxes.map.get_mut(key) {
             bx.value = v.clone();
         }
+        // Le coût d'une journée est gardé dans l'espace des administrateurs, fait au premier usage.
+        if key == "coutj" {
+            self.assurer_espace_admin(cx);
+        }
+        let Some(s) = self.session() else { return };
         let parts: Vec<&str> = key.split('.').collect();
         let r = match parts.as_slice() {
             ["s", ..] | ["add", ..] | ["dlg", ..] => return,
             ["set", f] => commit_settings(s, f, &v),
-            ["act", i, f] => commit_activity(s, i.parse().unwrap_or(usize::MAX), f, &v),
-            ["cost", i, f] => commit_cost(s, i.parse().unwrap_or(usize::MAX), f, &v),
             ["q", id, f] => commit_quote(s, id, None, f, &v),
+            ["q", id, "o", l] => commit_objectif(s, id, l.parse().unwrap_or(usize::MAX), &v),
             ["q", id, "l", l, f] => commit_quote(s, id, l.parse().ok(), f, &v),
             ["i", id, f] => commit_invoice(s, id, None, f, &v),
             ["i", id, "l", l, f] => commit_invoice(s, id, l.parse().ok(), f, &v),
@@ -656,8 +659,11 @@ impl SocleApp {
             ["cat" | "catf", id, f] => crate::catalogue::commit(s, id, f, &v),
             ["catd", id, "nom"] => crate::catalogue::commit_dossier(s, id, &v),
             ["catd", id, "side", "nom"] => crate::catalogue::commit_dossier(s, id, &v),
-            ["pc", id, f] => crate::couts::commit_personne(s, id, f, &v),
-            ["coef", i] => crate::couts::commit_coef(s, i.parse().unwrap_or(usize::MAX), &v),
+            ["cato", id, i, f] => {
+                crate::catalogue::commit_option(s, id, i.parse().unwrap_or(usize::MAX), f, &v)
+            }
+            ["coutj"] => crate::couts::commit(s, &v),
+            ["marge", d] => crate::catalogue::commit_marge(s, d, &v),
             _ => Ok(()),
         };
         if let Err(e) = r {
@@ -680,7 +686,7 @@ pub fn en_attente(s: &Session, key: &str, cx: &gpui_kit::App) -> bool {
 
 /// Reelin : les cases du catalogue s'enregistrent sur validation, pas en quittant la case.
 pub fn a_valider(k: &str) -> bool {
-    ["cat.", "catf.", "catd.", "pc.", "coef."]
+    ["cat.", "catf.", "catd.", "cato.", "coutj", "marge."]
         .iter()
         .any(|p| k.starts_with(p))
 }
@@ -740,71 +746,6 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
         _ => return Ok(()),
     }
     b::save(s, st, tr("Billing settings"))
-}
-
-fn commit_activity(s: &mut Session, i: usize, f: &str, v: &str) -> Result<(), String> {
-    let mut r = b::rates(s);
-    let Some(a) = r.activities.get_mut(i) else {
-        return Ok(());
-    };
-    let v = v.trim();
-    match f {
-        "name" if !v.is_empty() => a.name = v.to_owned(),
-        "day" => a.day = b::parse_cents(v),
-        "hour" => a.hour = b::parse_cents(v),
-        "flat" => a.flat = b::parse_cents(v),
-        "section" => a.section = v.to_owned(),
-        _ => return Ok(()),
-    }
-    if a.unit == Unit::Flat && f == "day" {
-        a.flat = a.day;
-    }
-    let name = a.name.clone();
-    b::save(s, r, &name)
-}
-
-fn commit_cost(s: &mut Session, i: usize, f: &str, v: &str) -> Result<(), String> {
-    let Some(mut c) = b::costs(s) else {
-        return Ok(());
-    };
-    if b::admin_space(s).is_none() {
-        return Ok(());
-    }
-    let Some(p) = c.people.get_mut(i) else {
-        return Ok(());
-    };
-    match f {
-        "name" => p.name = v.trim().to_owned(),
-        "day" => {
-            p.per_day = b::parse_cents(v);
-            if p.per_day.is_some() {
-                p.per_hour = None;
-            }
-        }
-        "hour" => {
-            p.per_hour = b::parse_cents(v);
-            if p.per_hour.is_some() {
-                p.per_day = None;
-            }
-        }
-        // "Project management, Editing": the activities by name.
-        "activities" => {
-            let r = b::rates(s);
-            p.activities = v
-                .split(',')
-                .filter_map(|n| {
-                    let n = cleis_core::text::fold(n.trim());
-                    r.activities
-                        .iter()
-                        .find(|a| cleis_core::text::fold(&a.name) == n)
-                        .map(|a| a.id.clone())
-                })
-                .collect();
-        }
-        _ => return Ok(()),
-    }
-    let what = p.name.clone();
-    b::save(s, c, &what)
 }
 
 /// The lines of a document changed by a box.
@@ -877,6 +818,24 @@ fn commit_quote(
             _ => {}
         },
     }
+    let what = crate::trf!("Quote {}", q.number);
+    b::save(s, q, &what)
+}
+
+/// L'objectif de coût d'une ligne précisé à la main ; vide : il est de nouveau calculé (L-12).
+fn commit_objectif(s: &mut Session, id: &str, rang: usize, v: &str) -> Result<(), String> {
+    let Some(mut q) = doc(id).and_then(|id| b::quote(s, id)).cloned() else {
+        return Ok(());
+    };
+    let v = v.trim();
+    let cout = if v.is_empty() {
+        None
+    } else {
+        Some(b::parse_cents(v).ok_or_else(|| format!("Montant illisible : {v}"))?)
+    };
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let qui = crate::catalogue::qui(s);
+    reelin_core::marges::preciser(&mut q, rang, cout, &c, &r, cleis_core::now(), &qui);
     let what = crate::trf!("Quote {}", q.number);
     b::save(s, q, &what)
 }
@@ -1105,8 +1064,9 @@ pub fn cell(c: Col, el: impl IntoElement) -> Div {
         .whitespace_nowrap()
         .when(c.right, |d| d.justify_end());
     match c.w {
-        Some(w) => d.w(px(w)).flex_none(),
-        None => d.flex_1(),
+        // Fenêtre étroite : les colonnes se resserrent ensemble, à l'identique sur chaque ligne.
+        Some(w) => d.w(px(w)).flex_shrink_1(),
+        None => d.flex_1().min_w(px(140.)),
     }
     .child(el)
 }
@@ -1494,80 +1454,31 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
                 })
                 .collect()
         }
-        Field::ActUnit(i) => {
-            let cur = b::rates(s).activities.get(i).map(|a| a.unit);
-            Unit::ALL
-                .iter()
-                .map(|u| {
-                    (
-                        u.label().to_owned(),
-                        crate::i18n::tr_owned(u.label()),
-                        None,
-                        Some(*u) == cur,
-                    )
-                })
-                .collect()
-        }
-        Field::CoutStatut(i) => {
-            let c = crate::couts::couts(s);
-            let cur = b::costs(s).and_then(|x| {
-                x.people.get(i).map(|p| {
-                    c.base(&p.id)
-                        .map(|b| b.statut)
-                        .unwrap_or_else(|| crate::couts::statut_de(p.kind))
-                })
-            });
-            crate::couts::Statut::TOUS
-                .iter()
-                .map(|st| {
-                    (
-                        st.rang().to_string(),
-                        st.libelle().to_owned(),
-                        None,
-                        Some(*st) == cur,
-                    )
-                })
-                .collect()
-        }
-        Field::CostKind(i) => {
-            let cur = b::costs(s).and_then(|c| c.people.get(i).map(|p| p.kind));
-            [
-                (CostKind::Staff, "Staff"),
-                (CostKind::Freelancer, "Freelancer"),
-            ]
-            .iter()
-            .map(|(k, l)| {
-                (
-                    l.to_string(),
-                    crate::i18n::tr_owned(l),
-                    None,
-                    Some(*k) == cur,
-                )
-            })
-            .collect()
-        }
-        Field::CostPerson(_) => {
-            let mut v: Vec<(String, String, Option<&'static str>, bool)> = s
-                .org
-                .as_ref()
-                .and_then(|o| o.state.as_ref())
-                .map(|st| {
-                    st.members
-                        .iter()
-                        .filter(|m| !m.revoked)
-                        .map(|m| (format!("m:{}", m.id), m.name.clone(), Some("user"), false))
-                        .collect()
-                })
-                .unwrap_or_default();
-            v.extend(b::freelancers(s).into_iter().map(|c| {
-                (
-                    format!("c:{c}"),
-                    b::contact_name(s, Some(c)),
-                    Some("users"),
-                    false,
-                )
-            }));
-            v
+        Field::LineOption(id, i) => {
+            let ligne = b::quote(s, id)
+                .map(|q| &q.lines)
+                .or_else(|| b::invoice(s, id).map(|f| &f.lines))
+                .and_then(|l| l.get(i));
+            let cur = b::settings(s).currency;
+            match ligne.map(|l| (&l.kind, &l.variante)) {
+                Some((LineKind::Activity(a), choisie)) => crate::catalogue::catalogue(s)
+                    .fiche(a)
+                    .map(|f| {
+                        f.options
+                            .iter()
+                            .map(|o| {
+                                (
+                                    o.nom.clone(),
+                                    format!("{} · {}", o.nom, b::exact(o.prix, &cur)),
+                                    None,
+                                    o.nom == *choisie,
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => vec![],
+            }
         }
         Field::ProjectLead(page) => {
             let cur = b::projects(s)
@@ -1804,75 +1715,7 @@ impl SocleApp {
                     Ok(())
                 }
             }
-            Field::ActUnit(i) => {
-                let mut r = b::rates(s);
-                if let Some(a) = r.activities.get_mut(i) {
-                    a.unit = Unit::ALL
-                        .into_iter()
-                        .find(|u| u.label() == k)
-                        .unwrap_or_default();
-                }
-                b::save(s, r, tr("Rates & costs"))
-            }
-            Field::CostKind(i) => match b::costs(s) {
-                Some(mut c) if b::admin_space(s).is_some() => {
-                    if let Some(p) = c.people.get_mut(i) {
-                        p.kind = if k == "Freelancer" {
-                            CostKind::Freelancer
-                        } else {
-                            CostKind::Staff
-                        };
-                    }
-                    b::save(s, c, tr("Rates & costs"))
-                }
-                _ => Ok(()),
-            },
-            Field::CoutStatut(i) => {
-                match b::costs(s).and_then(|c| c.people.get(i).map(|p| p.id.clone())) {
-                    None => Ok(()),
-                    Some(p) => {
-                        let st = k
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|r| crate::couts::Statut::TOUS.get(r).copied())
-                            .unwrap_or_default();
-                        let mut c = crate::couts::couts(s);
-                        c.base_mut(&p).statut = st;
-                        crate::couts::enregistrer(s, c, st.libelle())
-                    }
-                }
-            }
-            Field::CostPerson(i) => match b::costs(s) {
-                Some(mut c) if b::admin_space(s).is_some() => {
-                    if let Some(p) = c.people.get_mut(i) {
-                        if let Some(m) = k.strip_prefix("m:") {
-                            p.member = serde_json::from_str(&format!("\"{m}\"")).ok();
-                            p.contact = None;
-                            p.kind = CostKind::Staff;
-                            p.name = p.member.map(|m| b::member(s, m.c()).0).unwrap_or_default();
-                        } else if let Some(c2) = k.strip_prefix("c:") {
-                            p.contact = (contact(c2)).r();
-                            p.member = None;
-                            p.kind = CostKind::Freelancer;
-                            p.name = b::contact_name(s, p.contact.c());
-                            let rate = p
-                                .contact
-                                .and_then(|c| s.contacts.iter().find(|x| x.id == c.c()))
-                                .and_then(|c| c.billing.clone());
-                            if let Some(r) = rate {
-                                p.per_day = r.rate_day.or(p.per_day);
-                                p.per_hour = if r.rate_day.is_some() {
-                                    None
-                                } else {
-                                    r.rate_hour.or(p.per_hour)
-                                };
-                            }
-                        }
-                    }
-                    b::save(s, c, tr("Rates & costs"))
-                }
-                _ => Ok(()),
-            },
+            Field::LineOption(id, i) => super::bill_docs::choisir_option(s, id, i, &k),
             Field::ProjectLead(pg) => {
                 let sp = b::space(s).unwrap_or_default();
                 let mut pb = b::project_bill(s, pg).cloned().unwrap_or(ProjectBill {
@@ -1943,14 +1786,12 @@ impl SocleApp {
 // ------------------------------------------------------------------ the tab
 
 /// The Billing tab: sidebar, the view, the status bar.
-pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>) -> Div {
-    let _ = window;
+pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.billing.ui;
     let center: AnyElement = if b::space(s).is_none() {
         no_access(s, t, cx).into_any_element()
     } else {
         match ui.view {
-            View::Overview => overview(s, t, cx).into_any_element(),
             View::Projects(p) => super::bill_projects::list(s, p, t, cx).into_any_element(),
             View::Project(pg) => super::bill_projects::cockpit(s, pg, t, cx).into_any_element(),
             View::Quotes => super::bill_docs::quotes(s, t, cx).into_any_element(),
@@ -1969,6 +1810,7 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>
     div()
         .relative()
         .flex_1()
+        .min_w_0()
         .min_h_0()
         .flex()
         .flex_col()
@@ -2057,7 +1899,6 @@ pub fn page(s: &Session, t: &Tokens, window: &Window, cx: &mut Context<SocleApp>
 
 fn view_icon(v: View) -> &'static str {
     match v {
-        View::Overview => "chart",
         View::Projects(_) | View::Project(_) => "briefcase",
         View::Quotes | View::Quote(_) => "file",
         View::Invoices => "receipt",
@@ -2065,7 +1906,7 @@ fn view_icon(v: View) -> &'static str {
         View::Clients => "users",
         View::Freelancers => "user",
         View::Rates => "tag",
-        View::Costs => "users",
+        View::Costs => "pie",
         View::Orders => "cart",
         View::CatEchange => "upload",
     }
@@ -2075,7 +1916,6 @@ fn crumb(s: &Session) -> String {
     let ui = &s.billing.ui;
     let period = crate::i18n::tr_owned(ui.period.label()).to_lowercase();
     match ui.view {
-        View::Overview => format!("{} › {}", tr("Billing"), tr("Overview")),
         View::Projects(Pick::All) => format!("{} · {}", tr("Projects"), period),
         View::Projects(Pick::PreSale) => "Dossiers · avant-vente et AO".to_owned(),
         View::Projects(Pick::Done) => "Dossiers · terminés".to_owned(),
@@ -2108,8 +1948,8 @@ fn crumb(s: &Session) -> String {
         ),
         View::Clients => format!("{} › {}", tr("Billing"), tr("Clients")),
         View::Freelancers => format!("{} › {}", tr("Billing"), tr("Freelancers")),
-        View::Rates => format!("{} › {}", tr("Billing"), tr("Rates & costs")),
-        View::Costs => format!("{} › Coût des personnes", tr("Billing")),
+        View::Rates => format!("{} › Catalogue", tr("Billing")),
+        View::Costs => format!("{} › Coûts et marges", tr("Billing")),
         View::CatEchange => format!("{} › Importer, exporter", tr("Billing")),
     }
 }
@@ -2615,7 +2455,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
                 .child(item(
                     "bill-rates",
                     "tag",
-                    "Rates & costs",
+                    "Catalogue et marges",
                     None,
                     v == View::Rates,
                     View::Rates,
@@ -2792,618 +2632,6 @@ pub fn query(s: &Session, key: &str, cx: &gpui_kit::App) -> String {
 
 // ------------------------------------------------------------------ Overview (70j)
 
-fn overview(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
-    let st = b::settings(s);
-    let cur = st.currency.clone();
-    let mad = st.minutes_a_day();
-    let today = super::commun::today();
-    let (from, to) = s.billing.ui.period.range(today);
-    let within = |d: i64| d >= from && d <= to;
-    let invoices: Vec<&Invoice> = b::invoices(s)
-        .into_iter()
-        .filter(|i| i.counts() && within(i.date))
-        .collect();
-    let invoiced: i64 = invoices.iter().map(|i| i.totals().excl).sum();
-    let bought: Vec<&Purchase> = b::purchases(s)
-        .into_iter()
-        .filter(|p| p.counts() && within(p.date))
-        .collect();
-    let purchases: i64 = bought.iter().map(|p| p.excl).sum();
-    let costs = b::costs(s).filter(|_| b::is_admin(s) || b::sees_costs(s));
-    let projects = b::projects(s);
-    // Internal time in the period, at each person's cost.
-    let mut internal = 0i64;
-    let mut by_month_internal: std::collections::BTreeMap<(i64, u32), i64> = Default::default();
-    if let Some(c) = &costs {
-        for p in &projects {
-            for w in b::work_of(s, p.page).into_iter().filter(|w| within(w.day)) {
-                if let Some(pc) = w.member.and_then(|m| c.of_member(m))
-                    && pc.kind == CostKind::Staff
-                {
-                    let v = pc.cost_of(w.minutes, mad);
-                    internal += v;
-                    let (y, m, _) = cleis_core::work::ymd(w.day);
-                    *by_month_internal.entry((y, m)).or_default() += v;
-                }
-            }
-        }
-    }
-    let gross = invoiced - purchases;
-    let net = costs.as_ref().map(|_| gross - internal);
-    let all_inv = b::invoices(s);
-    let to_collect: i64 = all_inv.iter().map(|i| i.to_collect()).sum();
-    let late: Vec<&&Invoice> = all_inv.iter().filter(|i| i.late(today).is_some()).collect();
-    let late_sum: i64 = late.iter().map(|i| i.to_collect()).sum();
-    // Overruns of the projects active in the period.
-    let mut over_by_act: std::collections::BTreeMap<String, (i64, Vec<String>)> =
-        Default::default();
-    let mut over_total = 0i64;
-    let mut over_value = 0i64;
-    let mut over_projects = 0;
-    let r = b::rates(s);
-    for p in &projects {
-        let f = b::figures_of(s, p.page);
-        let o = f.over();
-        if o > 0 {
-            over_projects += 1;
-            over_total += o;
-            for l in f.lines.iter().filter(|l| l.over() > 0) {
-                let a = l.activity.clone().unwrap_or_default();
-                let e = over_by_act.entry(a.clone()).or_default();
-                e.0 += l.over();
-                e.1.push(p.name.clone());
-                if let Some(act) = r.activity(&a) {
-                    over_value += act.value_of_minutes(l.over(), mad);
-                }
-            }
-        }
-    }
-    let pct = |v: i64| {
-        if invoiced > 0 {
-            format!("{} %", (v * 100 + invoiced / 2) / invoiced)
-        } else {
-            "—".into()
-        }
-    };
-    let strip = stats(
-        t,
-        vec![
-            stat(
-                "ov-invoiced",
-                t,
-                "receipt",
-                "Invoiced",
-                b::whole(invoiced, &cur),
-                t.text,
-                period_text(from, to),
-                None,
-            ),
-            stat(
-                "ov-gross",
-                t,
-                "chart",
-                "Gross margin",
-                b::whole(gross, &cur),
-                t.success_text,
-                pct(gross),
-                Some("Invoiced minus purchases"),
-            ),
-            stat(
-                "ov-net",
-                t,
-                "clock",
-                "Net margin",
-                net.map(|n| b::whole(n, &cur)).unwrap_or_else(|| "—".into()),
-                t.success_text,
-                net.map(pct).unwrap_or_else(|| tr("Admins only").to_owned()),
-                Some("After internal time at each person's day cost"),
-            ),
-            stat(
-                "ov-collect",
-                t,
-                "warn",
-                "To collect",
-                b::whole(to_collect, &cur),
-                t.warning_text,
-                if late.is_empty() {
-                    tr("None overdue").to_owned()
-                } else {
-                    format!(
-                        "{} · {}",
-                        crate::i18n::plural(late.len(), "{} overdue", "{} overdue"),
-                        b::whole(late_sum, &cur)
-                    )
-                },
-                None,
-            ),
-            stat(
-                "ov-over",
-                t,
-                "hourglass",
-                "Overruns",
-                b::days(over_total, mad),
-                t.warning_text,
-                format!(
-                    "{} · {}",
-                    crate::i18n::plural(over_projects, "{} project", "{} projects"),
-                    b::whole(over_value, &cur)
-                ),
-                Some("Days spent beyond the days sold, at the sale rate"),
-            ),
-        ],
-    );
-    // By month: invoiced, purchases, internal time.
-    let mut months: Vec<(i64, u32)> = vec![];
-    let mut d = from;
-    while d <= to {
-        let (y, m, _) = cleis_core::work::ymd(d);
-        if !months.contains(&(y, m)) {
-            months.push((y, m));
-        }
-        d += 28;
-    }
-    let (ty, tm, _) = cleis_core::work::ymd(to);
-    if !months.contains(&(ty, tm)) {
-        months.push((ty, tm));
-    }
-    let month_of = |day: i64| {
-        let (y, m, _) = cleis_core::work::ymd(day);
-        (y, m)
-    };
-    let series: Vec<(String, i64, i64, i64)> = months
-        .iter()
-        .map(|ym| {
-            let inv: i64 = invoices
-                .iter()
-                .filter(|i| month_of(i.date) == *ym)
-                .map(|i| i.totals().excl)
-                .sum();
-            let pur: i64 = bought
-                .iter()
-                .filter(|p| month_of(p.date) == *ym)
-                .map(|p| p.excl)
-                .sum();
-            let int = by_month_internal.get(ym).copied().unwrap_or(0);
-            (month_name(ym.1), inv, pur, int)
-        })
-        .collect();
-    let top = series
-        .iter()
-        .map(|(_, a, b2, c)| (*a).max(b2 + c))
-        .max()
-        .unwrap_or(0)
-        .max(1);
-    let chart_h = 190.;
-    let mut bars = div()
-        .flex()
-        .items_end()
-        .justify_around()
-        .h(px(chart_h + 22.))
-        .gap(px(8.));
-    for (i, (name, inv, pur, int)) in series.iter().enumerate() {
-        let h = |v: i64| px(chart_h * v as f32 / top as f32);
-        bars = bars.child(
-            div()
-                .id(SharedString::from(format!("ov-month-{i}")))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_end()
-                        .gap(px(4.))
-                        .h(px(chart_h))
-                        .child(
-                            div()
-                                .w(px(22.))
-                                .h(h(*inv))
-                                .rounded_t(px(3.))
-                                .bg(series_colour(0)),
-                        )
-                        .child(
-                            div()
-                                .w(px(22.))
-                                .flex()
-                                .flex_col()
-                                .child(div().h(h(*int)).rounded_t(px(3.)).bg(series_colour(2)))
-                                .child(div().h(h(*pur)).bg(series_colour(1))),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(TEXT_SM)
-                        .text_color(t.text_muted)
-                        .child(name.clone()),
-                )
-                .tooltip(tip(format!(
-                    "{} · {} {} · {} {} · {} {}",
-                    name,
-                    tr("Invoiced"),
-                    b::whole(*inv, &cur),
-                    tr("Purchases"),
-                    b::whole(*pur, &cur),
-                    tr("Internal time"),
-                    b::whole(*int, &cur)
-                ))),
-        );
-    }
-    let legend = |i: usize, l: &str| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(div().size(px(8.)).rounded(px(2.)).bg(series_colour(i)))
-            .child(crate::i18n::tr_owned(l))
-    };
-    let by_month = card(t)
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .child(
-                    card_head(
-                        "ov-month",
-                        t,
-                        "chart",
-                        &crate::trf!("By month · k{}", crate::format::symbol(&cur)),
-                        None,
-                    )
-                    .mb_0(),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(10.))
-                        .text_size(TEXT_SM)
-                        .text_color(t.text_muted)
-                        .child(legend(0, "Invoiced"))
-                        .child(legend(1, "Purchases"))
-                        .when(costs.is_some(), |d| d.child(legend(2, "Internal time"))),
-                ),
-        )
-        .child(div().mt(px(12.)).child(bars));
-    // Net margin by client.
-    let mut by_client: std::collections::BTreeMap<ContactId, (i64, i64)> = Default::default();
-    for p in &projects {
-        let Some(c) = p.client else { continue };
-        let f = b::figures_of(s, p.page);
-        let e = by_client.entry(c).or_default();
-        e.0 += f.invoiced;
-        e.1 += f.net().unwrap_or(0);
-    }
-    let mut clients: Vec<(ContactId, i64, i64)> = by_client
-        .into_iter()
-        .map(|(c, (i, n))| (c, i, n))
-        .filter(|(_, i, _)| *i > 0)
-        .collect();
-    clients.sort_by_key(|(_, i, _)| std::cmp::Reverse(*i));
-    clients.truncate(6);
-    let mut client_rows = div().flex().flex_col().gap(px(8.));
-    for (c, inv, net) in &clients {
-        let pc = if *inv > 0 { net * 100 / inv } else { 0 };
-        let cid = *c;
-        client_rows = client_rows.child(
-            div()
-                .id(SharedString::from(format!("ov-client-{c}")))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .child(b::contact_name(s, Some(*c))),
-                )
-                .child(
-                    div()
-                        .w(px(80.))
-                        .flex()
-                        .justify_end()
-                        .text_color(t.text_muted)
-                        .child(b::whole(*inv, &cur)),
-                )
-                .child(bar(t, pc.max(0), 50, t.success_text, 90.))
-                .child(
-                    div()
-                        .w(px(40.))
-                        .flex()
-                        .justify_end()
-                        .child(if costs.is_some() {
-                            format!("{pc} %")
-                        } else {
-                            "—".into()
-                        }),
-                )
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.show_contact(cid, window, cx)),
-                )
-                .test_support(),
-        );
-    }
-    let by_client = card(t)
-        .w(px(460.))
-        .flex_none()
-        .child(
-            div()
-                .flex()
-                .child(card_head(
-                    "ov-client",
-                    t,
-                    "building",
-                    "Net margin by client",
-                    None,
-                ))
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .text_size(TEXT_SM)
-                        .text_color(t.text_muted)
-                        .child(tr("invoiced · net %")),
-                ),
-        )
-        .child(if clients.is_empty() {
-            div()
-                .text_color(t.text_faint)
-                .text_size(TEXT_SM)
-                .child(tr("No invoice in this period"))
-                .into_any_element()
-        } else {
-            client_rows.into_any_element()
-        });
-    // Overruns by activity.
-    let cols = [FILL, num(70.), col(320.)];
-    let mut over =
-        div()
-            .flex()
-            .flex_col()
-            .child(head_row(t, &cols, &["Activity", "Over", "Projects"]));
-    for (a, (m, names)) in &over_by_act {
-        let name = r
-            .activity(a)
-            .map(|x| x.name.clone())
-            .unwrap_or_else(|| tr("No activity").to_owned());
-        let mut names = names.clone();
-        names.dedup();
-        over = over.child(
-            div()
-                .h(px(34.))
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(t.line)
-                .child(cell(cols[0], div().font_weight(W_MEDIUM).child(name)))
-                .child(cell(
-                    cols[1],
-                    div()
-                        .text_color(t.warning_text)
-                        .child(format!("+{}", b::days(*m, mad))),
-                ))
-                .child(cell(
-                    cols[2],
-                    div()
-                        .text_color(t.text_muted)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(names.join(", ")),
-                )),
-        );
-    }
-    let carried = {
-        let mut c = [0i64; 3];
-        for p in &projects {
-            let o = b::figures_of(s, p.page).over();
-            let k = b::project_bill(s, p.page)
-                .map(|x| x.carried)
-                .unwrap_or_default();
-            c[k as usize] += o;
-        }
-        c
-    };
-    let overruns = card(t)
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .child(card_head(
-                    "ov-over",
-                    t,
-                    "hourglass",
-                    "Overruns by activity",
-                    None,
-                ))
-                .child(div().flex_1())
-                .when(!b::is_admin(s), |d| {
-                    d.child(
-                        div()
-                            .id("ov-by-person")
-                            .child(
-                                chip(t, Tone::Neutral, tr("By person: admins").to_owned(), false)
-                                    .child(icon("lock", 11., t.text_muted)),
-                            )
-                            .tooltip(tip(tr("Rates & costs › Who sees what"))),
-                    )
-                }),
-        )
-        .child(if over_by_act.is_empty() {
-            div()
-                .text_color(t.text_faint)
-                .text_size(TEXT_SM)
-                .child(tr("No overrun"))
-                .into_any_element()
-        } else {
-            over.into_any_element()
-        })
-        .child(
-            div()
-                .mt(px(10.))
-                .text_size(TEXT_SM)
-                .text_color(t.text_muted)
-                .child(crate::trf!(
-                    "Carried: agency {} · projects {} · clients {}",
-                    b::days(carried[0], mad),
-                    b::days(carried[1], mad),
-                    b::days(carried[2], mad)
-                )),
-        );
-    // To collect.
-    let mut due: Vec<&&Invoice> = all_inv.iter().filter(|i| i.to_collect() > 0).collect();
-    due.sort_by_key(|i| i.due);
-    let mut collect = div().flex().flex_col();
-    for i in due.iter().take(8) {
-        let id = i.id;
-        let when = if let Some(d) = i.late(today) {
-            chip(
-                t,
-                Tone::Warn,
-                crate::i18n::plural(d as usize, "{} day late", "{} days late"),
-                false,
-            )
-        } else {
-            chip(
-                t,
-                Tone::Neutral,
-                crate::i18n::plural((i.due - today) as usize, "in {} day", "in {} days"),
-                false,
-            )
-        };
-        collect = collect.child(
-            row_of(format!("ov-due-{id}"), t, false)
-                .child(cell(
-                    col(104.),
-                    div().text_color(t.text_muted).child(i.number.clone()),
-                ))
-                .child(cell(
-                    FILL,
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(i.client.shown_name().to_owned()),
-                ))
-                .child(cell(num(84.), b::whole(i.to_collect(), &cur)))
-                .child(cell(num(104.), when))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(s) = this.session() {
-                        s.billing.ui.invoice = Some(id);
-                    }
-                    this.bill_go(View::Invoices, cx)
-                }))
-                .test_support(),
-        );
-    }
-    let to_collect_card = card(t)
-        .w(px(460.))
-        .flex_none()
-        .child(card_head("ov-collect", t, "receipt", "To collect", None))
-        .child(if due.is_empty() {
-            div()
-                .text_color(t.text_faint)
-                .text_size(TEXT_SM)
-                .child(tr("Nothing to collect"))
-                .into_any_element()
-        } else {
-            collect.into_any_element()
-        })
-        .when(!late.is_empty(), |d| {
-            d.child(
-                div().mt(px(10.)).child(
-                    button("ov-remind", t, BtnKind::Default, true)
-                        .child(icon("send", 14., t.text_muted))
-                        .child(tr("Send reminders"))
-                        .tooltip(tip(tr(
-                            "By e-mail to each invoice's contact, from the account signed in",
-                        )))
-                        .on_click(cx.listener(|this, _, _, cx| this.bill_send_reminders(cx)))
-                        .test_support(),
-                ),
-            )
-        });
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(toolbar(
-            t,
-            title(t, "Overview"),
-            period_seg(
-                s,
-                t,
-                &[
-                    Period::Month,
-                    Period::Quarter,
-                    Period::HalfYear,
-                    Period::Year,
-                ],
-                cx,
-            ),
-            cx,
-        ))
-        .child(crate::scroll::area(
-            "bill-overview-body",
-            &s.scrolls,
-            div()
-                .id("bill-overview-body")
-                .flex_1()
-                .overflow_y_scroll()
-                .p(px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(strip)
-                .child(div().flex().gap(px(16.)).child(by_month).child(by_client))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(16.))
-                        .child(overruns)
-                        .child(to_collect_card),
-                ),
-            t,
-            cx,
-        ))
-}
-
-pub fn series_colour(i: usize) -> Hsla {
-    match i {
-        0 => gpui_kit::rgb(0x7aa2f7).into(),
-        1 => gpui_kit::rgb(0xf0a046).into(),
-        _ => gpui_kit::rgb(0x4cc4d4).into(),
-    }
-}
-
-pub fn month_name(m: u32) -> String {
-    const EN: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    tr(EN[(m.clamp(1, 12) - 1) as usize]).to_owned()
-}
-
-fn period_text(from: i64, to: i64) -> String {
-    let (y1, m1, _) = cleis_core::work::ymd(from);
-    let (y2, m2, _) = cleis_core::work::ymd(to);
-    if (y1, m1) == (y2, m2) {
-        format!("{} {} · {}", month_name(m1), y1, tr("excl. VAT"))
-    } else {
-        format!(
-            "{}–{} {} · {}",
-            month_name(m1),
-            month_name(m2),
-            y2,
-            tr("excl. VAT")
-        )
-    }
-}
-
 // ------------------------------------------------------------------ clients, freelancers
 
 fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
@@ -3429,7 +2657,6 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
     let all_inv = b::invoices(s);
     let all_pu = b::purchases(s);
     let r = b::rates(s);
-    let costs = b::costs(s);
     let mut n = 0;
     for id in ids {
         let Some(c) = s.contacts.iter().find(|c| c.id == id) else {
@@ -3500,17 +2727,14 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
                 .filter(|p| p.supplier == Some(id.r()) && p.counts())
                 .map(|p| p.excl)
                 .sum();
-            let acts = costs
-                .as_ref()
-                .and_then(|c| c.people.iter().find(|p| p.contact == Some(id.r())))
-                .map(|p| {
-                    p.activities
-                        .iter()
-                        .filter_map(|a| r.activity(a).map(|a| a.name.clone()))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
+            // Les activités de ses achats.
+            let mut acts: Vec<String> = all_pu
+                .iter()
+                .filter(|p| p.supplier == Some(id.r()))
+                .filter_map(|p| r.activity(p.activity.as_deref()?).map(|a| a.name.clone()))
+                .collect();
+            acts.sort();
+            acts.dedup();
             row = row
                 .child(cell(cols[2], rate))
                 .child(cell(
@@ -3521,7 +2745,10 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
                         "—".into()
                     },
                 ))
-                .child(cell(cols[4], div().text_color(t.text_muted).child(acts)));
+                .child(cell(
+                    cols[4],
+                    div().text_color(t.text_muted).child(acts.join(", ")),
+                ));
         }
         list = list.child(
             row.on_click(cx.listener(move |this, _, window, cx| this.show_contact(id, window, cx)))
@@ -3844,8 +3071,6 @@ pub enum BillTarget {
     Quote(DocId),
     Invoice(DocId),
     Purchase(DocId),
-    Activity(usize),
-    Cost(usize),
     Line(DocId, usize),
     /// Reelin : un dossier du catalogue (rang dans `Catalogue.dossiers`).
     CatDossier(usize),
@@ -3994,31 +3219,6 @@ pub fn ctx_menu(
                 move |this, _, cx| this.bill_dialog(Some(Dialog::Delete(id)), cx),
             ));
         }
-        BillTarget::Activity(i) => {
-            r.row(act(
-                item("cx-ba-up", t, "arrowU", tr("Move up"), None, false),
-                cx,
-                move |this, _, cx| this.bill_move_activity(i, -1, cx),
-            ));
-            r.row(act(
-                item("cx-ba-down", t, "arrowD", tr("Move down"), None, false),
-                cx,
-                move |this, _, cx| this.bill_move_activity(i, 1, cx),
-            ));
-            r.sep();
-            r.row(act(
-                item("cx-ba-delete", t, "trash", tr("Delete"), None, true),
-                cx,
-                move |this, _, cx| this.bill_delete_activity(i, cx),
-            ));
-        }
-        BillTarget::Cost(i) => {
-            r.row(act(
-                item("cx-bc-delete", t, "trash", tr("Delete"), None, true),
-                cx,
-                move |this, _, cx| this.bill_delete_cost(i, cx),
-            ));
-        }
         BillTarget::Line(id, i) => {
             r.row(act(
                 item("cx-bl-up", t, "arrowU", tr("Move up"), None, false),
@@ -4112,63 +3312,6 @@ pub fn on_right(
 }
 
 impl SocleApp {
-    pub fn bill_move_activity(&mut self, i: usize, by: isize, cx: &mut Context<Self>) {
-        self.billing_do(cx, |s| {
-            let mut r = b::rates(s);
-            let j = i as isize + by;
-            if j < 0 || j as usize >= r.activities.len() || i >= r.activities.len() {
-                return Ok(());
-            }
-            r.activities.swap(i, j as usize);
-            b::save(s, r, tr("Rates & costs"))
-        });
-    }
-
-    pub fn bill_delete_activity(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.billing_do(cx, |s| {
-            let mut r = b::rates(s);
-            if i >= r.activities.len() {
-                return Ok(());
-            }
-            let a = r.activities.remove(i);
-            b::save(s, r, &a.name)
-        });
-    }
-
-    pub fn bill_delete_cost(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.billing_do(cx, |s| match b::costs(s) {
-            Some(mut c) if b::admin_space(s).is_some() && i < c.people.len() => {
-                let p = c.people.remove(i);
-                b::save(s, c, &p.name)
-            }
-            _ => Ok(()),
-        });
-    }
-
-    pub fn bill_add_cost(&mut self, cx: &mut Context<Self>) {
-        // The admins' space is made the first time (as the mailbox's).
-        if self.session().is_some_and(|s| b::admin_space(s).is_none())
-            && let Some(sp) = self.org_new_admin_space(cx)
-            && let Some(o) = self.session().and_then(|s| s.org.as_mut())
-        {
-            o.hidden.insert(sp);
-        }
-        self.billing_do(cx, |s| match b::costs(s) {
-            Some(mut c) if b::admin_space(s).is_some() => {
-                c.people.push(PersonCost {
-                    id: uid(),
-                    name: String::new(),
-                    kind: CostKind::Staff,
-                    ..Default::default()
-                });
-                let i = c.people.len() - 1;
-                s.billing.ui.menu = Some(Menu::Pick(Field::CostPerson(i)));
-                b::save(s, c, tr("Person"))
-            }
-            _ => Err(tr("Admins only").to_owned()),
-        });
-    }
-
     /// Reminders of the invoices overdue (70j): one e-mail each, from the account signed in.
     pub fn bill_send_reminders(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };

@@ -118,7 +118,8 @@ pub fn ecrire(e: &Echange, format: Format, chemin: &Path) -> anyhow::Result<usiz
     Ok(e.activites.len())
 }
 
-fn champ_csv(s: &str) -> String {
+/// Un champ de CSV, entre guillemets quand il le faut.
+pub fn champ_csv(s: &str) -> String {
     if s.contains([';', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
@@ -291,6 +292,7 @@ mod tests {
         };
         let mut c = Catalogue {
             dossiers: vec![DossierCat {
+                part: None,
                 id: "p".into(),
                 nom: "Post-production".into(),
                 parent: None,

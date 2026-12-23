@@ -6,13 +6,18 @@
 //!
 //! Le rapport a été figé contre `cleis_core::billing` (étape 2), puis le module `sujet` a été
 //! tourné vers `reelin_core::facturation` (étape 4) sans changer une ligne du rapport.
-//! Régénérer le fichier attendu (seulement à la création, jamais pour faire passer un essai) :
+//! Le 23/12/2026, les marges d'un dossier ont changé par décision (L-12 : objectif de coût, marge
+//! prévue et réelle, un seul coût moyen par jour) ; le reste du rapport n'a pas bougé.
+//! Régénérer le fichier attendu (seulement quand une décision change un chiffre, en relisant la
+//! différence ; jamais pour faire passer un essai) :
 //! `REELIN_FIGER=1 cargo test -p reelin-core --test caracterisation_facturation`.
 
 use std::fmt::Write as _;
 use uuid::Uuid;
 
 mod sujet {
+    pub use reelin_core::catalogue::Catalogue;
+    pub use reelin_core::couts::CoutInterne;
     pub use reelin_core::facturation::*;
     pub use reelin_core::ids::{ContactId, MemberId, PageId, SpaceId};
     pub use reelin_core::jours::{days_from_ymd, ymd};
@@ -161,6 +166,8 @@ fn devis_type() -> Quote {
         objet: String::new(),
         introduction: String::new(),
         remise: 0,
+        estimation: Default::default(),
+        accord: None,
         invoices: vec![u(200)],
         created: 1_799_000_000,
         updated: 1_800_000_100,
@@ -388,24 +395,6 @@ fn catalogue_et_couts(r: &mut String) {
             .unwrap();
         }
     }
-    for (per_day, per_hour) in [
-        (Some(32_000), Some(5_000)),
-        (None, Some(5_000)),
-        (None, None),
-    ] {
-        let p = PersonCost {
-            per_day,
-            per_hour,
-            ..Default::default()
-        };
-        writeln!(
-            r,
-            "coût {per_day:?} {per_hour:?}: 630 min {} / 7 min {}",
-            p.cost_of(630, 420),
-            p.cost_of(7, 420)
-        )
-        .unwrap();
-    }
     let mut s = reglages();
     writeln!(
         r,
@@ -439,22 +428,6 @@ fn catalogue_et_couts(r: &mut String) {
         "activité edit trouvée {} ; inconnue {}",
         rates.activity("edit").is_some(),
         rates.activity("zz").is_some()
-    )
-    .unwrap();
-    let m = MemberId(u(7));
-    let costs = Costs {
-        people: vec![PersonCost {
-            id: "p".into(),
-            member: Some(m),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    writeln!(
-        r,
-        "coût du membre 7 {} ; du membre 8 {}",
-        costs.of_member(m).is_some(),
-        costs.of_member(MemberId(u(8))).is_some()
     )
     .unwrap();
 }
@@ -602,25 +575,12 @@ fn chiffres(r: &mut String) {
     let salarie = MemberId(u(7));
     let freelance = MemberId(u(8));
     let inconnu = MemberId(u(9));
-    let costs = Costs {
-        people: vec![
-            PersonCost {
-                id: "s".into(),
-                member: Some(salarie),
-                kind: CostKind::Staff,
-                per_day: Some(32_000),
-                ..Default::default()
-            },
-            PersonCost {
-                id: "f".into(),
-                member: Some(freelance),
-                kind: CostKind::Freelancer,
-                per_day: Some(40_000),
-                ..Default::default()
-            },
-        ],
+    let interne = CoutInterne {
+        jour: Some(32_000),
+        sur_facture: vec![freelance],
         ..Default::default()
     };
+    let catalogue = Catalogue::default();
     let page = PageId(u(500));
     let q = devis_type();
     let mut brouillon = devis_type();
@@ -826,7 +786,8 @@ fn chiffres(r: &mut String) {
                 work: travail.clone(),
                 rates: &rates,
                 settings: &settings,
-                costs: avec_couts.then_some(&costs),
+                catalogue: &catalogue,
+                interne: avec_couts.then_some(&interne),
                 shared: avec_partage.then_some(&partage),
                 today,
             });
@@ -839,22 +800,24 @@ fn chiffres(r: &mut String) {
             .unwrap();
             writeln!(
                 r,
-                "marge brute {:?} nette {:?} dépassement {} pct(achats) {:?} pct(0) {:?}",
-                f.gross(),
-                f.net(),
-                f.over(),
-                f.pct(f.purchases),
-                f.pct(0)
+                "objectif {:?} marge prévue {:?} dépensé {:?} marge réelle {:?} soldé {} dépassement {}",
+                f.objectif,
+                f.prevue(),
+                f.depense(),
+                f.reelle(),
+                f.soldee(),
+                f.over()
             )
             .unwrap();
             for l in &f.lines {
                 writeln!(
                     r,
-                    "  {:?} vendu {} passé {} vente {} coût {} dépasse {} membres {:?} noms {:?}",
+                    "  {:?} vendu {} passé {} vente {} objectif {} coût {} dépasse {} membres {:?} noms {:?}",
                     l.activity,
                     l.sold,
                     l.spent,
                     l.sale,
+                    l.objectif,
                     l.cost,
                     l.over(),
                     l.members,
@@ -1188,20 +1151,6 @@ fn formats(r: &mut String) {
         visibility: Visibility::default(),
         updated: 3,
     };
-    let costs = Costs {
-        space: SpaceId(u(2)),
-        people: vec![PersonCost {
-            id: "p".into(),
-            member: Some(MemberId(u(7))),
-            contact: None,
-            name: "Personne".into(),
-            kind: CostKind::Freelancer,
-            per_day: Some(1),
-            per_hour: Some(2),
-            activities: vec!["cam".into()],
-        }],
-        updated: 4,
-    };
     let proj = ProjectBill {
         page: PageId(u(500)),
         space: SpaceId(u(1)),
@@ -1220,7 +1169,6 @@ fn formats(r: &mut String) {
         )]
         .into_iter()
         .collect(),
-        costs: Some(costs.clone()),
         updated: 6,
     };
     let marker = Marker {
@@ -1242,7 +1190,6 @@ fn formats(r: &mut String) {
         ("binvoice", serde_json::to_value(&inv).unwrap()),
         ("bpurchase", serde_json::to_value(&purchase).unwrap()),
         ("brates", serde_json::to_value(&rates).unwrap()),
-        ("bcosts", serde_json::to_value(&costs).unwrap()),
         ("bset", serde_json::to_value(reglages()).unwrap()),
         ("bproj", serde_json::to_value(&proj).unwrap()),
         ("bshared", serde_json::to_value(&shared).unwrap()),
@@ -1269,9 +1216,9 @@ fn formats(r: &mut String) {
         valeurs[2].1
     );
     assert_eq!(
-        serde_json::to_value(serde_json::from_value::<Shared>(valeurs[7].1.clone()).unwrap())
+        serde_json::to_value(serde_json::from_value::<Shared>(valeurs[6].1.clone()).unwrap())
             .unwrap(),
-        valeurs[7].1
+        valeurs[6].1
     );
     // Fiches anciennes ou incomplètes : les valeurs par défaut.
     writeln!(r, "## Fiches incomplètes").unwrap();

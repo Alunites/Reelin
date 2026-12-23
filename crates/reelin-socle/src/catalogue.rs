@@ -32,15 +32,9 @@ pub fn qui(s: &Session) -> String {
     b::me(s).map(|m| b::member(s, m).0).unwrap_or_default()
 }
 
-/// L'activité est-elle employée par une pièce ou une personne ?
+/// L'activité est-elle employée par une pièce ?
 pub fn utilisee(s: &Session, id: &str) -> bool {
-    reelin_core::catalogue::utilisee(
-        id,
-        b::quotes(s),
-        b::invoices(s),
-        b::purchases(s),
-        b::costs(s).as_ref(),
-    )
+    reelin_core::catalogue::utilisee(id, b::quotes(s), b::invoices(s), b::purchases(s))
 }
 
 /// Les devis encore ouverts qui contiennent l'activité.
@@ -102,6 +96,17 @@ pub fn enregistrer(s: &mut Session, c: Catalogue, what: &str) -> Result<(), Stri
     b::save(s, c, what)
 }
 
+/// Un montant saisi, en centimes ; vide : aucun.
+fn montant(v: &str) -> Result<Option<i64>, String> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(None);
+    }
+    b::parse_cents(v)
+        .map(Some)
+        .ok_or_else(|| format!("Montant illisible : {v}"))
+}
+
 /// Un champ du catalogue changé dans sa case (`cat.<id>.<champ>`, `catd.<id>.nom`).
 pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), String> {
     let v = v.trim();
@@ -113,12 +118,7 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
                 "flat" => Some(Unit::Flat),
                 _ => None,
             };
-            let p = if v.is_empty() {
-                None
-            } else {
-                Some(b::parse_cents(v).ok_or_else(|| format!("Montant illisible : {v}"))?)
-            };
-            changer_prix(s, id, u, p)
+            changer_prix(s, id, u, montant(v)?)
         }
         "nom" | "section" => {
             let mut r = b::rates(s);
@@ -136,7 +136,7 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
             let n = a.name.clone();
             b::save(s, r, &n)
         }
-        "code" | "texte" | "cout" | "nom_en" | "texte_en" => {
+        "code" | "texte" | "cout" | "plancher" | "plafond" | "nom_en" | "texte_en" => {
             let mut c = catalogue(s);
             let f = c.fiche_mut(id);
             match champ {
@@ -145,13 +145,14 @@ pub fn commit(s: &mut Session, id: &str, champ: &str, v: &str) -> Result<(), Str
                 "texte" => f.texte = v.to_owned(),
                 "nom_en" => f.nom_en = v.to_owned(),
                 "texte_en" => f.texte_en = v.to_owned(),
-                _ => {
-                    f.cout = if v.is_empty() {
-                        None
-                    } else {
-                        Some(b::parse_cents(v).ok_or_else(|| format!("Montant illisible : {v}"))?)
-                    }
-                }
+                "plancher" => f.plancher = montant(v)?,
+                "plafond" => f.plafond = montant(v)?,
+                _ => f.cout = montant(v)?,
+            }
+            if let (Some(bas), Some(haut)) = (f.plancher, f.plafond)
+                && bas > haut
+            {
+                return Err("Le prix le plus bas dépasse le plus haut".into());
             }
             enregistrer(s, c, "Catalogue")
         }
@@ -182,4 +183,77 @@ pub fn commit_dossier(s: &mut Session, id: &str, v: &str) -> Result<(), String> 
     };
     d.nom = v.to_owned();
     enregistrer(s, c, v)
+}
+
+/// Une option d'une activité changée dans sa case (`cato.<activité>.<rang>.<champ>`, L-09).
+pub fn commit_option(
+    s: &mut Session,
+    id: &str,
+    rang: usize,
+    champ: &str,
+    v: &str,
+) -> Result<(), String> {
+    let mut c = catalogue(s);
+    let f = c.fiche_mut(id);
+    let v = v.trim();
+    if champ == "nom"
+        && f.options
+            .iter()
+            .enumerate()
+            .any(|(i, o)| i != rang && o.nom == v)
+    {
+        return Err(format!("Une option s'appelle déjà « {v} »"));
+    }
+    let Some(o) = f.options.get_mut(rang) else {
+        return Ok(());
+    };
+    match champ {
+        "nom" if !v.is_empty() => o.nom = v.to_owned(),
+        "prix" => o.prix = montant(v)?.unwrap_or(0),
+        "cout" => o.cout = montant(v)?,
+        _ => return Ok(()),
+    }
+    enregistrer(s, c, "Options d'une activité")
+}
+
+/// Change les options d'une activité (ajout, retrait, barème kilométrique).
+pub fn changer_options(
+    s: &mut Session,
+    id: &str,
+    f: impl FnOnce(&mut Vec<OptionPrix>),
+) -> Result<(), String> {
+    let mut c = catalogue(s);
+    f(&mut c.fiche_mut(id).options);
+    enregistrer(s, c, "Options d'une activité")
+}
+
+/// Un nom d'option libre : « Option 1 », « Option 2 »…
+pub fn nom_option(options: &[OptionPrix]) -> String {
+    (1..)
+        .map(|n| format!("Option {n}"))
+        .find(|n| options.iter().all(|o| o.nom != *n))
+        .unwrap_or_default()
+}
+
+/// Les réglages de marge (`marge.<dossier>`, `marge.defaut`, `marge.remise` ; L-05, L-12).
+pub fn commit_marge(s: &mut Session, quoi: &str, v: &str) -> Result<(), String> {
+    let v = v.trim();
+    let bp = if v.is_empty() {
+        None
+    } else {
+        Some(b::parse_pct(v).ok_or_else(|| format!("Un pour cent, de 0 à 100 : {v}"))?)
+    };
+    let pct = bp.map(|p| (p + 50) / 100);
+    let mut c = catalogue(s);
+    match quoi {
+        "defaut" => c.part_defaut = pct,
+        "remise" => c.remise_max = bp,
+        id => {
+            let Some(d) = c.dossiers.iter_mut().find(|d| d.id == id) else {
+                return Ok(());
+            };
+            d.part = pct;
+        }
+    }
+    enregistrer(s, c, "Coûts et marges")
 }

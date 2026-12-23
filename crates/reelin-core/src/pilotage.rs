@@ -105,7 +105,7 @@ pub struct Chiffres {
     pub en_retard: i64,
     pub a_payer: i64,
     pub nb_a_payer: usize,
-    pub marge_nette: Option<i64>,
+    pub marge_reelle: Option<i64>,
 }
 
 impl Chiffres {
@@ -186,7 +186,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             c.en_retard += du;
         }
     }
-    let mut nets = vec![];
+    let mut reelles = vec![];
     for pr in &e.dossiers {
         let f = &pr.chiffres;
         let signe = f.quote_status == Some(crate::facturation::QuoteStatus::Signed);
@@ -199,8 +199,9 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             c.en_cours[m] += f.to_invoice;
             ajouter_marque(Some(pr.page), m, f.to_invoice);
         }
-        if f.invoiced > 0 && pr.voit_marge {
-            nets.extend(f.net());
+        // Un dossier facturé en partie a déjà tous ses coûts : il paraîtrait en perte.
+        if f.soldee() && pr.voit_marge {
+            reelles.extend(f.reelle());
         }
     }
     for q in e.devis.iter().copied() {
@@ -219,7 +220,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             c.nb_a_payer += 1;
         }
     }
-    c.marge_nette = (!nets.is_empty()).then(|| nets.iter().sum());
+    c.marge_reelle = (!reelles.is_empty()).then(|| reelles.iter().sum());
     let mut marques: Vec<Marque> = par_marque
         .into_iter()
         .map(|(id, ca)| {

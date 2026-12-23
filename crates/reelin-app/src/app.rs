@@ -4,7 +4,6 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
 use reelin_core::{Base, Refus, rules};
-use reelin_socle::billing::VersCleis;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, NoDrag, W_MEDIUM};
 
@@ -324,6 +323,8 @@ pub struct ReelinApp {
     /// Pilotage : période (0 l'exercice, 1 à 3 un quadrimestre) et comparaison à N-1.
     pub pilotage_periode: u8,
     pub pilotage_n1: bool,
+    /// Pilotage › Exports (L-15).
+    pub exports: crate::screens::exports::Exports,
     pub dlg_geste: Option<(f32, f32)>,
     /// Réglages ouverts (page Réglages de Cleis, D-38) : l'état de la rubrique Prospection.
     pub reglages: Option<Dialogue>,
@@ -368,6 +369,7 @@ impl ReelinApp {
         let annee = aujourdhui[..4].parse().unwrap_or(2026);
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher"));
         let note = cx.new(|cx| InputState::new(window, cx).placeholder("Noter un échange"));
+        let nom_export = cx.new(|cx| InputState::new(window, cx).placeholder("Nom du modèle"));
         let mut subs = vec![];
         subs.push(
             cx.subscribe_in(&recherche, window, |_, _, ev: &InputEvent, _, cx| {
@@ -484,6 +486,11 @@ impl ReelinApp {
             dlg_decalage: (0., 0.),
             pilotage_periode: 0,
             pilotage_n1: false,
+            exports: crate::screens::exports::Exports {
+                ouvert: false,
+                modele: Default::default(),
+                nom: nom_export,
+            },
             dlg_geste: None,
             menu_entreprise: false,
             menu_ferme: None,
@@ -502,416 +509,7 @@ impl ReelinApp {
         if !o.demo {
             app.verifier_versions(cx);
         }
-        // Captures : une fiche ouverte d'office.
-        match app.onglet {
-            Onglet::Prospection | Onglet::Journee => {
-                app.filtre_pistes = match o.menu.as_deref() {
-                    Some("trouver") => FiltrePistes::Trouver,
-                    Some("equipe") => FiltrePistes::Equipe,
-                    Some("pistes") => FiltrePistes::Toutes,
-                    _ => FiltrePistes::MonTableau,
-                };
-                let premiere = app
-                    .base
-                    .pistes
-                    .values()
-                    .filter(|l| l.statut == reelin_core::Statut::Connectee)
-                    .min_by_key(|l| l.cree)
-                    .map(|l| l.id.clone());
-                let fiche = o.menu.as_deref() == Some("fiche");
-                if let Some(p) = o.selection.clone().or(premiere.filter(|_| fiche)) {
-                    app.ouvrir_piste(&p, window, cx);
-                }
-            }
-            _ => {}
-        }
-        match o.menu.as_deref() {
-            Some("nouvelle-piste") => app.dialogue_nouvelle_piste(window, cx),
-            Some("coller") => app.dialogue_import(window, cx),
-            Some("reglages") => app.dialogue_reglages(window, cx),
-            Some("objectif") => app.dialogue_objectif(window, cx),
-            Some("regles") => {
-                app.ouvrir_page_reglages(crate::screens::reglages::REGLES, window, cx)
-            }
-            Some("ia") => app.ouvrir_page_reglages(crate::screens::reglages::IA, window, cx),
-            Some("entreprises") => {
-                app.ouvrir_page_reglages(crate::screens::reglages::ORGANISATIONS, window, cx)
-            }
-            Some("ajouter-organisation") => app.ajouter_organisation(window, cx),
-            Some("habillage") => {
-                app.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx)
-            }
-            Some("menu-entreprise") => app.menu_entreprise = true,
-            Some("exercice") => {
-                app.ouvrir_page_reglages(crate::screens::reglages::EXERCICE, window, cx)
-            }
-            Some("liste-devis") => app.voir_liste(reelin_socle::screens::billing::View::Quotes, cx),
-            Some("liste-achats") => {
-                app.voir_liste(reelin_socle::screens::billing::View::Purchases, cx)
-            }
-            Some("liste-commandes") => {
-                app.voir_liste(reelin_socle::screens::billing::View::Orders, cx)
-            }
-            Some(m @ ("catalogue" | "catalogue-tournage" | "catalogue-fiche" | "couts")) => {
-                use reelin_socle::screens::billing::View;
-                app.voir_liste(
-                    if m == "couts" {
-                        View::Costs
-                    } else {
-                        View::Rates
-                    },
-                    cx,
-                );
-                if let Some(c) = &app.cleis {
-                    c.update(cx, |a, _| {
-                        if let Some(s) = a.session() {
-                            if m != "catalogue" {
-                                s.billing.ui.cat_choix = Some("trn".into());
-                            }
-                            if m == "catalogue-fiche" {
-                                // Le montage : des personnes le font, la fiche montre « Coût selon ».
-                                s.billing.ui.cat_fiche = Some("edit".into());
-                                s.billing.ui.cat_sel = vec!["edit".into(), "grade".into()];
-                            }
-                        }
-                    });
-                }
-            }
-            // Captures (maquettes « CatalogueExport » et « CatalogueImport », D-75) : l'export,
-            // puis l'import d'un tableau retouché (un prix changé, un ajout dans un dossier
-            // nouveau, un code inconnu refusé, un ajout sous son coût).
-            Some(m @ ("catalogue-export" | "catalogue-import")) => {
-                use reelin_socle::screens::billing::View;
-                app.voir_liste(View::CatEchange, cx);
-                if let Some(c) = app.cleis.clone() {
-                    c.update(cx, |a, cx| {
-                        let Some(s) = a.session() else {
-                            return;
-                        };
-                        s.billing.ui.cat_echange.exporter = m == "catalogue-export";
-                        if m == "catalogue-import" {
-                            use reelin_core::catalogue_echange as ech;
-                            let e = ech::exporter(
-                                &reelin_socle::billing::rates(s),
-                                &reelin_socle::catalogue::catalogue(s),
-                                &ech::Choix::default(),
-                                "Bac à sable",
-                                0,
-                            );
-                            let mut v: Vec<Vec<String>> =
-                                vec![ech::COLONNES.iter().map(|x| x.to_string()).collect()];
-                            v.extend(ech::tableau(&e).into_iter().map(|l| l.to_vec()));
-                            if let Some(l) = v.get_mut(1) {
-                                let p = ech::centimes(&l[4]).unwrap_or(0) + 5_000;
-                                l[4] = ech::euros(p);
-                            }
-                            let l = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();
-                            v.push(l(&[
-                                "",
-                                "Tournage › Lumière",
-                                "Kit lumière LED",
-                                "Jour",
-                                "280",
-                                "120",
-                            ]));
-                            v.push(l(&["TOU-099", "Tournage", "Steadicam", "Jour", "900", ""]));
-                            v.push(l(&["", "Frais refacturés", "Repas", "Forfait", "25", "30"]));
-                            let csv: String = v
-                                .iter()
-                                .map(|l: &Vec<String>| l.join(";") + "\r\n")
-                                .collect();
-                            let chemin = std::env::temp_dir().join("catalogue-retouche.csv");
-                            if std::fs::write(&chemin, csv).is_ok() {
-                                a.cat_lire_import(&chemin, cx);
-                            }
-                        }
-                    });
-                }
-            }
-            // Capture (maquette « CatalogueGardeFous ») : une activité nouvelle, code donné,
-            // nom proche d'une autre, vendue sous son coût.
-            Some("catalogue-garde-fous") => {
-                use reelin_socle::screens::billing::View;
-                app.voir_liste(View::Rates, cx);
-                if let Some(c) = app.cleis.clone() {
-                    c.update(cx, |a, cx| {
-                        if let Some(s) = a.session() {
-                            s.billing.ui.cat_choix = Some("trn".into());
-                        }
-                        a.cat_nouvelle_activite(cx);
-                        let id = a.session().and_then(|s| s.billing.ui.cat_fiche.clone());
-                        if let Some(id) = id {
-                            a.billing_do(cx, move |s| {
-                                let mut r = reelin_socle::billing::rates(s);
-                                if let Some(x) = r.activities.iter_mut().find(|x| x.id == id) {
-                                    x.name = "Cadreur drone".into();
-                                    x.day = Some(40_000);
-                                }
-                                let mut k = reelin_socle::catalogue::catalogue(s);
-                                k.fiche_mut(&id).cout = Some(45_000);
-                                reelin_socle::billing::write(s, r)?;
-                                reelin_socle::billing::write(s, k)
-                            });
-                        }
-                    });
-                }
-            }
-            Some("reglages-general") => app.a_propos(window, cx),
-            // Capture : Réglages › Facturation de l'organisation (carte Envoi, Documents).
-            Some("reglages-facturation") => {
-                app.ouvrir_page_reglages("Billing", window, cx);
-                // Le bas de la page (Envoi, Documents), une fois dessinée.
-                if let Some(c) = app.cleis.clone() {
-                    cx.spawn(async move |_, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1500))
-                            .await;
-                        c.update(cx, |a, cx| {
-                            if let Some(s) = a.session() {
-                                let h = s.scrolls.handle("settings-body");
-                                let max = h.max_offset().y;
-                                h.set_offset(gpui_kit::point(px(0.), -max));
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }
-            }
-            Some("reglages-reinit") => {
-                app.dialogue_reglages(window, cx);
-                if let Some(Dialogue::Reglages { reinit, .. }) = &mut app.reglages {
-                    *reinit = true;
-                }
-            }
-            Some("nouveau-dossier") => {
-                let p = app
-                    .base
-                    .pistes
-                    .values()
-                    .find(|l| l.statut == reelin_core::Statut::EnDiscussion)
-                    .map(|l| l.id.clone());
-                app.dialogue_nouveau_dossier(p, window, cx)
-            }
-            Some("nouveau-dossier-vide") => app.dialogue_nouveau_dossier(None, window, cx),
-            // Essai de bout en bout (19/12/2026) : deux dossiers de suite, sans serveur, ont deux
-            // numéros (un 6000 en double dans le bac à sable).
-            Some("deux-dossiers") => {
-                for titre in ["Premier essai", "Second essai"] {
-                    app.dialogue_nouveau_dossier(None, window, cx);
-                    if let Some(Dialogue::NouveauDossier {
-                        titre: t, client, ..
-                    }) = &mut app.dialogue
-                    {
-                        t.update(cx, |s, cx| s.set_value(titre, window, cx));
-                        *client = Some(ChoixClient::Prospection("Roche Menuiserie".into()));
-                    }
-                    app.creer_dossier(window, cx);
-                    app.ecrire(cx);
-                }
-                app.onglet = Onglet::Dossiers;
-                app.vue_facturation(cx);
-            }
-            // Essai de bout en bout : un dossier ouvert depuis une piste, jusqu'au projet.
-            Some("dossier-cree") => {
-                let p = app
-                    .base
-                    .pistes
-                    .values()
-                    .find(|l| l.statut == reelin_core::Statut::EnDiscussion)
-                    .map(|l| l.id.clone());
-                app.dialogue_nouveau_dossier(p, window, cx);
-                if let Some(Dialogue::NouveauDossier { titre, .. }) = &app.dialogue {
-                    titre.update(cx, |s, cx| s.set_value("Campagne de printemps", window, cx));
-                }
-                app.creer_dossier(window, cx);
-            }
-            // Essai de bout en bout des commandes : trois commandes dans un dossier, l'une
-            // rapprochée de sa facture d'achat.
-            Some("commandes") => {
-                app.onglet = Onglet::Dossiers;
-                if let Some(c) = app.cleis.clone() {
-                    let page = c.update(cx, |a, cx| {
-                        let s = a.session()?;
-                        let page = reelin_socle::billing::purchases(s)
-                            .into_iter()
-                            .find(|p| p.supplier_name == "Nadia Petit")?
-                            .project?;
-                        // Le chemin de l'interface (`reelin_nouvelle_commande`) : dans le bac à
-                        // sable, le numéro est calculé sur le poste et la commande écrite aussitôt.
-                        let ajouter = |a: &mut reelin_socle::app::SocleApp,
-                                       f: &'static str,
-                                       o: &'static str,
-                                       ht: &'static str,
-                                       etapes: usize,
-                                       rapprocher: bool,
-                                       cx: &mut gpui_kit::Context<reelin_socle::app::SocleApp>| {
-                            a.reelin_nouvelle_commande(page.c(), cx, move |a, id, _| {
-                                if let Some(s) = a.session() {
-                                    for (k, v) in [("fournisseur", f), ("objet", o), ("ht", ht)] {
-                                        let _ = reelin_socle::commandes::commit(s, &id, k, v);
-                                    }
-                                }
-                                for _ in 0..etapes {
-                                    let _ = a.reelin_commande_suivante(&id);
-                                }
-                                if rapprocher {
-                                    let _ = a.reelin_rapprocher(&id);
-                                }
-                            });
-                        };
-                        ajouter(a, "Nadia Petit", "3 jours de cadreuse", "1200", 1, true, cx);
-                        ajouter(
-                            a,
-                            "Example Rental",
-                            "Location caméra et optiques",
-                            "850",
-                            2,
-                            false,
-                            cx,
-                        );
-                        ajouter(a, "", "Étalonnage", "", 0, false, cx);
-                        if let Some(s) = a.session() {
-                            s.billing.ui.proj_tab = reelin_socle::screens::billing::ProjTab::Orders;
-                        }
-                        Some(page)
-                    });
-                    if let Some(page) = page {
-                        crate::facturation::aller(
-                            &c,
-                            reelin_socle::screens::billing::View::Project(page.c()),
-                            cx,
-                        );
-                    }
-                }
-            }
-            // Essai de bout en bout des devis : un devis neuf dans un dossier, par le chemin de
-            // l'interface (numéro suivant de la série dans le bac à sable).
-            // Captures : un logo fictif et une mention pour toutes les marques, puis l'aperçu.
-            Some(m @ ("habillage-essai" | "habillage-page")) => {
-                let logo = crate::habillage::logo_essai();
-                let mut ids: Vec<Option<String>> =
-                    app.base.marques.keys().cloned().map(Some).collect();
-                ids.push(None);
-                for id in ids {
-                    app.habillage_fichier(
-                        crate::habillage::Emplacement::Logo,
-                        id.as_deref(),
-                        "logo-essai.png",
-                        &logo,
-                        cx,
-                    );
-                    let mut h = app.habillage_de(id.as_deref());
-                    h.mention = "Marque by Exemple Studio".into();
-                    h.pied = "example-studio.com · Studio de production".into();
-                    h.cgv =
-                        "Article 1. Objet. Les présentes conditions s'appliquent à toute commande."
-                            .into();
-                    let _ = app
-                        .base
-                        .enregistrer_habillage(id.as_deref(), h, maintenant());
-                }
-                app.ecrire(cx);
-                app.toast = None;
-                if m == "habillage-page" {
-                    app.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx);
-                } else {
-                    app.onglet = Onglet::Dossiers;
-                    if let Some(c) = app.cleis.clone() {
-                        c.update(cx, |a, cx| {
-                            let id = a.session().and_then(|s| {
-                                reelin_socle::billing::quotes(s)
-                                    .into_iter()
-                                    .max_by_key(|q| q.lines.len())
-                                    .map(|q| q.id)
-                            });
-                            if let Some(id) = id {
-                                a.bill_go(reelin_socle::screens::billing::View::Quote(id), cx);
-                                if let Some(s) = a.session() {
-                                    s.billing.ui.preview = true;
-                                }
-                            }
-                        });
-                    }
-                }
-            }
-            // Captures : le devis le plus long du jeu d'essai, avec son aperçu (maquette
-            // « EditeurDevis »).
-            Some(
-                m @ ("devis-ouvert" | "devis-cote" | "devis-apercu" | "devis-apercu2"
-                | "devis-section"),
-            ) => {
-                app.onglet = Onglet::Dossiers;
-                if let Some(c) = app.cleis.clone() {
-                    c.update(cx, |a, cx| {
-                        let id = a.session().and_then(|s| {
-                            reelin_socle::billing::quotes(s)
-                                .into_iter()
-                                .max_by_key(|q| q.lines.len())
-                                .map(|q| q.id)
-                        });
-                        if let Some(id) = id {
-                            a.bill_go(reelin_socle::screens::billing::View::Quote(id), cx);
-                            if let Some(s) = a.session() {
-                                s.billing.ui.preview = m.starts_with("devis-apercu");
-                                s.billing.ui.apercu_page = usize::from(m == "devis-apercu2");
-                                s.billing.ui.cote_a_cote = m == "devis-cote";
-                                if m == "devis-section" {
-                                    let l = reelin_socle::billing::quote(s, id).and_then(|q| {
-                                        q.lines
-                                            .iter()
-                                            .find(|l| l.description == "Tournage")
-                                            .map(|l| l.id.clone())
-                                    });
-                                    s.billing.ui.section = l.map(|l| (id, l));
-                                }
-                            }
-                        }
-                    });
-                }
-            }
-            Some("devis-cree") => {
-                app.onglet = Onglet::Dossiers;
-                if let Some(c) = app.cleis.clone() {
-                    c.update(cx, |a, cx| {
-                        let page = a.session().and_then(|s| {
-                            reelin_socle::billing::purchases(s)
-                                .into_iter()
-                                .find(|p| p.supplier_name == "Nadia Petit")?
-                                .project
-                        });
-                        a.bill_new_quote(page.c(), cx);
-                    });
-                }
-            }
-            // Essai de bout en bout de la circulation : dossier ouvert, puis la société
-            // cliente dans le dossier de contacts partagé.
-            Some("dossier-cree-contacts") => {
-                let p = app
-                    .base
-                    .pistes
-                    .values()
-                    .find(|l| l.statut == reelin_core::Statut::EnDiscussion)
-                    .map(|l| l.id.clone());
-                app.dialogue_nouveau_dossier(p, window, cx);
-                if let Some(Dialogue::NouveauDossier { titre, .. }) = &app.dialogue {
-                    titre.update(cx, |s, cx| s.set_value("Campagne de printemps", window, cx));
-                }
-                app.creer_dossier(window, cx);
-                app.ecrire(cx);
-                app.onglet = Onglet::Contacts;
-                if let Some(c) = app.cleis.clone() {
-                    c.update(cx, |a, _| {
-                        let partage = a.reelin_dossier_partage();
-                        if let (Some(s), Some(sp)) = (a.session(), partage) {
-                            s.contacts_ui.filter =
-                                reelin_socle::screens::contacts::ContactFilter::Folder(sp);
-                        }
-                    });
-                }
-            }
-            _ => {}
-        }
+        crate::captures::ouvrir(&mut app, o.menu.as_deref(), o.selection, window, cx);
         app
     }
 
@@ -1417,7 +1015,6 @@ impl ReelinApp {
         use reelin_socle::screens::billing::{Pick, View};
         let v = match self.onglet {
             Onglet::Dossiers => Some(View::Projects(Pick::All)),
-            Onglet::Pilotage => Some(View::Overview),
             _ => None,
         };
         let Some(c) = &self.cleis else { return };

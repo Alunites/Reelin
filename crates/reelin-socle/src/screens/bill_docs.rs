@@ -15,8 +15,87 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ExternalPaths, SharedString, Window, div, px};
 use reelin_core::facturation as rf;
 use reelin_core::facturation::*;
+use reelin_core::marges;
 
 // ------------------------------------------------------------------ changes
+
+/// Une remise ou un prix hors des règles demande l'accord d'un responsable avant que le devis
+/// parte (L-05, L-07). Un responsable qui l'envoie lui-même donne le sien.
+fn laisser_partir(s: &Session, q: &mut Quote) -> Result<(), String> {
+    if q.status != QuoteStatus::Draft {
+        return Ok(());
+    }
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let v = marges::a_accorder(q, &c, &r);
+    if v.is_empty() {
+        return Ok(());
+    }
+    if !b::is_admin(s) {
+        return Err(format!(
+            "Accord d'un responsable nécessaire : {}",
+            v.iter()
+                .map(|e| e.texte.as_str())
+                .collect::<Vec<_>>()
+                .join(" ; ")
+        ));
+    }
+    marges::accorder(
+        q,
+        &c,
+        &r,
+        true,
+        &crate::catalogue::qui(s),
+        cleis_core::now(),
+    );
+    Ok(())
+}
+
+/// Le devis change d'état ; son objectif de coût se fige quand il part.
+fn changer_etat(s: &Session, q: &mut Quote, st: QuoteStatus) {
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    marges::changer_etat(q, st, &c, &r, cleis_core::now());
+    // Le jour d'ici, pas celui de Greenwich.
+    q.signed = q.signed.map(|_| super::commun::today());
+}
+
+/// L'option choisie pour une ligne d'activité : son prix, et son nom à la suite de l'activité.
+pub fn choisir_option(s: &mut Session, id: DocId, rang: usize, option: &str) -> Result<(), String> {
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let changer = |lines: &mut Vec<Line>| {
+        let Some(l) = lines.get_mut(rang) else { return };
+        let LineKind::Activity(a) = &l.kind else {
+            return;
+        };
+        let (Some(a), Some(o)) = (r.activity(a), c.fiche(a).and_then(|f| f.option(option))) else {
+            return;
+        };
+        l.description = nom_avec_option(&a.name, &o.nom);
+        l.variante = o.nom.clone();
+        l.price = o.prix;
+    };
+    if let Some(mut q) = b::quote(s, id).cloned() {
+        changer(&mut q.lines);
+        let what = crate::trf!("Quote {}", q.number);
+        return b::save(s, q, &what);
+    }
+    if let Some(mut i) = b::invoice(s, id).cloned().filter(|i| !i.issued()) {
+        changer(&mut i.lines);
+        let what = crate::trf!("Invoice {}", i.number);
+        return b::save(s, i, &what);
+    }
+    Ok(())
+}
+
+fn nom_avec_option(activite: &str, option: &str) -> String {
+    if option.is_empty() {
+        activite.to_owned()
+    } else {
+        format!("{activite} · {option}")
+    }
+}
+
+/// Dans le choix d'une ligne, une activité et son option : `<activité>␟<option>`.
+const OPTION: char = '\u{1f}';
 
 /// An invoice's new state (70d), noted in its history.
 pub fn set_state(s: &mut Session, id: DocId, st: InvoiceState, note: String) -> Result<(), String> {
@@ -301,6 +380,10 @@ impl SocleApp {
                 };
                 n.client = q.client.clone();
                 n.title = q.title.clone();
+                n.objet = q.objet.clone();
+                n.introduction = q.introduction.clone();
+                n.remise = q.remise;
+                n.payment = q.payment.clone();
                 n.notes = q.notes.clone();
                 n.operation = q.operation;
                 n.deposit = q.deposit;
@@ -315,11 +398,45 @@ impl SocleApp {
             let Some(mut q) = b::quote(s, id).cloned() else {
                 return Ok(());
             };
-            q.status = st;
-            q.signed = (st == QuoteStatus::Signed).then(super::commun::today);
-            if st == QuoteStatus::Sent && q.sent.is_none() {
-                q.sent = Some(cleis_core::now());
+            if matches!(st, QuoteStatus::Sent | QuoteStatus::Signed) {
+                laisser_partir(s, &mut q)?;
             }
+            changer_etat(s, &mut q, st);
+            let what = crate::trf!("Quote {}", q.number);
+            b::save(s, q, &what)
+        });
+    }
+
+    /// Un devis qui attend l'accord d'un responsable ne sort pas : le dit, et rend vrai.
+    pub fn bill_retenu(&mut self, id: DocId, cx: &mut Context<Self>) -> bool {
+        let Some(e) = self.session().and_then(|s| {
+            let mut q = b::quote(s, id)?.clone();
+            laisser_partir(s, &mut q).err()
+        }) else {
+            return false;
+        };
+        self.toast(e, cx);
+        true
+    }
+
+    /// Demande l'accord d'un responsable sur un devis, ou le donne (L-05, L-07).
+    pub fn bill_accord(&mut self, id: DocId, donne: bool, cx: &mut Context<Self>) {
+        self.billing_do(cx, |s| {
+            let Some(mut q) = b::quote(s, id).cloned() else {
+                return Ok(());
+            };
+            if donne && !b::is_admin(s) {
+                return Err("Un responsable donne l'accord".into());
+            }
+            let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+            marges::accorder(
+                &mut q,
+                &c,
+                &r,
+                donne,
+                &crate::catalogue::qui(s),
+                cleis_core::now(),
+            );
             let what = crate::trf!("Quote {}", q.number);
             b::save(s, q, &what)
         });
@@ -690,6 +807,9 @@ impl SocleApp {
     /// in `last_pdf`). Reelin sets `no_shortcuts` for all its vaults: it no longer means "keep
     /// it in memory" (18/12/2026, the PDF button did nothing in Reelin).
     pub fn bill_pdf(&mut self, id: DocId, cx: &mut Context<Self>) {
+        if self.bill_retenu(id, cx) {
+            return;
+        }
         let Some((name, pdf)) = self.session().and_then(|s| pdf_of(s, id)) else {
             return;
         };
@@ -735,6 +855,9 @@ impl SocleApp {
         body: String,
         cx: &mut Context<Self>,
     ) {
+        if self.bill_retenu(id, cx) {
+            return;
+        }
         let Some(s) = self.session() else { return };
         // Reelin, entreprise d'essai (D-60) : rien ne part vers l'extérieur.
         if s.essai {
@@ -772,7 +895,8 @@ impl SocleApp {
                         this.billing_do(cx, |s| {
                             if let Some(mut q) = b::quote(s, id).cloned() {
                                 if q.status == QuoteStatus::Draft {
-                                    q.status = QuoteStatus::Sent;
+                                    laisser_partir(s, &mut q)?;
+                                    changer_etat(s, &mut q, QuoteStatus::Sent);
                                 }
                                 q.sent = Some(cleis_core::now());
                                 let what = crate::trf!("Quote {}", q.number);
@@ -1162,10 +1286,17 @@ impl SocleApp {
             s.billing.ui.menu = None;
             s.billing.ui.boxes.map.remove(&format!("add.{id}"));
         }
-        // D-65 : la section d'une activité est son dossier du catalogue.
-        let section = self
+        // L'option choisie, s'il y en a une (L-09).
+        let (what, option) = match what.split_once(OPTION) {
+            Some((a, o)) => (a.to_owned(), o.to_owned()),
+            None => (what, String::new()),
+        };
+        let cat = self
             .session()
-            .and_then(|s| crate::catalogue::catalogue(s).section_de(&what));
+            .map(|s| crate::catalogue::catalogue(s))
+            .unwrap_or_default();
+        // D-65 : la section d'une activité est son dossier du catalogue.
+        let section = cat.section_de(&what);
         let mut empty_rebill = false;
         self.bill_lines(id, cx, |l, st, r| {
             let vat = st.charged_rate();
@@ -1214,13 +1345,16 @@ impl SocleApp {
                 }
                 a => {
                     if let Some(a) = r.activity(a) {
+                        let option = cat.fiche(&a.id).and_then(|f| f.option(&option));
+                        let nom = option.map(|o| o.nom.clone()).unwrap_or_default();
                         let line = Line {
                             id: uid(),
                             kind: LineKind::Activity(a.id.clone()),
-                            description: a.name.clone(),
+                            description: nom_avec_option(&a.name, &nom),
+                            variante: nom,
                             unit: a.unit,
                             qty: 1000,
-                            price: a.price(),
+                            price: option.map_or(a.price(), |o| o.prix),
                             discount: 0,
                             vat,
                             ..Default::default()
@@ -2119,16 +2253,17 @@ fn lines_table(
                     }
                 };
                 // D-72 et L-01 (21/12/2026) : une ligne d'activité garde le nom et le prix du
-                // catalogue ; on change d'activité, de quantité ou de remise.
-                let activite = matches!(l.kind, LineKind::Activity(_));
-                // D-66 : le code de l'activité, à côté de son nom.
-                let code = match &l.kind {
-                    LineKind::Activity(a) => cat
-                        .fiche(a)
-                        .map(|f| f.code.clone())
-                        .filter(|c| !c.is_empty()),
+                // catalogue ; on change d'activité, d'option, de quantité ou de remise. Un prix
+                // encadré se change (L-07).
+                let fiche = match &l.kind {
+                    LineKind::Activity(a) => cat.fiche(a),
                     _ => None,
                 };
+                let activite = matches!(l.kind, LineKind::Activity(_));
+                let prix_fixe = activite && !fiche.is_some_and(|f| f.encadree());
+                let options = edit && fiche.is_some_and(|f| !f.options.is_empty());
+                // D-66 : le code de l'activité, à côté de son nom.
+                let code = fiche.map(|f| f.code.clone()).filter(|c| !c.is_empty());
                 let total: AnyElement = if l.offert {
                     div()
                         .font_weight(W_MEDIUM)
@@ -2154,7 +2289,16 @@ fn lines_table(
                                     .items_center()
                                     .gap(px(6.))
                                     .whitespace_normal()
-                                    .child(div().flex_1().min_w_0().child(if edit && !activite {
+                                    .child(div().flex_1().min_w_0().child(if options {
+                                        select_bare(
+                                            format!("bl-option-{i}"),
+                                            s,
+                                            t,
+                                            l.description.clone(),
+                                            Field::LineOption(id, i),
+                                            cx,
+                                        )
+                                    } else if edit && !activite {
                                         bare_box(s, k("desc"), &l.description, "Description", t)
                                     } else {
                                         l.description.clone().into_any_element()
@@ -2175,7 +2319,7 @@ fn lines_table(
                         .child(cell(cols[2], val("qty", b::qty_text(l.qty), "1")))
                         .child(cell(
                             cols[3],
-                            if activite {
+                            if prix_fixe {
                                 // L-01 : le prix d'une activité est celui du catalogue.
                                 div()
                                     .w_full()
@@ -2302,6 +2446,35 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> A
                 || cleis_core::text::fold(&a.name).contains(&q)
                 || f.is_some_and(|f| cleis_core::text::fold(&f.code).contains(&q)))
     };
+    // Une activité, ou une ligne par option (L-09).
+    let rangees = |a: &Activity, cx: &mut Context<SocleApp>| {
+        let options = cat.fiche(&a.id).map(|f| f.options.clone());
+        let options = options.unwrap_or_default();
+        if options.is_empty() {
+            return vec![row(
+                format!("bla-{}", a.id),
+                act_icon(Some(a)),
+                a.name.clone(),
+                price(a),
+                a.id.clone(),
+                cx,
+            )];
+        }
+        options
+            .iter()
+            .enumerate()
+            .map(|(n, o)| {
+                row(
+                    format!("bla-{}-{n}", a.id),
+                    act_icon(Some(a)),
+                    nom_avec_option(&a.name, &o.nom),
+                    b::exact(o.prix, &cur),
+                    format!("{}{OPTION}{}", a.id, o.nom),
+                    cx,
+                )
+            })
+            .collect()
+    };
     let mut m = menu_box(t)
         .id("bill-add-menu")
         .w(px(330.))
@@ -2331,14 +2504,7 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> A
                 .child(tr("Activities")),
         );
         for a in acts {
-            m = m.child(row(
-                format!("bla-{}", a.id),
-                act_icon(Some(a)),
-                a.name.clone(),
-                price(a),
-                a.id.clone(),
-                cx,
-            ));
+            m = m.children(rangees(a, cx));
         }
     }
     let flats: Vec<&Activity> = r
@@ -2356,14 +2522,7 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> A
                 .child(tr("Flat rates")),
         );
         for a in flats {
-            m = m.child(row(
-                format!("bla-{}", a.id),
-                act_icon(Some(a)),
-                a.name.clone(),
-                price(a),
-                a.id.clone(),
-                cx,
-            ));
+            m = m.children(rangees(a, cx));
         }
     }
     m = m
@@ -2737,182 +2896,200 @@ fn totals_block(
     d
 }
 
-/// The forecast of a quote (70c, never printed): each activity's cost and margin.
-fn forecast(s: &Session, q: &Quote, t: &Tokens) -> Div {
-    let st = b::settings(s);
-    let cur = st.currency.clone();
-    let mad = st.minutes_a_day();
-    let r = b::rates(s);
-    let costs = b::costs(s).filter(|_| b::sees_costs(s));
-    let tasks: Vec<Work> = q.project.map(|p| b::work_of(s, p.c())).unwrap_or_default();
-    let mut panel = div().flex().flex_col().gap(px(10.)).child(
+/// La personne connectée voit-elle l'objectif et la marge de ce devis ?
+fn voit_objectif(s: &Session, q: &Quote) -> bool {
+    match q.project {
+        Some(p) => b::sees_margin(s, p.c()),
+        None => b::is_admin(s) || b::rates(s).visibility.margins != Who::Admins,
+    }
+}
+
+/// L'objectif de coût du devis, jamais imprimé (L-12) : ce que chaque ligne doit coûter au plus,
+/// et la marge prévue qui en découle. Chaque montant se précise, même après l'envoi.
+fn objectif_devis(s: &Session, q: &Quote, t: &Tokens) -> Div {
+    let cur = b::settings(s).currency;
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let faible = |x: String| div().text_size(TEXT_SM).text_color(t.text_muted).child(x);
+    let mut panel = div().flex().flex_col().gap(px(8.)).child(
         div()
             .flex()
             .items_center()
             .gap(px(6.))
             .font_weight(W_MEDIUM)
-            .child(icon("chart", 14., t.text_muted))
-            .child(tr("Forecast"))
+            .child(icon("pie", 14., t.text_muted))
+            .child("Objectif de coût")
             .child(div().flex_1())
             .child(
                 div()
-                    .id("bill-forecast-lock")
-                    .child(
-                        chip(t, Tone::Neutral, tr("Not on the quote").to_owned(), false)
-                            .child(icon("lock", 11., t.text_muted)),
-                    )
-                    .tooltip(tip(tr("Seen in Cleis only, never printed nor sent"))),
+                    .id("bill-objectif-lock")
+                    .child(icon("lock", 12., t.text_faint))
+                    .tooltip(tip("Jamais imprimé ni envoyé")),
             ),
     );
-    let mut freelance = 0i64;
-    let mut internal = 0i64;
-    for l in &q.lines {
-        let LineKind::Activity(a) = &l.kind else {
-            continue;
+    let objectifs = marges::objectifs(q, &c, &r);
+    if objectifs.is_empty() {
+        return panel.child(faible("Ajoutez une ligne au devis".into()));
+    }
+    for o in &objectifs {
+        let l = &q.lines[o.rang];
+        let origine = match o.origine {
+            marges::Origine::Precise => "Précisé".to_owned(),
+            marges::Origine::Catalogue => "Coût du catalogue".to_owned(),
+            marges::Origine::Part(p) => format!("{p} % du prix"),
         };
-        let act = r.activity(a);
-        let name = act
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| l.description.clone());
-        let minutes = l.minutes(mad);
-        // Who does it: the project's tasks of this activity, else the catalog's usual person.
-        let member = tasks
-            .iter()
-            .find(|w| w.activity.as_deref() == Some(a.as_str()))
-            .and_then(|w| w.member);
-        let person = costs.as_ref().and_then(|c| {
-            member.and_then(|m| c.of_member(m)).or_else(|| {
-                c.people
-                    .iter()
-                    .find(|p| p.activities.iter().any(|x| x == a))
-            })
-        });
-        let (who, cost) = match person {
-            Some(p) => {
-                let rate = p
-                    .per_day
-                    .map(|d| crate::trf!("{} / day", b::exact(d, &cur)))
-                    .or(p.per_hour.map(|h| crate::trf!("{} / h", b::exact(h, &cur))))
-                    .unwrap_or_default();
-                let kind = if p.kind == CostKind::Staff {
-                    tr("internal")
-                } else {
-                    tr("freelance")
-                };
-                let c = p.cost_of(minutes, mad);
-                if p.kind == CostKind::Staff {
-                    internal += c;
-                } else {
-                    freelance += c;
-                }
-                (format!("{} · {} {}", p.name, kind, rate), Some(c))
-            }
-            None => (tr("No cost known").to_owned(), None),
-        };
-        let margin = cost.map(|c| l.amount() - c);
         panel = panel.child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(2.))
+                .items_center()
+                .gap(px(8.))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .justify_between()
-                        .font_weight(W_MEDIUM)
-                        .child(name)
+                        .flex_col()
                         .child(
                             div()
-                                .text_color(if margin.unwrap_or(0) < 0 {
-                                    t.danger_text
-                                } else {
-                                    t.success_text
-                                })
-                                .child(
-                                    margin
-                                        .map(|m| {
-                                            format!(
-                                                "{}{}",
-                                                if m >= 0 { "+" } else { "" },
-                                                b::whole(m, &cur)
-                                            )
-                                        })
-                                        .unwrap_or_else(|| "—".into()),
-                                ),
-                        ),
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(l.description.clone()),
+                        )
+                        .child(faible(origine)),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(TEXT_SM)
-                        .text_color(t.text_muted)
-                        .child(who)
-                        .child(
-                            cost.map(|c| crate::trf!("cost {}", b::whole(c, &cur)))
-                                .unwrap_or_default(),
-                        ),
-                ),
+                .child(div().w(px(96.)).flex_none().child(field_box(
+                    s,
+                    format!("q.{}.o.{}", q.id, o.rang),
+                    &b::exact(o.cout, &cur),
+                    "Calculé",
+                    t,
+                    true,
+                ))),
         );
     }
-    // The project's purchases without activity weigh on its main quote only (not on a quote of
-    // an overrun).
-    let main = q.project.and_then(|p| {
-        let qs: Vec<&Quote> = b::quotes(s)
-            .into_iter()
-            .filter(|x| x.project == Some(p))
-            .collect();
-        main_quote(&qs).map(|m| m.id)
-    });
-    let planned: i64 = q
-        .project
-        .filter(|_| main == Some(q.id))
-        .map(|p| {
-            b::purchases(s)
-                .iter()
-                .filter(|x| x.project == Some(p) && x.activity.is_none() && x.counts())
-                .map(|x| x.excl)
-                .sum()
-        })
-        .unwrap_or(0);
-    let total = q.totals().excl;
-    let gross = total - freelance - planned;
-    let net = gross - internal;
-    let pc = |v: i64| if total > 0 { v * 100 / total } else { 0 };
-    let line = |id: &str, l: &str, v: String, c: gpui_kit::Hsla| {
+    let vendu = q.totals().excl;
+    let vise: i64 = objectifs.iter().map(|o| o.cout).sum();
+    let marge = vendu - vise;
+    let pct = if vendu > 0 { marge * 100 / vendu } else { 0 };
+    let ligne = |id: &'static str, l: &str, v: String, c: gpui_kit::Hsla| {
         div()
-            .id(SharedString::from(id.to_owned()))
+            .id(id)
             .flex()
             .justify_between()
             .text_color(t.text_muted)
-            .child(crate::i18n::tr_owned(l))
-            .child(div().text_color(c).child(v))
+            .child(l.to_owned())
+            .child(div().font_weight(W_MEDIUM).text_color(c).child(v))
             .test_support()
     };
-    panel
+    panel = panel
         .child(div().h(px(1.)).bg(t.line))
-        .child(line(
-            "fc-planned",
-            "Purchases planned",
-            b::whole(planned, &cur),
-            t.text,
-        ))
-        .child(line(
-            "fc-gross",
-            "Gross margin",
-            format!("{} · {} %", b::whole(gross, &cur), pc(gross)),
-            t.success_text,
-        ))
-        .child(line(
-            "fc-net",
-            "Net margin",
-            if costs.is_some() {
-                format!("{} · {} %", b::whole(net, &cur), pc(net))
+        .child(ligne("bo-vendu", "Devis HT", b::whole(vendu, &cur), t.text))
+        .child(ligne("bo-vise", "Objectif", b::whole(vise, &cur), t.text))
+        .child(ligne(
+            "bo-marge",
+            "Marge prévue",
+            format!("{} · {pct} %", b::whole(marge, &cur)),
+            if marge < 0 {
+                t.danger_text
             } else {
-                "—".into()
+                t.success_text
             },
-            t.success_text,
-        ))
+        ));
+    if !q.estimation.corrections.is_empty() {
+        panel = panel.child(
+            div()
+                .text_size(TEXT_XS)
+                .font_weight(W_MEDIUM)
+                .text_color(t.text_faint)
+                .child("Corrigé après l'envoi"),
+        );
+        for x in q.estimation.corrections.iter().rev().take(6) {
+            panel = panel.child(faible(format!(
+                "{} · {} : {} → {}{}",
+                b::short_day(x.quand.div_euclid(86_400)),
+                x.ligne,
+                b::exact(x.avant, &cur),
+                b::exact(x.apres, &cur),
+                if x.qui.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", x.qui)
+                }
+            )));
+        }
+    }
+    panel
+}
+
+/// Ce qui attend l'accord d'un responsable sur ce devis, ou l'accord donné.
+fn accord_devis(s: &Session, q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
+    let id = q.id;
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let v = if q.status == QuoteStatus::Draft {
+        marges::a_accorder(q, &c, &r)
+    } else {
+        vec![]
+    };
+    let par = |a: &marges::Accord| {
+        let jour = b::short_day(a.quand.div_euclid(86_400));
+        if a.qui.is_empty() {
+            jour
+        } else {
+            format!("{}, {jour}", a.qui)
+        }
+    };
+    if v.is_empty() {
+        // L'accord reste dit tant qu'il couvre un écart du devis.
+        let a = q
+            .accord
+            .as_ref()
+            .filter(|a| a.donne && !a.ecarts.is_empty())?;
+        return Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(TEXT_SM)
+                .text_color(t.success_text)
+                .child(icon("check", 13., t.success_text))
+                .child(format!("Accord donné · {}", par(a))),
+        );
+    }
+    let demande = q.accord.as_ref().filter(|a| !a.donne);
+    let mut d = div()
+        .p(px(10.))
+        .rounded(RADIUS_MD)
+        .bg(t.warning_bg)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .font_weight(W_MEDIUM)
+                .text_color(t.warning_text)
+                .child(match demande {
+                    Some(a) => format!("Accord demandé · {}", par(a)),
+                    None => "Accord d'un responsable nécessaire".to_owned(),
+                }),
+        );
+    for e in v {
+        d = d.child(div().text_size(TEXT_SM).child(e.texte));
+    }
+    let admin = b::is_admin(s);
+    Some(d.when(admin || demande.is_none(), |d| {
+        d.child(
+            div().flex().child(
+                button("bq-accord", t, BtnKind::Default, true)
+                    .child(if admin {
+                        "Donner l'accord"
+                    } else {
+                        "Demander l'accord"
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.bill_accord(id, admin, cx)))
+                    .test_support(),
+            ),
+        )
+    }))
 }
 
 /// The mentions of a quote or a draft invoice (70c): operation, VAT on debits, terms.
@@ -3052,9 +3229,11 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
             button("bq-send", t, BtnKind::Default, false)
                 .child(icon("send", 14., t.text_muted))
                 .child(tr("Send"))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.bill_dialog(Some(Dialog::Send(id)), cx)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.bill_retenu(id, cx) {
+                        this.bill_dialog(Some(Dialog::Send(id)), cx)
+                    }
+                }))
                 .test_support(),
         )
         .when(
@@ -3278,8 +3457,8 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                         .child(crate::trf!("Quote {}", q.number))
                         .test_support(),
                 )
-                .child(div().text_color(t.text_muted).child(crate::trf!(
-                    "{} · valid {} days",
+                .child(div().text_color(t.text_muted).child(format!(
+                    "{} · valable {} jours",
                     b::short_day(q.date),
                     q.valid_days
                 ))),
@@ -3356,8 +3535,11 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
         .flex_col()
         .gap(px(14.))
         .when(!s.billing.ui.preview, |d| {
-            d.child(forecast(s, q, t))
-                .child(div().h(px(1.)).bg(t.line))
+            d.children(accord_devis(s, q, t, cx))
+                .when(voit_objectif(s, q), |d| {
+                    d.child(objectif_devis(s, q, t))
+                        .child(div().h(px(1.)).bg(t.line))
+                })
                 .child(mentions(
                     s,
                     id,
@@ -3489,10 +3671,21 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
             .w(px(300.))
             .flex_none()
             .h_full()
+            .flex()
+            .flex_col()
             .border_l_1()
             .border_color(t.line)
-            .p(px(14.))
-            .child(side)
+            .child(crate::scroll::area(
+                "bill-quote-side",
+                &s.scrolls,
+                div()
+                    .id("bill-quote-side")
+                    .overflow_y_scroll()
+                    .p(px(14.))
+                    .child(side),
+                t,
+                cx,
+            ))
             .into_any_element()
     } else {
         crate::scroll::area(
@@ -4773,6 +4966,3 @@ fn purchase_panel(
                 }),
         )
 }
-
-#[allow(dead_code)]
-fn _unused(_: &Window) {}
