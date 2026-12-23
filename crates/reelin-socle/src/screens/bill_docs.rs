@@ -129,7 +129,8 @@ pub fn record_payment(
         return Err(tr("Issue the invoice first").to_owned());
     }
     inv.payments.push(Payment { day, cents, note });
-    if inv.paid() >= inv.totals().incl && inv.state() != InvoiceState::Cashed {
+    let credite = b::avoirs(s).credite(&inv);
+    if inv.paid() + credite >= inv.totals().incl && inv.state() != InvoiceState::Cashed {
         inv.steps.push(Step {
             state: InvoiceState::Cashed,
             at: cleis_core::now(),
@@ -509,22 +510,14 @@ impl SocleApp {
                         created: cleis_core::now(),
                         ..Default::default()
                     };
-                    let mut less = vec![];
+                    let mut acompte = vec![];
                     if q.deposit > 0 {
                         let dl = deposit_lines(
                             &q,
                             q.deposit,
                             &crate::trf!("Deposit {} % — quote {}", q.deposit, q.number),
                         );
-                        less = dl
-                            .iter()
-                            .map(|l| Line {
-                                id: uid(),
-                                description: tr("Less the deposit").to_owned(),
-                                price: -l.price,
-                                ..l.clone()
-                            })
-                            .collect();
+                        acompte = dl.clone();
                         let dep = Invoice {
                             id: doc_id(),
                             kind: InvoiceKind::Deposit(q.deposit),
@@ -534,16 +527,6 @@ impl SocleApp {
                         first = Some(dep.id);
                         b::also(s, ws, dep)?;
                     }
-                    let mut lines: Vec<Line> = q
-                        .lines
-                        .iter()
-                        .cloned()
-                        .map(|mut l| {
-                            l.id = uid();
-                            l
-                        })
-                        .collect();
-                    lines.extend(less);
                     let bal = Invoice {
                         id: doc_id(),
                         kind: if q.deposit > 0 {
@@ -551,7 +534,8 @@ impl SocleApp {
                         } else {
                             InvoiceKind::Full
                         },
-                        lines,
+                        // Remises et options comptées comme au devis.
+                        lines: balance_after(&q, &acompte, tr("Less the deposit")),
                         ..base
                     };
                     first = first.or(Some(bal.id));
@@ -3977,6 +3961,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         &cols,
         &["Number", "Client", "Incl. VAT", "Status"],
     ));
+    let avoirs = b::avoirs(s);
     for i in &list {
         let id = i.id;
         rows = rows.child(
@@ -4026,7 +4011,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(state_chip(t, i, today))
+                        .child(state_chip(t, i, &avoirs, today))
                         .when(b::envoi(s, id).is_some_and(|e| e.a_traiter()), |d| {
                             d.child(
                                 div()
@@ -4099,6 +4084,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
 }
 
 fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
+    let avoirs = b::avoirs(s);
     let st = b::settings(s);
     let cur = st.currency.clone();
     let today = super::commun::today();
@@ -4121,7 +4107,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                 })
                 .test_support(),
         )
-        .child(state_chip(t, i, today))
+        .child(state_chip(t, i, &avoirs, today))
         .child(div().flex_1())
         .when(!i.issued(), |d| {
             d.child(
@@ -4343,7 +4329,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                     }))
                     .test_support(),
             )
-            .when(!i.is_credit() && i.to_collect() > 0, |d| {
+            .when(avoirs.reste(i) > 0, |d| {
                 d.child(
                     button("binv-pay", t, BtnKind::Default, true)
                         .child(icon("euro", 12., t.text_muted))
@@ -4939,19 +4925,12 @@ fn purchase_panel(
                         )
                         .child(
                             div()
-                                .w(px(120.))
+                                .w(px(140.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.))
                                 .child(label("Date"))
-                                .child(field_box(
-                                    s,
-                                    k("date"),
-                                    &cleis_core::work::iso(p.date),
-                                    "YYYY-MM-DD",
-                                    t,
-                                    false,
-                                )),
+                                .child(super::billing::date_box(s, k("date"), p.date, t, cx)),
                         ),
                 )
                 .child(

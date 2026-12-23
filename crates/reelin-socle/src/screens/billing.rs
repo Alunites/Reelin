@@ -422,6 +422,58 @@ pub fn field_box(
     }
 }
 
+/// Une date de la facturation : `JJ/MM/AAAA` à la main, ou choisie dans le calendrier.
+pub fn date_box(
+    s: &Session,
+    key: impl Into<String>,
+    jour: i64,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> AnyElement {
+    use super::calendar;
+    let key = key.into();
+    let value = jour_fr(jour);
+    let Some(st) = s.billing.ui.boxes.get(&key, &value, "DD/MM/YYYY") else {
+        return field_box(s, key, &value, "DD/MM/YYYY", t, false);
+    };
+    let cible = calendar::CalTarget::Facturation(key.clone());
+    let ouvert = s.calendar.as_ref().filter(|c| c.target == cible);
+    div()
+        .relative()
+        .child(
+            Input::new(&st)
+                .id(SharedString::from(format!("bx-{key}")))
+                .text_size(TEXT_MD)
+                .suffix(calendar::open_button(
+                    format!("cal-open-{key}"),
+                    cible.clone(),
+                    t,
+                    cx,
+                )),
+        )
+        .when_some(ouvert, |d, c| {
+            d.child(calendar::popup(calendar::render(s, c, t, cx), CONTROL_MD))
+        })
+        .into_any_element()
+}
+
+/// Un jour en `JJ/MM/AAAA`.
+pub fn jour_fr(jour: i64) -> String {
+    let iso = cleis_core::work::iso(jour);
+    let p: Vec<&str> = iso.split('-').collect();
+    match p[..] {
+        [a, m, j] => format!("{j}/{m}/{a}"),
+        _ => iso,
+    }
+}
+
+/// Le jour tapé dans une case de la facturation, quelle que soit sa forme.
+pub fn lire_jour(v: &str) -> Option<i64> {
+    cleis_core::import_csv::parse_date(v.trim())
+        .as_deref()
+        .and_then(cleis_core::entry::iso_days)
+}
+
 /// A box without its frame (a quote's line, a table's cell).
 pub fn bare_box(
     s: &Session,
@@ -772,6 +824,14 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
     b::save(s, st, tr("Billing settings"))
 }
 
+/// Un montant tapé ; vide : zéro. Illisible, il est refusé, jamais compté pour zéro.
+fn montant(v: &str) -> Result<i64, String> {
+    if v.trim().is_empty() {
+        return Ok(0);
+    }
+    b::parse_cents(v).ok_or_else(|| format!("Montant illisible : {v}"))
+}
+
 /// The lines of a document changed by a box.
 fn commit_line(l: &mut Line, f: &str, v: &str) -> Result<(), String> {
     let v = v.trim();
@@ -779,7 +839,7 @@ fn commit_line(l: &mut Line, f: &str, v: &str) -> Result<(), String> {
         "desc" => l.description = v.to_owned(),
         "texte" => l.texte = v.to_owned(),
         "qty" => l.qty = b::parse_qty(v).ok_or_else(|| tr("Not a number").to_owned())?,
-        "price" => l.price = b::parse_cents(v).unwrap_or(0),
+        "price" => l.price = montant(v)?,
         "discount" => {
             l.discount = if v.is_empty() || v == "—" {
                 0
@@ -826,7 +886,9 @@ fn commit_quote(
                     .trim_end_matches('%')
                     .trim()
                     .parse()
-                    .map_err(|_| tr("Not a number").to_owned())?
+                    .ok()
+                    .filter(|d| *d <= 100)
+                    .ok_or_else(|| tr("Not a number").to_owned())?
             }
             "payment" => q.payment = v.trim().to_owned(),
             "po" => q.client.purchase_order = v.trim().to_owned(),
@@ -903,23 +965,10 @@ fn commit_purchase(s: &mut Session, id: &str, f: &str, v: &str) -> Result<(), St
     match f {
         "supplier" => p.supplier_name = v.to_owned(),
         "number" => p.number = v.to_owned(),
-        "excl" => p.excl = b::parse_cents(v).unwrap_or(0),
-        "vat" => p.vat = b::parse_cents(v).unwrap_or(0),
+        "excl" => p.excl = montant(v)?,
+        "vat" => p.vat = montant(v)?,
         "desc" => p.description = v.to_owned(),
-        "date" => {
-            p.date = cleis_core::entry::iso_days(v)
-                .or_else(|| {
-                    // 12/01/2027
-                    let n: Vec<u32> = v
-                        .split(['/', '.', '-'])
-                        .filter_map(|x| x.trim().parse().ok())
-                        .collect();
-                    (n.len() == 3)
-                        .then(|| cleis_core::work::days_from_ymd(i64::from(n[2]), n[1], n[0]))
-                        .flatten()
-                })
-                .ok_or_else(|| tr("Not a date").to_owned())?
-        }
+        "date" => p.date = lire_jour(v).ok_or_else(|| tr("Not a date").to_owned())?,
         _ => {}
     }
     let what = p.supplier_name.clone();
@@ -1239,8 +1288,8 @@ pub fn over_chip(t: &Tokens, minutes: i64, mad: i64) -> Div {
 }
 
 /// The tone of an invoice's state (70d).
-pub fn state_chip(t: &Tokens, inv: &Invoice, today: i64) -> Div {
-    if let Some(d) = inv.late(today) {
+pub fn state_chip(t: &Tokens, inv: &Invoice, avoirs: &Avoirs, today: i64) -> Div {
+    if let Some(d) = avoirs.retard(inv, today) {
         return chip(
             t,
             Tone::Warn,
@@ -1258,6 +1307,8 @@ pub fn state_chip(t: &Tokens, inv: &Invoice, today: i64) -> Div {
     };
     let label = if inv.is_credit() && inv.issued() {
         tr("Credit note").to_owned()
+    } else if avoirs.annulee(inv) {
+        "Annulée par avoir".to_owned()
     } else {
         tr(inv.state().label()).to_owned()
     };
@@ -2724,6 +2775,7 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
     };
     let mut list = div().flex().flex_col().child(head_row(t, &cols, names));
     let all_inv = b::invoices(s);
+    let avoirs = b::avoirs(s);
     let all_pu = b::purchases(s);
     let r = b::rates(s);
     let mut n = 0;
@@ -2763,13 +2815,13 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
             let np = projects.iter().filter(|p| p.client == Some(id)).count();
             let inv: i64 = all_inv
                 .iter()
-                .filter(|i| i.counts() && i.client.contact == Some(id.r()))
+                .filter(|i| avoirs.compte(i) && i.client.contact == Some(id.r()))
                 .map(|i| i.totals().excl)
                 .sum();
             let due: i64 = all_inv
                 .iter()
                 .filter(|i| i.client.contact == Some(id.r()))
-                .map(|i| i.to_collect())
+                .map(|i| avoirs.reste(i))
                 .sum();
             row = row
                 .child(cell(cols[2], np.to_string()))
@@ -2893,14 +2945,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                     .child(field(
                         t,
                         "Date",
-                        field_box(
-                            s,
-                            "dlg.date",
-                            &cleis_core::work::iso(super::commun::today()),
-                            "YYYY-MM-DD",
-                            t,
-                            false,
-                        ),
+                        date_box(s, "dlg.date", super::commun::today(), t, cx),
                     ))
                     .child(field(
                         t,
@@ -3106,11 +3151,13 @@ impl SocleApp {
         let r: Result<(), String> = match d {
             Dialog::Payment(id) => {
                 let amount = b::parse_cents(&text("dlg.amount", s, cx));
-                let day = cleis_core::entry::iso_days(text("dlg.date", s, cx).trim())
-                    .unwrap_or(super::commun::today());
+                let day = lire_jour(&text("dlg.date", s, cx));
                 let note = text("dlg.note", s, cx);
-                match amount {
-                    Some(a) if a > 0 => super::bill_docs::record_payment(s, id, a, day, note),
+                match (amount, day) {
+                    (Some(a), Some(day)) if a > 0 => {
+                        super::bill_docs::record_payment(s, id, a, day, note)
+                    }
+                    (_, None) => Err(tr("Not a date").to_owned()),
                     _ => Err(tr("Not an amount").to_owned()),
                 }
             }

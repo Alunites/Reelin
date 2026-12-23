@@ -488,9 +488,9 @@ fn factures(r: &mut String) {
                     f.issued(),
                     f.counts(),
                     f.paid(),
-                    f.to_collect(),
-                    f.late(f.due - 1),
-                    f.late(f.due + 10)
+                    Avoirs::de([&f]).reste(&f),
+                    Avoirs::de([&f]).retard(&f, f.due - 1),
+                    Avoirs::de([&f]).retard(&f, f.due + 10)
                 )
                 .unwrap();
             }

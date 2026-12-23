@@ -7,7 +7,7 @@
 //!   mois après leur date (jamais avant ce mois-ci).
 
 use crate::Base;
-use crate::facturation::{Figures, Invoice, Purchase, Quote};
+use crate::facturation::{Avoirs, Figures, Invoice, Purchase, Quote};
 use crate::ids::PageId;
 use crate::jours::{days, ymd};
 use std::collections::BTreeMap;
@@ -164,15 +164,13 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             *par_marque.entry(m).or_default() += v;
         }
     };
+    let avoirs = Avoirs::de(e.factures.iter().copied());
     for i in e.factures.iter().copied() {
-        if !i.counts() {
+        if !avoirs.compte(i) {
             continue;
         }
-        let v = if i.is_credit() {
-            -i.totals().excl
-        } else {
-            i.totals().excl
-        };
+        // Les lignes d'un avoir sont déjà négatives (`credit_lines`).
+        let v = i.totals().excl;
         if let Some(m) = ex.mois_de(i.date) {
             c.facture[m] += v;
             ajouter_marque(i.project, m, v);
@@ -180,9 +178,9 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
         if let Some(m) = n1.mois_de(i.date) {
             c.facture_n1[m] += v;
         }
-        let du = i.to_collect();
+        let du = avoirs.reste(i);
         c.a_encaisser += du;
-        if i.late(aujourdhui).is_some() {
+        if avoirs.retard(i, aujourdhui).is_some() {
             c.en_retard += du;
         }
     }
@@ -307,7 +305,7 @@ mod tests {
             project: Some(page(1)),
             date: jour,
             due: jour + 30,
-            lines: vec![ligne(ht)],
+            lines: vec![ligne(if avoir { -ht } else { ht })],
             steps: vec![Step {
                 state: InvoiceState::Issued,
                 ..Default::default()

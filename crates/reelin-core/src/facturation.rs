@@ -645,8 +645,7 @@ impl Line {
         // 19/12/2026 : arrondi au plus proche aussi pour une ligne négative (« + 500 » puis la
         // division vers zéro donnait un centime de moins : − 280,00 comptait − 279,99).
         let gross = arrondi(self.price as i128 * self.qty as i128, 1000) as i128;
-        let net = gross * (10_000 - self.discount.min(10_000) as i128) / 10_000;
-        net as i64
+        arrondi(gross * (10_000 - self.discount.min(10_000) as i128), 10_000)
     }
     /// Days this line sells (an hour line counts its share of a day).
     pub fn minutes(&self, minutes_a_day: i64) -> i64 {
@@ -701,7 +700,8 @@ pub fn totals_remise(lines: &[Line], remise: u32) -> Totals {
             (
                 r,
                 base,
-                (base as i128 * r as i128 + 5_000).div_euclid(10_000) as i64,
+                // Symétrique : la TVA d'un avoir annule exactement celle de sa facture.
+                arrondi(base as i128 * r as i128, 10_000),
             )
         })
         .collect();
@@ -943,16 +943,56 @@ impl Invoice {
     pub fn counts(&self) -> bool {
         self.issued() && self.state() != InvoiceState::Rejected
     }
-    /// What is still to be paid (0 for a credit note, a draft, a rejected invoice).
-    pub fn to_collect(&self) -> i64 {
-        if !self.counts() || self.is_credit() || self.state() == InvoiceState::Cashed {
+}
+
+/// Ce que les avoirs changent aux factures : le reste à payer d'une facture baisse de ses avoirs,
+/// et l'avoir d'une facture rejetée ne se retranche pas une seconde fois (la rejetée ne compte
+/// déjà plus). À construire avec **toutes** les factures, puis à interroger une par une.
+#[derive(Clone, Debug, Default)]
+pub struct Avoirs {
+    /// Facture → total TTC de ses avoirs émis (montant positif).
+    credites: BTreeMap<DocId, i64>,
+    rejetees: std::collections::BTreeSet<DocId>,
+}
+
+impl Avoirs {
+    pub fn de<'a>(factures: impl IntoIterator<Item = &'a Invoice>) -> Avoirs {
+        let mut a = Avoirs::default();
+        for i in factures {
+            match i.kind {
+                InvoiceKind::Credit(de) if i.counts() => {
+                    *a.credites.entry(de).or_default() -= i.totals().incl;
+                }
+                _ if i.state() == InvoiceState::Rejected => {
+                    a.rejetees.insert(i.id);
+                }
+                _ => {}
+            }
+        }
+        a
+    }
+    /// La pièce compte dans le chiffre d'affaires.
+    pub fn compte(&self, i: &Invoice) -> bool {
+        i.counts() && !matches!(i.kind, InvoiceKind::Credit(de) if self.rejetees.contains(&de))
+    }
+    /// Ce qui reste à payer (0 pour un avoir, un brouillon, une facture rejetée ou encaissée).
+    pub fn reste(&self, i: &Invoice) -> i64 {
+        if !i.counts() || i.is_credit() || i.state() == InvoiceState::Cashed {
             return 0;
         }
-        (self.totals().incl - self.paid()).max(0)
+        (i.totals().incl - self.credite(i) - i.paid()).max(0)
     }
-    /// Days late (`today` after the due date, not paid), else `None`.
-    pub fn late(&self, today: i64) -> Option<i64> {
-        (self.to_collect() > 0 && today > self.due).then(|| today - self.due)
+    /// Jours de retard (échéance passée, pas entièrement payée).
+    pub fn retard(&self, i: &Invoice, aujourdhui: i64) -> Option<i64> {
+        (aujourdhui > i.due && self.reste(i) > 0).then(|| aujourdhui - i.due)
+    }
+    /// Le total TTC de ses avoirs.
+    pub fn credite(&self, i: &Invoice) -> i64 {
+        self.credites.get(&i.id).copied().unwrap_or(0)
+    }
+    /// Entièrement annulée par ses avoirs.
+    pub fn annulee(&self, i: &Invoice) -> bool {
+        self.credite(i) > 0 && self.credite(i) >= i.totals().incl
     }
 }
 
@@ -1226,13 +1266,14 @@ pub fn figures(i: &Inputs) -> Figures {
         f.quote_status = Some(q.status);
         f.quoted = q.totals().excl;
     }
-    for inv in i.invoices.iter().filter(|v| v.counts()) {
+    let avoirs = Avoirs::de(i.invoices.iter().copied());
+    for inv in i.invoices.iter().filter(|v| avoirs.compte(v)) {
         let t = inv.totals();
         f.invoiced += t.excl;
         if inv.state() == InvoiceState::Cashed {
             f.cashed += t.excl;
         }
-        if inv.late(i.today).is_some() {
+        if avoirs.retard(inv, i.today).is_some() {
             f.overdue = true;
         }
     }
@@ -1369,7 +1410,7 @@ pub fn deposit_lines(q: &Quote, pct: u32, label: &str) -> Vec<Line> {
             description: label.to_owned(),
             unit: Unit::Flat,
             qty: 1000,
-            price: (*base as i128 * pct as i128 / 100) as i64,
+            price: arrondi(*base as i128 * pct as i128, 100),
             discount: 0,
             vat: *rate,
             ..Default::default()
@@ -1381,7 +1422,25 @@ pub fn deposit_lines(q: &Quote, pct: u32, label: &str) -> Vec<Line> {
 /// The balance of a quote: its lines, less what was already invoiced on it (one line per rate).
 /// Reelin (19/12/2026) : sans les sections en option ; les remises des sections et la remise
 /// commerciale du devis deviennent des lignes (`effectives`), nommées « Remise commerciale ».
+/// Les avoirs émis rendent ce qu'ils annulent : un acompte annulé est de nouveau à facturer.
 pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> {
+    let avoirs = Avoirs::de(invoiced.iter().copied());
+    let mut deja: BTreeMap<u32, i64> = BTreeMap::new();
+    for inv in invoiced.iter().filter(|v| avoirs.compte(v)) {
+        for (r, base, _) in inv.totals().vat {
+            *deja.entry(r).or_default() += base;
+        }
+    }
+    solde(q, deja, less)
+}
+
+/// Le solde d'un devis dont l'acompte (`acompte`, ses lignes) vient d'être préparé avec lui.
+pub fn balance_after(q: &Quote, acompte: &[Line], less: &str) -> Vec<Line> {
+    let deja = totals(acompte).vat.into_iter().map(|(r, b, _)| (r, b));
+    solde(q, deja.collect(), less)
+}
+
+fn solde(q: &Quote, deja: BTreeMap<u32, i64>, less: &str) -> Vec<Line> {
     let libelle = if q.remise > 0 {
         format!("Remise commerciale {}", pct_fr(q.remise))
     } else {
@@ -1394,13 +1453,7 @@ pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> 
             l
         })
         .collect();
-    let mut by_rate: BTreeMap<u32, i64> = BTreeMap::new();
-    for inv in invoiced.iter().filter(|v| v.counts() && !v.is_credit()) {
-        for (r, base, _) in inv.totals().vat {
-            *by_rate.entry(r).or_default() += base;
-        }
-    }
-    for (rate, base) in by_rate {
+    for (rate, base) in deja {
         if base > 0 {
             out.push(Line {
                 id: uid(),
@@ -1530,6 +1583,16 @@ fn amount(c: i64) -> String {
     format!("{sign}{}.{:02}", c.abs() / 100, c.abs() % 100)
 }
 
+/// Un prix unitaire en millionièmes d'euro, deux décimales au moins : un prix remisé tronqué au
+/// centime ne redonnerait plus le montant de sa ligne.
+fn prix_unitaire(p: i128) -> String {
+    let mut s = format!("{}.{:06}", p / 1_000_000, p % 1_000_000);
+    while s.ends_with('0') && s.len() > s.find('.').unwrap_or(0) + 3 {
+        s.pop();
+    }
+    s
+}
+
 fn rate(bp: u32) -> String {
     format!("{}.{:02}", bp / 100, bp % 100)
 }
@@ -1627,7 +1690,7 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
         let net_price = if l.offert {
             0
         } else {
-            l.price as i128 * (10_000 - l.discount.min(10_000) as i128) / 10_000
+            l.price as i128 * (10_000 - l.discount.min(10_000) as i128)
         };
         // Un prix unitaire ne se met pas en négatif (EN 16931, BR-27) : une remise ou une
         // reprise passe par la quantité.
@@ -1647,7 +1710,7 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
         x.push_str(&format!(
             "<ram:IncludedSupplyChainTradeLineItem><ram:AssociatedDocumentLineDocument><ram:LineID>{n}</ram:LineID></ram:AssociatedDocumentLineDocument><ram:SpecifiedTradeProduct><ram:Name>{}</ram:Name></ram:SpecifiedTradeProduct><ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement><ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"{}\">{}{}.{:03}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery><ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>{cat}</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax><ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>\n",
             xml_escape(if l.description.is_empty() { "-" } else { &l.description }),
-            amount(net_price as i64),
+            prix_unitaire(net_price),
             match l.unit {
                 Unit::Day => "DAY",
                 Unit::Hour => "HUR",
@@ -2206,5 +2269,80 @@ mod tests_devis_editeur {
         let mut l = devis();
         assert_eq!(deplacer(&mut l, 3, 6), 3);
         assert_eq!(l, devis());
+    }
+
+    /// Audit du 24/12/2026 : remise et option au solde, acompte annulé, reste à payer.
+    #[test]
+    fn avoirs_et_solde_justes() {
+        let ligne = |prix: i64| Line {
+            kind: LineKind::Text,
+            unit: Unit::Flat,
+            qty: 1000,
+            price: prix,
+            vat: 2000,
+            ..Default::default()
+        };
+        let emise = |kind, lines| Invoice {
+            id: doc_id(),
+            kind,
+            lines,
+            steps: vec![Step {
+                state: InvoiceState::Issued,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        // 1 000 € remisés de 10 %, dernière section en option : acompte 270, solde 630.
+        let q = Quote {
+            lines: vec![
+                ligne(100_000),
+                Line {
+                    kind: LineKind::Section,
+                    option: true,
+                    ..Default::default()
+                },
+                ligne(50_000),
+            ],
+            remise: 1000,
+            ..Default::default()
+        };
+        let dl = deposit_lines(&q, 30, "Acompte");
+        assert_eq!(totals(&dl).excl, 27_000);
+        assert_eq!(totals(&balance_after(&q, &dl, "Moins")).excl, 63_000);
+        // L'acompte annulé par un avoir est de nouveau à facturer.
+        let acompte = emise(InvoiceKind::Deposit(30), dl);
+        let avoir = emise(InvoiceKind::Credit(acompte.id), credit_lines(&acompte));
+        assert_eq!(totals(&balance_lines(&q, &[&acompte], "M")).excl, 63_000);
+        assert_eq!(
+            totals(&balance_lines(&q, &[&acompte, &avoir], "M")).excl,
+            90_000
+        );
+        // Annulée : plus rien à encaisser, aucun retard. Un avoir partiel réduit le reste.
+        let a = Avoirs::de([&acompte, &avoir]);
+        assert_eq!((a.reste(&acompte), a.retard(&acompte, 99)), (0, None));
+        assert!(a.annulee(&acompte));
+        let geste = emise(InvoiceKind::Credit(acompte.id), vec![ligne(-7_000)]);
+        assert_eq!(Avoirs::de([&acompte, &geste]).reste(&acompte), 24_000);
+        // Rejetée et annulée : aucune des deux ne compte.
+        let mut rejetee = acompte.clone();
+        rejetee.steps.push(Step {
+            state: InvoiceState::Rejected,
+            ..Default::default()
+        });
+        let a = Avoirs::de([&rejetee, &avoir]);
+        assert!(!a.compte(&rejetee) && !a.compte(&avoir));
+        // Au demi-centime, l'avoir annule la TVA de sa facture.
+        let f = emise(
+            InvoiceKind::Full,
+            vec![Line {
+                vat: 1000,
+                ..ligne(10_005)
+            }],
+        );
+        let c = emise(InvoiceKind::Credit(f.id), credit_lines(&f));
+        assert_eq!(f.totals().incl, -c.totals().incl);
+        // Prix remisé du Factur-X : assez de décimales pour redonner la ligne.
+        assert_eq!(prix_unitaire(33 * 9_000), "0.297");
+        assert_eq!(prix_unitaire(65_000 * 10_000), "650.00");
     }
 }

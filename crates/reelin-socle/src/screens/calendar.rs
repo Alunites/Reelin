@@ -18,6 +18,8 @@ pub enum CalTarget {
     Birthday,
     /// A date column of the contacts.
     ContactCustom(ColumnId),
+    /// Une case de la facturation, par sa clé.
+    Facturation(String),
 }
 
 /// The calendar open below a date box, on the month shown.
@@ -59,10 +61,12 @@ fn read(text: &str) -> Option<NaiveDate> {
 
 /// The text of the box a calendar fills.
 fn text_of(s: &Session, target: &CalTarget, cx: &gpui_kit::App) -> String {
-    if let Some(i) = contact_input(s, target) {
-        return i.read(cx).value().to_string();
+    if let CalTarget::Facturation(k) = target {
+        return s.billing.ui.text(k, cx);
     }
-    String::new()
+    contact_input(s, target)
+        .map(|i| i.read(cx).value().to_string())
+        .unwrap_or_default()
 }
 
 /// The box of a contact date.
@@ -81,6 +85,7 @@ fn contact_input(
             .iter()
             .find(|(c, _)| &c.id == id)
             .map(|(_, i)| i.clone()),
+        CalTarget::Facturation(_) => None,
     }
 }
 
@@ -116,49 +121,43 @@ pub fn open_button(
         .into_any_element()
 }
 
-/// The calendar (put in `deferred` under its box).
-pub fn render(
-    s: &Session,
-    cal: &Calendar,
+/// Un mois : ses flèches, ses jours. Commun à la facturation, aux contacts et à la prospection
+/// (24/12/2026) ; `marque` dit quels jours sont choisis.
+pub fn mois<V: 'static>(
+    (annee, numero): (i32, u32),
+    marque: impl Fn(NaiveDate) -> bool,
     t: &Tokens,
-    cx: &mut Context<SocleApp>,
-) -> gpui_kit::Stateful<Div> {
-    let text = text_of(s, &cal.target, cx);
-    let birthday = cal.target == CalTarget::Birthday;
-    let born = birthday.then(|| read_birthday(&text)).flatten();
-    let chosen = read(&text);
+    avancer: fn(&mut V, i32, &mut Context<V>),
+    prendre: fn(&mut V, NaiveDate, &mut Window, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> Div {
     let now = today();
-    let first = NaiveDate::from_ymd_opt(cal.year, cal.month, 1).unwrap_or(now);
-    let next = first + Months::new(1);
-    let days = (next - first).num_days() as u32;
-    let lead = first.weekday().num_days_from_monday();
-    let nav =
-        |id: &'static str, label: &'static str, rot: f32, step: i32, cx: &mut Context<SocleApp>| {
-            div()
-                .id(id)
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(RADIUS_SM)
-                .cursor_pointer()
-                .hover(|d| d.bg(t.surface_hover))
-                .child(
-                    gpui_kit::svg()
-                        .path("icons/chevron.svg")
-                        .size(px(14.))
-                        .text_color(t.text_muted)
-                        .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
-                            rot,
-                        ))),
-                )
-                .tooltip(tip(tr(label)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.calendar_step(step, cx)
-                }))
-                .test_support()
-        };
+    let first = NaiveDate::from_ymd_opt(annee, numero, 1).unwrap_or(now);
+    let days = ((first + Months::new(1)) - first).num_days() as u32;
+    let nav = |id: &'static str, label: &'static str, rot: f32, step: i32, cx: &mut Context<V>| {
+        div()
+            .id(id)
+            .size(px(24.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(RADIUS_SM)
+            .cursor_pointer()
+            .hover(|d| d.bg(t.surface_hover))
+            .child(
+                gpui_kit::svg()
+                    .path("icons/chevron.svg")
+                    .size(px(14.))
+                    .text_color(t.text_muted)
+                    .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(rot))),
+            )
+            .tooltip(tip(tr(label)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                avancer(this, step, cx)
+            }))
+            .test_support()
+    };
     let mut grid = div().flex().flex_wrap().w(px(CELL * 7.));
     for d in DAYS {
         grid = grid.child(
@@ -173,20 +172,12 @@ pub fn render(
                 .child(tr(d)),
         );
     }
-    for _ in 0..lead {
+    for _ in 0..first.weekday().num_days_from_monday() {
         grid = grid.child(div().w(px(CELL)).h(px(30.)));
     }
     for n in 1..=days {
         let date = first.with_day(n).unwrap_or(first);
-        // A birthday without its year is marked in every year shown.
-        let on = match born {
-            Some(b) => {
-                date.month() == u32::from(b.month)
-                    && date.day() == u32::from(b.day)
-                    && b.year.is_none_or(|y| y == date.year())
-            }
-            None => chosen == Some(date),
-        };
+        let on = marque(date);
         let is_today = date == now;
         grid = grid.child(
             div()
@@ -218,12 +209,83 @@ pub fn render(
                         .child(n.to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.pick_date(Some(date), window, cx)
+                            prendre(this, date, window, cx)
                         }))
                         .test_support(),
                 ),
         );
     }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(nav(
+                    "cal-prev",
+                    "Previous month",
+                    std::f32::consts::FRAC_PI_2,
+                    -1,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_center()
+                        .font_weight(W_MEDIUM)
+                        .child(format!(
+                            "{} {annee}",
+                            tr(MONTHS[numero.clamp(1, 12) as usize - 1])
+                        )),
+                )
+                .child(nav(
+                    "cal-next",
+                    "Next month",
+                    -std::f32::consts::FRAC_PI_2,
+                    1,
+                    cx,
+                )),
+        )
+        .child(grid)
+}
+
+/// Le mois `pas` mois plus loin.
+pub fn decaler((annee, mois): (i32, u32), pas: i32) -> (i32, u32) {
+    let m = annee * 12 + mois as i32 - 1 + pas;
+    (m.div_euclid(12), m.rem_euclid(12) as u32 + 1)
+}
+
+/// The calendar (put in `deferred` under its box).
+pub fn render(
+    s: &Session,
+    cal: &Calendar,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> gpui_kit::Stateful<Div> {
+    let text = text_of(s, &cal.target, cx);
+    let birthday = cal.target == CalTarget::Birthday;
+    let facture = matches!(cal.target, CalTarget::Facturation(_));
+    let born = birthday.then(|| read_birthday(&text)).flatten();
+    let chosen = read(&text);
+    let now = today();
+    let month = mois(
+        (cal.year, cal.month),
+        // A birthday without its year is marked in every year shown.
+        |date| match born {
+            Some(b) => {
+                date.month() == u32::from(b.month)
+                    && date.day() == u32::from(b.day)
+                    && b.year.is_none_or(|y| y == date.year())
+            }
+            None => chosen == Some(date),
+        },
+        t,
+        SocleApp::calendar_step,
+        |this, date, window, cx| this.pick_date(Some(date), window, cx),
+        cx,
+    );
     let foot = |id: &'static str,
                 label: &'static str,
                 hint: &'static str,
@@ -243,37 +305,7 @@ pub fn render(
         .w(px(WIDTH))
         .p(px(8.))
         .gap(px(4.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .child(nav(
-                    "cal-prev",
-                    "Previous month",
-                    std::f32::consts::FRAC_PI_2,
-                    -1,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_center()
-                        .font_weight(W_MEDIUM)
-                        .child(format!(
-                            "{} {}",
-                            tr(MONTHS[cal.month as usize - 1]),
-                            cal.year
-                        )),
-                )
-                .child(nav(
-                    "cal-next",
-                    "Next month",
-                    -std::f32::consts::FRAC_PI_2,
-                    1,
-                    cx,
-                )),
-        )
-        .child(grid)
+        .child(month)
         .child(
             div()
                 .pt(px(4.))
@@ -283,7 +315,7 @@ pub fn render(
                 .items_center()
                 .gap(px(4.))
                 // 07/12/2026: no +1 month / +1 year in the Event / Task form.
-                .when(!birthday, |d| {
+                .when(!birthday && !facture, |d| {
                     d.child(foot(
                         "cal-month",
                         "+1 month",
@@ -312,8 +344,13 @@ pub fn render(
                             .test_support(),
                     )
                 })
+                .when(facture, |d| {
+                    d.child(foot("cal-today", "Today", "", Some(now), cx))
+                })
                 .child(div().flex_1())
-                .child(foot("cal-clear", "Clear", "", None, cx)),
+                .when(!facture, |d| {
+                    d.child(foot("cal-clear", "Clear", "", None, cx))
+                }),
         )
         .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
             cx.stop_propagation()
@@ -362,9 +399,7 @@ impl SocleApp {
         let Some(c) = self.session().and_then(|s| s.calendar.as_mut()) else {
             return;
         };
-        let m = c.year * 12 + c.month as i32 - 1 + step;
-        c.year = m.div_euclid(12);
-        c.month = m.rem_euclid(12) as u32 + 1;
+        (c.year, c.month) = decaler((c.year, c.month), step);
         cx.notify();
     }
 
@@ -393,6 +428,18 @@ impl SocleApp {
     fn write_date(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let Some(cal) = s.calendar.take() else { return };
+        if let CalTarget::Facturation(k) = &cal.target {
+            let fr = read(&text)
+                .map(|d| d.format("%d/%m/%Y").to_string())
+                .unwrap_or_default();
+            if let Some(b) = s.billing.ui.boxes.map.get(k) {
+                let i = b.input.clone();
+                i.update(cx, |st, cx| st.set_value(fr.clone(), window, cx));
+                self.bill_commit(k, fr, window, cx);
+            }
+            cx.notify();
+            return;
+        }
         if let Some(i) = contact_input(s, &cal.target) {
             i.update(cx, |st, cx| st.set_value(text, window, cx));
             match cal.target {
@@ -400,6 +447,7 @@ impl SocleApp {
                     self.commit_contact_field(cleis_core::contact_edit::Field::Birthday, cx)
                 }
                 CalTarget::ContactCustom(id) => self.commit_contact_custom(&id, cx),
+                CalTarget::Facturation(_) => {}
             }
             cx.notify();
             return;

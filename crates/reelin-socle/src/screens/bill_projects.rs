@@ -1519,6 +1519,7 @@ fn overview(
         });
     // Invoicing.
     let mut inv_card = card(t).child(card_head("pj-inv", t, "receipt", "Invoicing", None));
+    let avoirs = b::avoirs(s);
     let invs: Vec<&Invoice> = b::invoices(s)
         .into_iter()
         .filter(|i| i.project == Some(page.r()))
@@ -1534,7 +1535,7 @@ fn overview(
                 .items_center()
                 .gap(px(8.))
                 .cursor_pointer()
-                .child(state_chip(t, i, today))
+                .child(state_chip(t, i, &avoirs, today))
                 .child(
                     div()
                         .flex_1()
@@ -1563,7 +1564,7 @@ fn overview(
         let left = q.totals().incl
             - invs
                 .iter()
-                .filter(|i| i.counts() && !i.is_credit())
+                .filter(|i| avoirs.compte(i))
                 .map(|i| i.totals().incl)
                 .sum::<i64>();
         if left > 0 && !invs.iter().any(|i| matches!(i.kind, InvoiceKind::Balance)) {
@@ -1586,7 +1587,7 @@ fn overview(
     let quoted_incl = quote.map(|q| q.totals().incl).unwrap_or(0);
     let invoiced_incl: i64 = invs
         .iter()
-        .filter(|i| i.counts())
+        .filter(|i| avoirs.compte(i))
         .map(|i| i.totals().incl)
         .sum();
     let paid: i64 = invs.iter().map(|i| i.paid()).sum();
@@ -2295,6 +2296,7 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
 }
 
 fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
+    let avoirs = b::avoirs(s);
     let cur = b::settings(s).currency;
     let today = super::commun::today();
     let cols = [col(140.), FILL, col(100.), num(120.), col(140.)];
@@ -2328,7 +2330,7 @@ fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                     div().text_color(t.text_muted).child(b::short_day(i.date)),
                 ))
                 .child(cell(cols[3], b::whole(i.totals().incl, &cur)))
-                .child(cell(cols[4], state_chip(t, i, today)))
+                .child(cell(cols[4], state_chip(t, i, &avoirs, today)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(s) = this.session() {
                         s.billing.ui.invoice = Some(id);

@@ -345,6 +345,10 @@ pub fn quotes(s: &Session) -> Vec<&Quote> {
 pub fn invoices(s: &Session) -> Vec<&Invoice> {
     in_space::<Invoice>(s, space(s)).collect()
 }
+/// Ce que les avoirs changent aux factures (reste à payer, retards).
+pub fn avoirs(s: &Session) -> Avoirs {
+    Avoirs::de(invoices(s))
+}
 pub fn purchases(s: &Session) -> Vec<&Purchase> {
     in_space::<Purchase>(s, space(s)).collect()
 }

@@ -556,13 +556,17 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<SocleA
             .into_iter()
             .filter(|i| i.client.contact == Some(id.r()))
             .collect();
+        let avoirs = b::avoirs(s);
         let invoiced: i64 = inv
             .iter()
-            .filter(|i| i.counts())
+            .filter(|i| avoirs.compte(i))
             .map(|i| i.totals().excl)
             .sum();
         let today = super::commun::today();
-        let late = inv.iter().filter(|i| i.late(today).is_some()).count();
+        let late = inv
+            .iter()
+            .filter(|i| avoirs.retard(i, today).is_some())
+            .count();
         let bought: i64 = b::purchases(s)
             .iter()
             .filter(|p| p.supplier == Some(id.r()) && p.counts())

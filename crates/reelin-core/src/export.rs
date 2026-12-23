@@ -4,8 +4,8 @@
 
 use crate::Base;
 use crate::facturation::{
-    DocId, Figures, Invoice, InvoiceKind, InvoiceState, ProjectStatus, Purchase, PurchaseStatus,
-    Quote, QuoteStatus,
+    Avoirs, DocId, Figures, Invoice, InvoiceKind, InvoiceState, ProjectStatus, Purchase,
+    PurchaseStatus, Quote, QuoteStatus,
 };
 use crate::ids::PageId;
 use crate::model::Fiche;
@@ -484,14 +484,13 @@ pub fn tableau(m: &Modele, d: &Donnees) -> Tableau {
             }
         }
         Contenu::Factures => {
+            let avoirs = Avoirs::de(d.factures.iter().copied());
             for i in &d.factures {
                 let etat = etat_facture(i.state());
                 if !garde(etat, i.project, Some(i.date)) {
                     continue;
                 }
                 let tot = i.totals();
-                // Un avoir se retranche.
-                let s = if i.is_credit() { -1 } else { 1 };
                 ligne(&|c| match c {
                     "numero" => Cellule::texte(&i.number),
                     "type" => Cellule::texte(match i.kind {
@@ -509,11 +508,11 @@ pub fn tableau(m: &Modele, d: &Donnees) -> Tableau {
                     "dossier" => numero(i.project),
                     "marque" => marque(i.project),
                     "etat" => Cellule::texte(etat),
-                    "ht" => Cellule::Montant(s * tot.excl),
-                    "tva" => Cellule::Montant(s * tot.vat_total()),
-                    "ttc" => Cellule::Montant(s * tot.incl),
+                    "ht" => Cellule::Montant(tot.excl),
+                    "tva" => Cellule::Montant(tot.vat_total()),
+                    "ttc" => Cellule::Montant(tot.incl),
                     "paye" => Cellule::Montant(i.paid()),
-                    "reste" => Cellule::Montant(i.to_collect()),
+                    "reste" => Cellule::Montant(avoirs.reste(i)),
                     "paye_le" => Cellule::date(i.payments.iter().map(|p| p.day).max()),
                     _ => Cellule::Vide,
                 });
@@ -660,6 +659,10 @@ mod tests {
             InvoiceKind::Credit(a.id),
             InvoiceState::Issued,
         );
+        let b = Invoice {
+            lines: crate::facturation::credit_lines(&a),
+            ..b
+        };
         let c = facture(
             "F-3",
             days(2026, 12, 1),
