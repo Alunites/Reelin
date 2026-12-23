@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -19,8 +22,8 @@ jobs:
   coeur:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
@@ -31,3 +34,13 @@ jobs:
       - run: |
           cargo clippy -p reelin-core -p reelin-docs --all-targets
           cargo test -p reelin-core -p reelin-docs
+
+  # Failles connues des dépendances (base RustSec).
+  dependances:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit

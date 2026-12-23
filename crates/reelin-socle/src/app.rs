@@ -742,6 +742,7 @@ impl SocleApp {
             // Quittée hors connexion : rien n'est perdu.
             _subs: vec![cx.on_app_quit(|app, _| {
                 app.garder_attente();
+                crate::pieces::effacer();
                 async {}
             })],
             _activation: None,

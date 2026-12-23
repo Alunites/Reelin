@@ -1067,13 +1067,17 @@ impl SocleApp {
     pub fn bill_add_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         let mut last = None;
         for path in paths {
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let bytes = match crate::pieces::lire(&path) {
+                Ok(b) => b,
+                Err(e) => {
+                    self.toast(format!("{name} : {e}"), cx);
+                    continue;
+                }
+            };
             last = self.bill_add_file(name, bytes, cx).or(last);
         }
         if let Some(s) = self.session() {
@@ -1176,11 +1180,15 @@ impl SocleApp {
             self.toast(tr("The file has not arrived yet"), cx);
             return;
         }
-        let dir = std::env::temp_dir().join("cleis-billing");
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(crate::format::backup_name(&name));
-        if std::fs::write(&path, out).is_ok() && !self.no_shortcuts {
-            cx.open_with_system(&path);
+        // Un programme déguisé en justificatif ne se lance pas d'un clic : il s'enregistre.
+        if !crate::pieces::ouvrable(&name) {
+            self.bill_enregistrer_pdf(crate::pieces::nom_sur(&name), out, cx);
+            return;
+        }
+        match crate::pieces::poser(&id, &name, &out) {
+            Ok(path) if !self.no_shortcuts => cx.open_with_system(&path),
+            Ok(_) => {}
+            Err(e) => self.toast(crate::trf!("Not saved: {}", e), cx),
         }
     }
 

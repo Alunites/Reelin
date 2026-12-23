@@ -743,6 +743,24 @@ fn page(s: &str) -> String {
     if bon { s.to_owned() } else { String::new() }
 }
 
+/// L'adresse d'un profil LinkedIn, et pas une page qui en porte le nom.
+pub fn profil_linkedin(s: &str) -> bool {
+    let s = s.trim();
+    let r = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(s);
+    let Some((hote, chemin)) = r.split_once('/') else {
+        return false;
+    };
+    let hote = hote.to_ascii_lowercase();
+    (hote == "linkedin.com"
+        || hote
+            .strip_suffix(".linkedin.com")
+            .is_some_and(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')))
+        && chemin.starts_with("in/")
+}
+
 pub fn lire_societes(texte: &str) -> Result<Vec<SocieteTrouvee>, Refus> {
     let mut v: Vec<SocieteTrouvee> = champ_de(texte, "societes")?;
     v.retain(|s| !cle_societe(&s.nom).is_empty());
@@ -758,7 +776,7 @@ pub fn lire_contacts(texte: &str) -> Result<Vec<ContactTrouve>, Refus> {
     for c in &mut v {
         c.source = page(&c.source);
         c.linkedin = page(&c.linkedin);
-        if !c.linkedin.contains("linkedin.com/in/") {
+        if !profil_linkedin(&c.linkedin) {
             c.linkedin.clear();
         }
     }
@@ -1326,6 +1344,26 @@ mod tests {
             poste: "Directrice".into(),
             priorite: "A".into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn profils_linkedin_vrais() {
+        for ok in [
+            "https://www.linkedin.com/in/x",
+            "linkedin.com/in/x?y=1",
+            "https://fr.linkedin.com/in/x/",
+        ] {
+            assert!(profil_linkedin(ok), "{ok}");
+        }
+        for non in [
+            "https://pirate.test/?linkedin.com/in/x",
+            "https://linkedin.com.pirate.test/in/x",
+            "https://a@pirate.linkedin.com/in/x",
+            "https://linkedin.com/company/x",
+            "javascript:linkedin.com/in/x",
+        ] {
+            assert!(!profil_linkedin(non), "{non}");
         }
     }
 

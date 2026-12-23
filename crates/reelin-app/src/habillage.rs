@@ -177,7 +177,7 @@ impl ReelinApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let lu = std::fs::read(&path);
+            let lu = reelin_socle::pieces::lire(&path);
             this.update(cx, |this, cx| {
                 let octets = match lu {
                     Ok(o) => o,
@@ -307,7 +307,7 @@ impl ReelinApp {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            match std::fs::read(&chemin) {
+            match reelin_socle::pieces::lire(&chemin) {
                 Ok(o) => self.habillage_fichier(e, marque.as_deref(), &nom, &o, cx),
                 Err(err) => {
                     self.toast = Some(format!("Fichier illisible : {err}"));

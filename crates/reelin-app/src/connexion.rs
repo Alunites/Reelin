@@ -308,7 +308,6 @@ pub fn ouvrir_entreprise<V: 'static>(
         let mut app = SocleApp::new(path, forced, window, cx);
         app.embedded = true;
         app.nom_reel = true;
-        app.no_shortcuts = true;
         // Les mises à jour sont celles de Reelin.
         app.update.enabled = false;
         reelin_socle::i18n::set_language("fr");

@@ -102,21 +102,6 @@ fn temps_de(s: &Session, page: cleis_core::PageId) -> Vec<TempsExport> {
         .collect()
 }
 
-/// Un nom de fichier sans rien qui change de dossier.
-fn nom_sur(s: &str) -> String {
-    let s: String = s
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    s.trim().trim_start_matches('.').to_owned()
-}
-
 /// Le dossier des justificatifs, à côté du fichier exporté.
 fn a_cote(fichier: &Path) -> PathBuf {
     let nom = fichier
@@ -144,10 +129,12 @@ fn ecrire_justificatifs(
         std::fs::create_dir_all(dossier)?;
         let (y, m, d) = reelin_core::jours::ymd(p.date);
         let debut = format!("{y}-{m:02}-{d:02} {} {}", p.supplier_name, p.number);
-        let mut chemin = dossier.join(nom_sur(&format!("{debut} - {nom}")));
+        let mut chemin = dossier.join(reelin_socle::pieces::nom_sur(&format!("{debut} - {nom}")));
         let mut n = 2;
         while chemin.exists() {
-            chemin = dossier.join(nom_sur(&format!("{debut} ({n}) - {nom}")));
+            chemin = dossier.join(reelin_socle::pieces::nom_sur(&format!(
+                "{debut} ({n}) - {nom}"
+            )));
             n += 1;
         }
         std::fs::write(chemin, octets)?;
@@ -179,13 +166,16 @@ pub fn pluriel(n: usize) -> &'static str {
 /// Demande où enregistrer, puis exporte.
 pub fn choisir_et_exporter(app: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
     let m = app.exports.modele.clone();
+    if !app.peut_exporter(m.contenu.nom(), cx) {
+        return;
+    }
     let nom = if m.nom.is_empty() {
         m.contenu.nom()
     } else {
         &m.nom
     };
     let ext = if m.csv { "csv" } else { "xlsx" };
-    let defaut = nom_sur(&format!("{nom} {}.{ext}", app.aujourdhui));
+    let defaut = reelin_socle::pieces::nom_sur(&format!("{nom} {}.{ext}", app.aujourdhui));
     let rx = cx.prompt_for_new_path(&crate::export::telechargements(), Some(&defaut));
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(Some(chemin))) = rx.await {
@@ -208,7 +198,6 @@ mod tests {
 
     #[test]
     fn noms_de_fichiers() {
-        assert_eq!(nom_sur("../a/b:c.pdf"), "-a-b-c.pdf");
         assert_eq!(
             a_cote(Path::new("/tmp/Achats 2026.xlsx")),
             Path::new("/tmp/Achats 2026 - justificatifs")

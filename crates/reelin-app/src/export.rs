@@ -131,8 +131,26 @@ pub fn telechargements() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+impl ReelinApp {
+    /// Le droit d'exporter de l'organisation, demandé et noté ; le refus se dit.
+    pub fn peut_exporter(&mut self, quoi: &str, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.cleis.clone() else {
+            return false;
+        };
+        let r = c.update(cx, |c, cx| c.exporter(quoi.to_owned(), cx));
+        if let Err(e) = r {
+            self.toast = Some(e.into());
+            cx.notify();
+        }
+        r.is_ok()
+    }
+}
+
 /// Demande où enregistrer, puis exporte.
-pub fn choisir_et_exporter(cx: &mut Context<ReelinApp>) {
+pub fn choisir_et_exporter(app: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
+    if !app.peut_exporter("pistes", cx) {
+        return;
+    }
     let rx = cx.prompt_for_new_path(&telechargements(), Some("Pistes Reelin.xlsx"));
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(Some(chemin))) = rx.await {

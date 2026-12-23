@@ -241,14 +241,13 @@ impl SocleApp {
             self.toast(tr("Not available in this build"), cx);
             return;
         }
-        // D-250: everything Cleis can use, asked at once (Billing sends from this account,
-        // D-245); Google's server sign-in stays an identity only.
+        // Google's server sign-in stays an identity only.
         let scopes = if which == "google" {
-            "openid email profile".to_owned()
+            "openid email profile"
         } else {
-            c.all_scopes(false)
+            c.scopes()
         };
-        let pending = match cloud::prepare_scoped(c, &e, "", false, &scopes) {
+        let pending = match cloud::prepare_scoped(c, &e, scopes) {
             Ok(p) => p,
             Err(err) => {
                 self.toast(err, cx);

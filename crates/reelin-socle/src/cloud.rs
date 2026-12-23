@@ -40,50 +40,22 @@ impl Cloud {
         }
     }
 
-    /// Where the vault goes, as the person knows it.
-    pub fn storage(self) -> &'static str {
+    /// Son nom, dans les messages.
+    pub fn nom(self) -> &'static str {
         match self {
-            Cloud::Microsoft => "OneDrive",
-            Cloud::Google => "Google Drive",
+            Cloud::Microsoft => "Microsoft",
+            Cloud::Google => "Google",
         }
     }
 
-    pub fn icon(self) -> &'static str {
+    /// Ce que Reelin emploie, demandé en une fois : les contacts d'une boîte partagée et l'envoi
+    /// des devis et factures. Ni fichiers, ni agendas.
+    pub fn scopes(self) -> &'static str {
         match self {
-            Cloud::Microsoft => "window",
-            Cloud::Google => "globe",
-        }
-    }
-
-    /// D-250 (11/12/2026, demande de l'utilisateur): every sign-in asks at once for all that
-    /// Cleis can use (the vault's files, calendars, contacts, sending), so each use is switched
-    /// on or off in Settings › Accounts without signing in again. Renewals keep asking only for
-    /// what each use had (`scopes`, `outlook::SCOPES`, `mailbox::scopes_of`): an account signed
-    /// in before still renews. Google's picker (`custom`) wants `drive.file` alone.
-    pub fn all_scopes(self, custom: bool) -> String {
-        match (self, custom) {
-            (Cloud::Microsoft, _) => format!(
-                "{} Calendars.ReadWrite Calendars.ReadWrite.Shared Contacts.ReadWrite Contacts.ReadWrite.Shared Mail.Send Mail.Send.Shared",
-                self.scopes(custom)
-            ),
-            (Cloud::Google, false) => format!(
-                "{} https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/contacts",
-                self.scopes(false)
-            ),
-            (Cloud::Google, true) => self.scopes(true).to_owned(),
-        }
-    }
-
-    fn scopes(self, custom: bool) -> &'static str {
-        match (self, custom) {
-            (Cloud::Microsoft, false) => {
-                "openid profile email offline_access User.Read Files.ReadWrite.AppFolder"
+            Cloud::Microsoft => {
+                "openid profile email offline_access User.Read Contacts.ReadWrite Contacts.ReadWrite.Shared Mail.Send Mail.Send.Shared"
             }
-            (Cloud::Microsoft, true) => {
-                "openid profile email offline_access User.Read Files.ReadWrite"
-            }
-            (Cloud::Google, false) => "openid email https://www.googleapis.com/auth/drive.appdata",
-            (Cloud::Google, true) => "https://www.googleapis.com/auth/drive.file",
+            Cloud::Google => "openid email https://www.googleapis.com/auth/contacts",
         }
     }
 }
@@ -186,15 +158,8 @@ pub struct Pending {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// The same with the access asked given (D-163: Outlook's calendars, `Calendars.ReadWrite`,
-/// asked when the person connects them: Microsoft's consent is incremental).
-pub fn prepare_scoped(
-    cloud: Cloud,
-    e: &Endpoints,
-    hint: &str,
-    custom: bool,
-    scopes: &str,
-) -> Result<Pending, String> {
+/// La page de connexion du service, avec les accès demandés, et l'attente de sa réponse.
+pub fn prepare_scoped(cloud: Cloud, e: &Endpoints, scopes: &str) -> Result<Pending, String> {
     checked(&e.auth)?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -214,16 +179,6 @@ pub fn prepare_scoped(
         // A refresh token every time (Google gives one only when asked to consent).
         Cloud::Google => url.push_str("&access_type=offline&prompt=consent%20select_account"),
         Cloud::Microsoft => url.push_str("&prompt=select_account"),
-    }
-    // Google Picker for desktop apps: shown after the consent, folders only.
-    if cloud == Cloud::Google && custom {
-        url.push_str(&format!(
-            "&trigger_onepick=true&allow_folder_selection=true&mimetypes={}",
-            pct(FOLDER_MIME)
-        ));
-    }
-    if !hint.is_empty() {
-        url.push_str(&format!("&login_hint={}", pct(hint)));
     }
     Ok(Pending {
         url,
@@ -451,7 +406,7 @@ fn call(
         ("POST", Some(b)) => with_headers!(a.post(url)).send(b),
         _ => return Err("bad request".into()),
     };
-    let mut r = resp.map_err(|e| format!("{}: {e}", c.storage()))?;
+    let mut r = resp.map_err(|e| format!("{}: {e}", c.nom()))?;
     let status = r.status().as_u16();
     let bytes = r
         .body_mut()

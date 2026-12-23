@@ -124,7 +124,7 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     });
     on::<ExportLeads>(cx, &view, window, |app, _, cx| {
         if app.ouvert(Onglet::Prospection, cx) {
-            crate::export::choisir_et_exporter(cx)
+            crate::export::choisir_et_exporter(app, cx)
         }
     });
     on::<Undo>(cx, &view, window, |app, _, cx| app.annuler(false, cx));

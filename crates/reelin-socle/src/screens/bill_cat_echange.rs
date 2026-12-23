@@ -832,6 +832,10 @@ impl SocleApp {
             cleis_core::now(),
         );
         let nom = nom_fichier(s, format);
+        if let Err(e) = self.exporter("catalogue".into(), cx) {
+            self.toast(e, cx);
+            return;
+        }
         let dir = directories::UserDirs::new()
             .and_then(|u| u.download_dir().map(|d| d.to_path_buf()))
             .unwrap_or_else(std::env::temp_dir);

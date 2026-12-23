@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 
 pub const MS_SCOPES: &str = "openid profile email offline_access User.Read Contacts.ReadWrite";
 /// Mockup 73d: the work account's sign-in, with a shared mailbox's contacts and calendars.
-pub const MS_WORK_SCOPES: &str = "openid profile email offline_access User.Read Contacts.ReadWrite Contacts.ReadWrite.Shared Calendars.ReadWrite Calendars.ReadWrite.Shared";
+pub const MS_WORK_SCOPES: &str =
+    "openid profile email offline_access User.Read Contacts.ReadWrite Contacts.ReadWrite.Shared";
 
 /// The access a mailbox was signed in with: 73d's (a tenant read) or 69d's.
 pub fn scopes_of(m: &Mailbox) -> &'static str {
@@ -471,8 +472,7 @@ impl SocleApp {
             return;
         }
         // D-250: everything Cleis can use, asked at once.
-        let scopes = c.all_scopes(false);
-        let pending = match cloud::prepare_scoped(c, &e, "", false, &scopes) {
+        let pending = match cloud::prepare_scoped(c, &e, c.scopes()) {
             Ok(p) => p,
             Err(err) => {
                 self.toast(err, cx);

@@ -118,8 +118,20 @@ pub fn ecrire(e: &Echange, format: Format, chemin: &Path) -> anyhow::Result<usiz
     Ok(e.activites.len())
 }
 
-/// Un champ de CSV, entre guillemets quand il le faut.
+/// Un texte qu'un tableur prendrait pour une formule. Un nombre ou un téléphone n'en est pas une.
+fn formule(s: &str) -> bool {
+    s.starts_with(['=', '+', '-', '@', '\t', '\r'])
+        && (s.starts_with(['=', '@', '\t', '\r'])
+            || s.chars()
+                .any(|c| !(c.is_ascii_digit() || c.is_whitespace() || "+-.,()€%".contains(c))))
+}
+
+/// Un champ de CSV, entre guillemets quand il le faut. Une formule glissée dans un nom est
+/// désamorcée par une apostrophe, que `lire_csv` retire.
 pub fn champ_csv(s: &str) -> String {
+    if formule(s) {
+        return champ_csv(&format!("'{s}"));
+    }
     if s.contains([';', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
@@ -167,6 +179,11 @@ pub fn lire_csv(texte: &str) -> Vec<Vec<String>> {
     if !champ.is_empty() || !ligne.is_empty() {
         ligne.push(champ);
         lignes.push(ligne);
+    }
+    for c in lignes.iter_mut().flatten() {
+        if c.strip_prefix('\'').is_some_and(formule) {
+            c.remove(0);
+        }
     }
     lignes
 }
@@ -277,6 +294,19 @@ mod tests {
     use reelin_core::catalogue::{Catalogue, DossierCat};
     use reelin_core::catalogue_echange::{Choix, Sorte, planifier};
     use reelin_core::facturation::{Activity, Rates, Unit};
+
+    #[test]
+    fn formules_desamorcees() {
+        for f in ["=1+2", "@SUM(A1)", "-cmd|x", "+A1;B", "=HYPERLINK(\"x\")"] {
+            let c = champ_csv(f);
+            assert!(c.trim_start_matches('"').starts_with('\''), "{c}");
+            assert_eq!(lire_csv(&format!("{c};b\n"))[0][0], f);
+        }
+        for n in ["-12,50", "+33 6 00 00 00 00", "- 1 200 €", "l'été", "'70"] {
+            assert_eq!(champ_csv(n), n);
+            assert_eq!(lire_csv(&format!("{n};b\n"))[0][0], n);
+        }
+    }
 
     #[test]
     fn trois_formats_relus_sans_changement() {

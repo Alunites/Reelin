@@ -7,6 +7,7 @@ use std::path::Path;
 
 /// Toutes les feuilles d'un classeur (Excel, LibreOffice), ou la seule d'un CSV.
 pub fn lire_fichier(chemin: &Path) -> anyhow::Result<Vec<Feuille>> {
+    reelin_socle::pieces::verifier_taille(chemin).map_err(anyhow::Error::msg)?;
     let nom = chemin
         .file_stem()
         .map(|n| n.to_string_lossy().to_string())

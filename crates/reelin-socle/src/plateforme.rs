@@ -733,7 +733,7 @@ impl SocleApp {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             self.billing_do(cx, |s| {
-                let octets = std::fs::read(&path).map_err(|e| format!("{nom} : {e}"))?;
+                let octets = crate::pieces::lire(&path).map_err(|e| format!("{nom} : {e}"))?;
                 let lue = lire(&octets).map_err(|e| format!("{nom} : {e}"))?;
                 let r = recevoir(s, "", &nom, &octets, lue)?
                     .ok_or_else(|| format!("{nom} est déjà là"))?;

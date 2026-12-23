@@ -82,9 +82,8 @@ impl SocleApp {
         path: &std::path::Path,
         cx: &mut Context<Self>,
     ) {
-        let r = std::fs::read(path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| super::contacts::portrait_of(&b, PHOTO_SIDE));
+        let r =
+            crate::pieces::lire(path).and_then(|b| super::contacts::portrait_of(&b, PHOTO_SIDE));
         match r {
             Ok(url) => self.org_member(
                 cleis_core::org::MemberChange {

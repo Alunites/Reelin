@@ -545,7 +545,7 @@ pub fn lire(f: &Feuille, lecture: &Lecture) -> Vec<Ligne> {
                     Champ::Poste => l.poste = v,
                     Champ::Societe => l.societe = v,
                     Champ::Lien if v.contains('@') => l.email = v,
-                    Champ::Lien if v.contains("linkedin.com/") => l.linkedin = v,
+                    Champ::Lien if crate::ia::profil_linkedin(&v) => l.linkedin = v,
                     Champ::Lien => {}
                     Champ::Telephone => l.telephone = v,
                     Champ::Marque => l.marque = v,

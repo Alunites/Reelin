@@ -554,6 +554,12 @@ fn ias(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             });
         }
     }
+    if app.lieu == crate::entreprise::Lieu::Essai && app.ia_ui.is_some() {
+        s = s.child(bac_a_sable(
+            t,
+            "Ce coffre d'essai s'ouvre sans mot de passe. Employez une clé créée pour l'essai, avec une limite de dépense basse, puis supprimez-la.",
+        ));
+    }
     match &app.ia_ui {
         Some(ui) => s.child(formulaire(ui, t, cx)),
         None => s.child(
@@ -1038,4 +1044,16 @@ pub fn personnel(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
     }
     s = s.child(claude);
     s
+}
+
+/// Le bac à sable n'est pas protégé : dit là où une vraie donnée pourrait y entrer.
+pub fn bac_a_sable(t: &Tokens, texte: &'static str) -> Div {
+    div()
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(RADIUS_LG)
+        .bg(t.warning_bg)
+        .text_size(TEXT_SM)
+        .text_color(t.warning_text)
+        .child(texte)
 }

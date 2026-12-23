@@ -109,8 +109,14 @@ fn servir(
     let Ok(mut sortie) = flux.try_clone() else {
         return;
     };
+    // Qui ne se présente pas vite est raccroché.
+    let attente = std::time::Duration::from_secs(5);
+    let _ = flux.set_read_timeout(Some(attente));
     let mut entree = BufReader::new(flux);
     if lire_ligne(&mut entree).as_deref() != Some(jeton) {
+        return;
+    }
+    if entree.get_ref().set_read_timeout(None).is_err() {
         return;
     }
     while let Some(ligne) = lire_ligne(&mut entree) {
@@ -346,10 +352,13 @@ fn relayer(chemin: &Path, mut entree: impl BufRead, mut sortie: impl Write) {
             presentation = Some(ligne.clone());
             fil = None;
         }
-        // Reelin a redémarré, ou la liaison a sauté : une seule reprise. Rejouer un ajout est sans
+        // Reelin a redémarré, ou la liaison a sauté : deux reprises. Rejouer un ajout est sans
         // danger, un contact déjà connu est refusé.
         let mut r = None;
-        for _ in 0..2 {
+        for essai in 0..3 {
+            if essai > 0 && chemin.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             if fil.is_none() {
                 fil = Fil::ouvrir(chemin, presentation.as_deref().filter(|_| !bonjour));
             }

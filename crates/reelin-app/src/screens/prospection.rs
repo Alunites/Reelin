@@ -216,7 +216,7 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
             clic(
                 ui::icon_button("p-export", t, "download", false),
                 cx,
-                |_, _, cx| crate::export::choisir_et_exporter(cx),
+                |app, _, cx| crate::export::choisir_et_exporter(app, cx),
             )
             .tooltip(ui::tip("Exporter les pistes en Excel ou en CSV")),
         )
