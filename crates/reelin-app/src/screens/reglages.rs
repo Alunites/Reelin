@@ -20,6 +20,8 @@ pub const IA: &str = "IA et droits";
 pub const DROITS: &str = "Profils et droits";
 /// Toute l'entreprise dans un fichier protégé, et sa reprise.
 pub const SAUVEGARDE: &str = "Sauvegarde";
+/// Qui a changé quoi, quand, avant et après (S3).
+pub const JOURNAL: &str = "Journal des modifications";
 pub const PROFIL: &str = "Mon profil";
 pub const MARQUES: &str = "Marques";
 pub const HABILLAGE: &str = "Habillage des marques";
@@ -51,6 +53,8 @@ pub fn render(
         Some(super::reglages_ia::administration(app, t, cx).into_any_element())
     } else if page == DROITS {
         Some(super::profils::page(app, t, cx).into_any_element())
+    } else if page == JOURNAL {
+        Some(journal(app, t, cx).into_any_element())
     } else if page == SAUVEGARDE {
         Some(super::sauvegarde::page(app, t, window, cx).into_any_element())
     } else if page == AJOUTER {
@@ -571,6 +575,20 @@ fn carte_versions(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> D
                     ))
                 }),
         )
+}
+
+fn journal(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let page = div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(ui::page_heading(JOURNAL));
+    let admin = app.facturation_admin(cx);
+    let corps = match app.session(cx) {
+        Some(s) if admin => reelin_socle::screens::bill_journal::lignes(s, None, 200, t),
+        _ => kit::faint(t, "Réservé aux administrateurs de l'organisation."),
+    };
+    page.child(ui::section(t).child(corps))
 }
 
 /// Le prochain numéro de chaque série (D-58), et la mise en service (D-59).

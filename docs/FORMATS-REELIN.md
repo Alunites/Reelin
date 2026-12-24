@@ -35,6 +35,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.dossier` | `reelin_core::Dossier` | Reelin | Suivi commercial d'un dossier : numéro (clé partagée avec Cleis), étape, marque, probabilité |
 | `r.catalog` | `reelin_core::catalogue::Catalogue` | Facturation | Dossiers d'activités, codes, coûts, textes, marques, historique des prix |
 | `r.costs` | `reelin_core::couts::CoutInterne` | Administrateurs | Coût moyen d'une journée interne, et membres payés sur facture |
+| `r.journal` | `reelin_core::journal::Trace` | Facturation, ou l'espace de la fiche changée | Ce qui a changé sur une fiche : par qui, champs avant et après ; une trace par fiche, par personne et par heure |
 | `r.time` | `reelin_core::temps::TempsValide` | Facturation | Temps validé d'une personne sur un dossier : minutes par activité, minutes proposées par l'agenda, par qui et quand |
 | `r.export` | `reelin_core::export::Modele` | Reelin | Modèle d'export de la facturation : contenu, colonnes, états, marques, période, format |
 | `r.order` | `reelin_core::commandes::Commande` | Facturation | Commande fournisseur (BC-AAAA-NNNN), étapes, rapprochement |
@@ -60,6 +61,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **24/12/2026, journal et mise en service** : nouvelle sorte `r.journal` ; `en_service` sur `r.settings`, écrit seulement quand il sert.
 - **24/12/2026, relances et trésorerie** : nouvelle sorte `r.reminder` ; `echeance` sur `bpurchase` (jour, depuis 1970) ; `solde`, `solde_jour` et `charges` sur `r.costs` (espace des administrateurs), écrits seulement quand ils servent.
 - **24/12/2026, profils** : nouvelle sorte `r.profiles` ; `signature` sur `r.member`, écrite seulement quand elle est remplie. Un droit inconnu d'une version plus ancienne y est lu « inconnu » et ne donne rien.
 - **24/12/2026, frais et pilotage** : `frais` sur `bpurchase` (qui a payé, lignes : libellé, TTC, taux, TVA récupérable ou non) et `objectifs_marge` sur `r.settings` (points de base, mêmes clés que `objectifs`), écrits seulement quand ils servent.

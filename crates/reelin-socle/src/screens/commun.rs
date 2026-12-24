@@ -14,6 +14,18 @@ use gpui_kit::{Bounds, Context, Div, Pixels, Point, SharedString, canvas, div, p
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+/// Le jour et l'heure (`14 h 05`) d'un instant en secondes, à l'heure de ce poste.
+pub fn jour_et_heure(secondes: i64) -> (i64, String) {
+    use chrono::{Datelike, TimeZone, Timelike};
+    let Some(d) = chrono::Local.timestamp_opt(secondes, 0).single() else {
+        return (0, String::new());
+    };
+    (
+        work::days(i64::from(d.year()), d.month(), d.day()),
+        format!("{} h {:02}", d.hour(), d.minute()),
+    )
+}
+
 /// Today in this computer's time zone.
 pub fn today() -> i64 {
     use chrono::Datelike;

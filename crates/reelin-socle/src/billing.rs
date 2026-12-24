@@ -12,6 +12,7 @@ use reelin_core::devises::Conditions;
 use reelin_core::droits::Droit;
 use reelin_core::electronique::{Envoi, Recue};
 use reelin_core::facturation::*;
+use reelin_core::journal::{Geste, Trace};
 use reelin_core::modeles::ModeleDevis;
 use reelin_core::numerotation::Emission;
 use reelin_core::relance::Relance;
@@ -51,6 +52,8 @@ pub struct Billing {
     pub recues: Vec<Recue>,
     /// Reelin : les relances des factures impayées (F8).
     pub relances: Vec<Relance>,
+    /// Reelin : le journal des modifications (S3).
+    pub journal: Vec<Trace>,
     /// Le tour en cours du suivi de la plateforme (`plateforme.rs`) ; un nouveau arrête l'ancien.
     pub suivi: u64,
     /// Les émissions en attente ont été reprises depuis l'ouverture.
@@ -152,6 +155,7 @@ rec!(Conditions, "r.terms", conditions, |r| r.id.clone());
 rec!(Envoi, "r.transmission", envois, |r| r.id.clone());
 rec!(Recue, "r.received", recues, |r| r.id.clone());
 rec!(Relance, "r.reminder", relances, |r| r.id.clone());
+rec!(Trace, "r.journal", journal, |r| r.id.clone());
 
 /// Une commande est rangée sous son seul identifiant, datée en millisecondes, depuis D-38.
 impl Rec for Commande {
@@ -222,6 +226,45 @@ pub fn recue(s: &Session, id: DocId) -> Option<&Recue> {
     let id = id.to_string();
     in_space::<Recue>(s, space(s)).find(|r| r.id == id)
 }
+/// Le journal, du plus récent au plus ancien ; `dossier` : seulement le sien.
+pub fn journal(s: &Session, dossier: Option<PageId>) -> Vec<&Trace> {
+    let d = dossier.map(|p| p.to_string());
+    let mut v: Vec<&Trace> = Trace::list(&s.billing)
+        .iter()
+        .filter(|t| d.is_none() || t.dossier == d)
+        .filter(|t| t.geste != Geste::Modifie || !t.champs.is_empty())
+        .collect();
+    v.sort_by_key(|t| std::cmp::Reverse(t.updated));
+    v
+}
+
+/// Note au journal ce qu'une écriture a changé. Un journal qui ne s'écrit pas n'empêche pas de
+/// travailler : la fiche, elle, est déjà enregistrée.
+pub fn tracer(
+    s: &mut Session,
+    sorte: &str,
+    fiche: &str,
+    espace: SpaceId,
+    avant: Option<&serde_json::Value>,
+    apres: Option<&serde_json::Value>,
+) {
+    let t = reelin_core::journal::tracer(
+        sorte,
+        fiche,
+        avant,
+        apres,
+        me(s).r(),
+        cleis_core::now(),
+        |id| s.billing.journal.iter().find(|t| t.id == id).cloned(),
+    );
+    if let Some(mut t) = t {
+        t.space = espace.r();
+        if let Err(e) = write(s, t) {
+            eprintln!("Journal non écrit : {e}");
+        }
+    }
+}
+
 pub fn relances(s: &Session) -> impl Iterator<Item = &Relance> {
     in_space(s, space(s))
 }
@@ -378,6 +421,7 @@ pub fn reload(s: &mut Session) {
     load::<Envoi>(s);
     load::<Recue>(s);
     load::<Relance>(s);
+    load::<Trace>(s);
 }
 
 /// Avant de recevoir les fiches des collègues : nos factures émises que cette réception remplace,
@@ -933,6 +977,8 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
     }
     let mut v = serde_json::to_value(&r).map_err(|e| e.to_string())?;
     permis(s, R::KIND, &v)?;
+    let avant = ancienne::<R>(s, &key, space);
+    let apres = reelin_core::journal::suivie(R::KIND).then(|| v.clone());
     if let (Some(o), Some(plus)) = (v.as_object_mut(), s.billing.surplus.get(&(R::KIND, n))) {
         for (k, x) in plus {
             o.entry(k.clone()).or_insert_with(|| x.clone());
@@ -956,7 +1002,21 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
         Some(i) => list[i] = r,
         None => list.push(r),
     }
+    if apres.is_some() {
+        tracer(s, R::KIND, &key, space, avant.as_ref(), apres.as_ref());
+    }
     Ok(())
+}
+
+/// Une fiche suivie par le journal, telle qu'elle est avant d'être changée.
+fn ancienne<R: Rec>(s: &Session, key: &str, space: SpaceId) -> Option<serde_json::Value> {
+    if !reelin_core::journal::suivie(R::KIND) {
+        return None;
+    }
+    R::list(&s.billing)
+        .iter()
+        .find(|x| x.key() == key && x.space() == space)
+        .and_then(|x| serde_json::to_value(x).ok())
 }
 
 fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), String> {
@@ -967,6 +1027,7 @@ fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), Strin
     {
         permis(s, R::KIND, &v)?;
     }
+    let avant = ancienne::<R>(s, key, space);
     if R::KIND.starts_with("r.") {
         s.vault.purge_reelin(R::KIND, &R::range(key, space, 0).0)
     } else {
@@ -975,6 +1036,9 @@ fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), Strin
     .map_err(|e| e.to_string())?;
     *s.billing.memo.get_mut() = Default::default();
     R::list_mut(&mut s.billing).retain(|x| !(x.key() == key && x.space() == space));
+    if avant.is_some() {
+        tracer(s, R::KIND, key, space, avant.as_ref(), None);
+    }
     Ok(())
 }
 

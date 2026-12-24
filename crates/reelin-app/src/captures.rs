@@ -96,6 +96,7 @@ pub fn ouvrir(
         "droits" => app.ouvrir_page_reglages(reglages::DROITS, window, cx),
         "sauvegarde" => app.ouvrir_page_reglages(reglages::SAUVEGARDE, window, cx),
         "mon-profil" => app.ouvrir_page_reglages(reglages::PROFIL, window, cx),
+        "journal" => app.ouvrir_page_reglages(reglages::JOURNAL, window, cx),
         "exercice" => app.ouvrir_page_reglages(reglages::EXERCICE, window, cx),
         "reglages-facturation" => app.ouvrir_page_reglages("Billing", window, cx),
         "ajouter-organisation" => app.ajouter_organisation(window, cx),

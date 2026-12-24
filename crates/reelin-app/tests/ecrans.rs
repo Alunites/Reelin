@@ -860,7 +860,12 @@ fn les_factures_recues_se_verifient(cx: &mut TestAppContext) {
         let achat = b::purchase(s, r.achat.unwrap()).unwrap();
         assert_eq!((achat.excl, achat.vat), (120_000, 24_000));
         assert!(achat.project.is_some() && achat.file.is_some());
-        let c = &s.billing.orders[0];
+        let c = s
+            .billing
+            .orders
+            .iter()
+            .find(|c| c.id == "essai-bc")
+            .unwrap();
         assert_eq!((c.statut, c.achat), (Etat::Facturee, r.achat));
     });
     socle.update(cx, |a, cx| {
@@ -869,7 +874,15 @@ fn les_factures_recues_se_verifient(cx: &mut TestAppContext) {
     session(&app, cx, |s| {
         assert_eq!(b::recue(s, id).unwrap().tri, Tri::AVerifier);
         assert_eq!(b::purchases(s).len(), achats);
-        assert_eq!(s.billing.orders[0].statut, Etat::Envoyee);
+        assert_eq!(
+            s.billing
+                .orders
+                .iter()
+                .find(|c| c.id == "essai-bc")
+                .unwrap()
+                .statut,
+            Etat::Envoyee
+        );
     });
 
     cliquer(h, "recue-refuser", cx);
@@ -1565,9 +1578,14 @@ fn une_sauvegarde_rend_ce_qui_manque(cx: &mut TestAppContext) {
     app.update(cx, |a, cx| a.montrer_archive(&avant, cx));
     cliquer(h, "sv-ajouter", cx);
     app.read_with(cx, |a, _| assert!(a.base.pistes.contains_key(&piste)));
-    let apres = prendre(cx);
-    assert_eq!(avant.fiches.len(), apres.fiches.len());
-    let ecarts: Vec<_> = reelin_core::archive::ecarts(&avant, &apres)
+    // L'effacement du devis, lui, reste au journal.
+    let sans_journal = |mut a: reelin_core::archive::Archive| {
+        a.fiches.retain(|f| f.sorte != "r.journal");
+        a
+    };
+    let (avant_, apres) = (sans_journal(avant.clone()), sans_journal(prendre(cx)));
+    assert_eq!(avant_.fiches.len(), apres.fiches.len());
+    let ecarts: Vec<_> = reelin_core::archive::ecarts(&avant_, &apres)
         .into_iter()
         .filter(|e| !e.starts_with("différente bquote"))
         .collect();
@@ -1691,4 +1709,46 @@ fn aucun_numero_avant_la_mise_en_service(cx: &mut TestAppContext) {
     });
     assert_eq!(v.len(), 5);
     assert!(v[2].1.starts_with("F-"));
+}
+
+/// Un devis envoyé qui change laisse une trace, lisible depuis le dossier (S3).
+#[gpui_kit::test]
+fn un_changement_se_lit_au_journal(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    let (_, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    cleis.update(cx, |a, cx| {
+        let s = a.session().unwrap();
+        let avant = b::journal(s, None).len();
+        let mut q = b::quotes(s)
+            .into_iter()
+            .find(|q| q.status == reelin_core::facturation::QuoteStatus::Sent)
+            .unwrap()
+            .clone();
+        q.remise += 500;
+        let page = q.project.map(b::VersCleis::c);
+        b::save(s, q, "essai").unwrap();
+        let v = b::journal(s, page);
+        assert!(v[0].champs.iter().any(|c| c.nom == "Remise"));
+        assert_eq!(b::journal(s, None).len(), avant + 1);
+        // Ctrl+Z dans l'heure : il n'y a plus rien à lire.
+        assert!(a.billing_undo(false, cx));
+        let s = a.session().unwrap();
+        assert_eq!(b::journal(s, None).len(), avant);
+    });
+}
+
+/// Une sorte de fiche ajoutée à la facturation doit partir dans la sauvegarde.
+#[test]
+fn la_sauvegarde_n_oublie_aucune_sorte() {
+    let lues = include_str!("../../reelin-socle/src/billing.rs")
+        .lines()
+        .filter(|l| l.starts_with("    load::<"))
+        .count();
+    let sauvees = include_str!("../src/archive.rs")
+        .lines()
+        .filter(|l| l.starts_with("    fiches(&mut a, &bi."))
+        .count();
+    assert!(lues > 10);
+    assert_eq!(lues, sauvees);
 }

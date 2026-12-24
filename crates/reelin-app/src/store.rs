@@ -128,7 +128,35 @@ pub fn ecrire(
     let s = app
         .session()
         .ok_or_else(|| anyhow::anyhow!("coffre fermé"))?;
+    // Réglages, profils, droits, marques : ce qu'ils étaient, pour le journal (S3).
+    let avant: Vec<Option<serde_json::Value>> = base
+        .a_ecrire
+        .iter()
+        .map(|(sorte, id, _)| {
+            reelin_core::journal::suivie(sorte)
+                .then(|| s.vault.reelin::<serde_json::Value>(sorte).ok())??
+                .into_iter()
+                .find(|v| v["id"].as_str() == Some(id))
+        })
+        .collect();
+    let avant: Vec<_> = base
+        .a_ecrire
+        .iter()
+        .map(|(k, id, _)| (*k, id.clone()))
+        .zip(avant)
+        .collect();
     let notes = ecrire_fiches(&s.vault, space, base)?;
+    if let Some(fac) = reelin_socle::billing::space(s) {
+        for (sorte, id, v) in &notes {
+            let a = avant
+                .iter()
+                .find(|((k, i), _)| k == sorte && i == id)
+                .and_then(|(_, a)| a.as_ref());
+            if reelin_core::journal::suivie(sorte) {
+                reelin_socle::billing::tracer(s, sorte, id, fac, a, Some(v));
+            }
+        }
+    }
     let w = crate::contacts::preparer(base, &notes, &s.contacts, prospection);
     // Une personne ou une société retirée emporte son contact.
     let partis = base

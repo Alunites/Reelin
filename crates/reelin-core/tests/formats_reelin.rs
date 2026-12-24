@@ -166,6 +166,26 @@ fn facturation(r: &mut String) {
     );
     relue(
         r,
+        "r.journal",
+        &reelin_core::journal::Trace {
+            id: "bquote-q1--2".into(),
+            space,
+            sorte: "bquote".into(),
+            fiche: u(7).to_string(),
+            quoi: "Devis D-2027-001".into(),
+            dossier: Some(u(3).to_string()),
+            par: Some(MemberId(u(2))),
+            geste: reelin_core::journal::Geste::Modifie,
+            champs: vec![reelin_core::journal::Champ {
+                nom: "État".into(),
+                avant: "envoyé".into(),
+                apres: "signé".into(),
+            }],
+            updated: 16,
+        },
+    );
+    relue(
+        r,
         "r.time",
         &TempsValide {
             space,

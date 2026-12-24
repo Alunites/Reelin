@@ -38,6 +38,82 @@ fn part(v: i64, sur: i64) -> i64 {
     }
 }
 
+/// L'état du dossier, ou « À régulariser » s'il coûte déjà sans devis signé (D4).
+fn etat_dossier(
+    s: &Session,
+    page: PageId,
+    f: &Figures,
+    st: ProjectStatus,
+    t: &Tokens,
+) -> AnyElement {
+    let journee = b::settings(s).minutes_a_day();
+    if !f.a_regulariser(crate::commandes::engage(s, page), journee) {
+        return project_chip(t, st).into_any_element();
+    }
+    div()
+        .id(SharedString::from(format!("a-regulariser-{page}")))
+        .child(chip(t, Tone::Warn, "À régulariser".to_owned(), false))
+        .tooltip(tip("Le dossier a commencé sans devis signé"))
+        .into_any_element()
+}
+
+/// Le budget du dossier (D5) : ce qui est dépensé et engagé, sur ce que le devis prévoyait de
+/// dépenser. Vendu et marges sont juste au-dessus.
+fn budget(s: &Session, page: PageId, f: &Figures, t: &Tokens) -> Option<Div> {
+    let prevu = f.objectif.filter(|o| *o > 0)?;
+    let cur = b::settings(s).currency;
+    let depense = f.depense().unwrap_or(f.purchases);
+    let engage = crate::commandes::engage(s, page);
+    let reste = prevu - depense - engage;
+    let large =
+        |n: i64| gpui_kit::relative((n.max(0) as f32 / prevu.max(depense + engage) as f32).min(1.));
+    let ton = if reste < 0 {
+        t.danger_text
+    } else {
+        t.accent_text
+    };
+    let mut faible = ton;
+    faible.a = 0.45;
+    let mot = |c: gpui_kit::Hsla, x: String| div().text_color(c).child(x);
+    Some(
+        div()
+            .id("pj-budget")
+            .tooltip(tip("Achats, frais et temps interne, puis les commandes en cours, sur l'objectif de coût du devis"))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(16.))
+                    .text_size(TEXT_SM)
+                    .child(mot(t.text, format!("Budget {}", b::whole(prevu, &cur))))
+                    .child(mot(t.text_muted, format!("Dépensé {}", b::whole(depense, &cur))))
+                    .when(engage > 0, |d| {
+                        d.child(mot(t.text_muted, format!("Engagé {}", b::whole(engage, &cur))))
+                    })
+                    .child(div().flex_1())
+                    .child(if reste < 0 {
+                        mot(t.danger_text, format!("Dépassé de {}", b::whole(-reste, &cur)))
+                    } else {
+                        mot(t.text, format!("Reste {}", b::whole(reste, &cur)))
+                    }),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .flex()
+                    .overflow_hidden()
+                    .rounded(RADIUS_SM)
+                    .bg(t.surface_active)
+                    .child(div().h_full().w(large(depense)).bg(ton))
+                    .child(div().h_full().w(large(engage)).bg(faible)),
+            ),
+    )
+    .map(|d| div().child(d))
+}
+
 struct Line {
     p: b::Project,
     f: Figures,
@@ -390,7 +466,7 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
                     Some(m) => avatar(t, &b::member(s, m).1, 20.).into_any_element(),
                     None => div().into_any_element(),
                 },
-                "status" => project_chip(t, l.st).into_any_element(),
+                "status" => etat_dossier(s, l.p.page, &l.f, l.st, t),
                 "quoted" => dash_or(t, l.f.quoted, &cur),
                 "invoiced" => div()
                     .text_color(t.text_muted)
@@ -745,7 +821,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                             .child(p.name.clone())
                             .test_support(),
                     )
-                    .child(project_chip(t, status))
+                    .child(etat_dossier(s, page, &f, status, t))
                     .when_some(s.billing.ui.suites.get(&page.to_string()), |d, x| {
                         let texte = [x.etape.as_str(), x.action.as_str()]
                             .into_iter()
@@ -1113,7 +1189,18 @@ fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
                     }))
                     .test_support(),
             )
-        });
+        })
+        .child(
+            menu_item("bpm-journal", t, Some("clock"), "Ce qui a changé…", false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(s) = this.session() {
+                        s.billing.ui.menu = None;
+                    }
+                    this.bill_dialog(Some(Dialog::Journal(page)), cx)
+                }))
+                .test_support(),
+        );
     popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
 }
 
@@ -1676,18 +1763,25 @@ fn overview(
                 .child(tr("No quote yet")),
         );
     }
-    div().flex().flex_col().gap(px(16.)).child(strip).child(
-        div().flex().gap(px(16.)).child(by_activity).child(
-            div()
-                .w(px(320.))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(over_card)
-                .child(inv_card),
-        ),
-    )
+    let budget = budget(s, page, f, t).filter(|_| sees);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(strip)
+        .children(budget)
+        .child(
+            div().flex().gap(px(16.)).child(by_activity).child(
+                div()
+                    .w(px(320.))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(over_card)
+                    .child(inv_card),
+            ),
+        )
 }
 
 pub fn invoice_label(i: &Invoice) -> String {

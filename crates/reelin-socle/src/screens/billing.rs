@@ -254,6 +254,8 @@ pub enum Dialog {
     Descriptif(DocId, usize),
     /// Reelin : relancer une facture impayée (F8).
     Relance(DocId, reelin_core::relance::Niveau),
+    /// Reelin (S3) : ce qui a changé sur un dossier.
+    Journal(PageId),
 }
 
 /// A box typed in: its text, and the value it was last filled with.
@@ -3282,6 +3284,19 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::Journal(page) => (
+            "Ce qui a changé".to_owned(),
+            div().child(
+                div()
+                    .id("bill-journal")
+                    .max_h(px(460.))
+                    .overflow_y_scroll()
+                    .child(super::bill_journal::lignes(s, Some(page), 100, t)),
+            ),
+            "Fermer",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Descriptif(id, i) => (
             "Descriptif".to_owned(),
             super::bill_devis::corps_descriptif(s, id, i, t)?,
@@ -3354,7 +3369,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                             .occlude()
                             .w(px(match d {
                                 Dialog::Frais => 740.,
-                                Dialog::Relance(..) => 560.,
+                                Dialog::Relance(..) | Dialog::Journal(_) => 560.,
                                 _ => 440.,
                             }))
                             .child(div().font_weight(W_STRONG).mb(px(12.)).child(title))
@@ -3365,14 +3380,16 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                                     .flex()
                                     .justify_end()
                                     .gap(px(8.))
-                                    .child(
-                                        button("bill-dlg-cancel", t, BtnKind::Ghost, false)
-                                            .child(tr("Cancel"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.bill_dialog(None, cx)
-                                            }))
-                                            .test_support(),
-                                    )
+                                    .when(!matches!(d, Dialog::Journal(_)), |x| {
+                                        x.child(
+                                            button("bill-dlg-cancel", t, BtnKind::Ghost, false)
+                                                .child(tr("Cancel"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.bill_dialog(None, cx)
+                                                }))
+                                                .test_support(),
+                                        )
+                                    })
                                     .child(
                                         button(
                                             ok_id,
@@ -3444,6 +3461,7 @@ impl SocleApp {
                 }
                 return;
             }
+            Dialog::Journal(_) => return self.bill_dialog(None, cx),
             Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
             Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),

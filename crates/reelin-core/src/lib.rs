@@ -21,6 +21,7 @@ pub mod historique;
 pub mod ia;
 pub mod ids;
 pub mod importation;
+pub mod journal;
 pub mod jours;
 pub mod marges;
 pub mod mcp;

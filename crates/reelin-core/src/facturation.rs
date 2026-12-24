@@ -1278,6 +1278,13 @@ impl Figures {
     pub fn depense(&self) -> Option<i64> {
         Some(self.purchases + self.internal_cost?)
     }
+    /// Le dossier coûte déjà sans devis signé (D4) : un achat, une commande passée (`engage`), ou
+    /// trois jours de travail (`journee` en minutes). En dessous, c'est de l'avant-vente.
+    pub fn a_regulariser(&self, engage: i64, journee: i64) -> bool {
+        self.quote_status != Some(QuoteStatus::Signed)
+            && self.invoiced == 0
+            && (self.purchases > 0 || engage > 0 || self.internal >= 3 * journee)
+    }
     /// La marge réelle à ce jour : le facturé moins les dépenses. `None` tant que rien n'est
     /// facturé.
     pub fn reelle(&self) -> Option<i64> {
@@ -1487,6 +1494,23 @@ pub fn status(f: &Figures, done: bool) -> ProjectStatus {
                 ProjectStatus::InProduction
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod essais_dossier {
+    use super::*;
+
+    #[test]
+    fn un_dossier_qui_coute_sans_devis_signe_est_a_regulariser() {
+        let mut f = Figures {
+            internal: 900,
+            ..Default::default()
+        };
+        assert!(!f.a_regulariser(0, 420), "deux jours : de l'avant-vente");
+        assert!(f.a_regulariser(1, 420) && f.a_regulariser(0, 300));
+        f.quote_status = Some(QuoteStatus::Signed);
+        assert!(!f.a_regulariser(1, 300));
     }
 }
 

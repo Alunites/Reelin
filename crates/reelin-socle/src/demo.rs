@@ -1,6 +1,6 @@
 //! Fictitious data from the mockups, for `--demo`, screenshots and end-to-end tests.
 
-use crate::billing::VersReelin;
+use crate::billing::{VersCleis, VersReelin};
 use cleis_core::Contact;
 use cleis_core::column::Value;
 use cleis_core::contact::{Address, Labeled, PartialDate};
@@ -1323,7 +1323,66 @@ pub fn billing(s: &mut crate::app::Session) {
     }
     // Invoices.
     let at = |days_ago: i64, h: i64| cleis_core::now() - days_ago * 86_400 + h * 60;
-    let mut inv_n = 6;
+    // Un an d'activité passée, encaissée : de quoi comparer deux exercices.
+    let mut rang = std::collections::BTreeMap::<i32, u32>::new();
+    for (i, (client, titre, ht)) in [
+        (retail, "Campagne de rentrée", 640_000),
+        (bank, "Convention annuelle", 1_180_000),
+        (hosting, "Film institutionnel", 520_000),
+        (legal, "Portraits d'associés", 210_000),
+        (films, "Teaser de festival", 330_000),
+        (retail, "Vidéos produits, printemps", 760_000),
+        (bank, "Podcast interne, 6 épisodes", 480_000),
+        (hosting, "Visite virtuelle", 390_000),
+        (retail, "Campagne d'été", 870_000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let jour = today - 440 + 40 * i as i64;
+        let annee = crate::billing::year_of(jour);
+        let n = rang.entry(annee).or_insert(0);
+        *n += 1;
+        let mut f = Invoice {
+            id: doc_id(),
+            space: bill.r(),
+            number: format!("F-{annee}-{:04}", *n),
+            title: titre.into(),
+            client: crate::billing::party_of(s, Some(client)),
+            date: jour,
+            due: jour + 30,
+            lines: vec![Line {
+                id: uid(),
+                description: titre.into(),
+                unit: Unit::Flat,
+                qty: 1000,
+                price: ht,
+                vat,
+                ..Default::default()
+            }],
+            created: cleis_core::now() - (today - jour) * 86_400,
+            ..Default::default()
+        };
+        for (state, apres) in [
+            (InvoiceState::Issued, 0),
+            (InvoiceState::Sent, 0),
+            (InvoiceState::Cashed, 28),
+        ] {
+            f.steps.push(Step {
+                state,
+                at: cleis_core::now() - (today - jour - apres) * 86_400,
+                note: String::new(),
+            });
+        }
+        f.payments.push(Payment {
+            day: jour + 28,
+            cents: f.totals().incl,
+            note: "Virement".into(),
+        });
+        let _ = crate::billing::write(s, f);
+    }
+    // Les factures récentes suivent celles-là.
+    let mut inv_n = rang.values().copied().max().unwrap_or(0).max(6);
     let mut invoice = |s: &mut crate::app::Session,
                        q: &Quote,
                        kind: InvoiceKind,
@@ -1590,7 +1649,76 @@ pub fn billing(s: &mut crate::app::Session) {
             "",
         ),
     ] {
+        let mut p = p;
+        // Une facture fournisseur validée se rappelle avant son échéance.
+        if p.status == PurchaseStatus::Approved {
+            p.echeance = Some(today + 5);
+        }
         let _ = crate::billing::write(s, p);
+    }
+    // Commandes : une par étape, dont une sur un dossier encore sans devis signé.
+    use reelin_core::commandes::{Commande, Statut};
+    for (i, (page, qui, nom, objet, ht, age, statut)) in [
+        (
+            film,
+            Some(rental),
+            "Example Rental",
+            "Optiques, 2 jours",
+            60_000,
+            4,
+            Statut::Confirmee,
+        ),
+        (
+            social,
+            None,
+            "Studio Exemple",
+            "Studio photo, 1 jour",
+            90_000,
+            20,
+            Statut::Recue,
+        ),
+        (
+            recruit,
+            Some(nadia),
+            "Nadia Petit",
+            "Repérages, 1 jour",
+            40_000,
+            2,
+            Statut::Envoyee,
+        ),
+        (
+            site,
+            Some(theo),
+            "Theo Roux",
+            "Habillage sonore",
+            27_000,
+            0,
+            Statut::Brouillon,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let jour = today - age;
+        let _ = crate::billing::write(
+            s,
+            Commande {
+                id: uid(),
+                space: bill.r(),
+                numero: format!("BC-{}-{:04}", crate::billing::year_of(jour), i + 1),
+                projet: page.r(),
+                fournisseur: qui.r(),
+                fournisseur_nom: nom.into(),
+                objet: objet.into(),
+                ht,
+                tva: 2000,
+                date: jour,
+                livraison: Some(today + 6),
+                statut,
+                cree: (cleis_core::now() - age * 86_400) * 1000,
+                ..Default::default()
+            },
+        );
     }
     // Notes de frais du film : un hôtel à trois taux, un repas à valider.
     let ligne = |libelle: &str, ttc, taux, recup| reelin_core::frais::LigneFrais {
@@ -1808,5 +1936,11 @@ pub fn billing(s: &mut crate::app::Session) {
     // Billing on for the demo, the figures shared for the members who are not admins.
     s.prefs.tabs.billing = true;
     crate::billing::publish(s);
+    // Créer le jeu d'essai n'est l'action de personne : son journal commence vide.
+    for t in std::mem::take(&mut s.billing.journal) {
+        let (nom, _) =
+            <reelin_core::journal::Trace as crate::billing::Rec>::range(&t.id, t.space.c(), 0);
+        let _ = s.vault.purge_reelin("r.journal", &nom);
+    }
     s.pages = Default::default();
 }
