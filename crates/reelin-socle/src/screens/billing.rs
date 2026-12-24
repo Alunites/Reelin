@@ -254,6 +254,8 @@ pub enum Dialog {
     Descriptif(DocId, usize),
     /// Reelin : relancer une facture impayée (F8).
     Relance(DocId, reelin_core::relance::Niveau),
+    /// Reelin (D-05) : un doublon, et le dossier gardé.
+    Fusion(PageId, Option<PageId>),
     /// Reelin (S3) : ce qui a changé sur un dossier.
     Journal(PageId),
 }
@@ -3284,6 +3286,13 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::Fusion(page, garde) => (
+            format!("Fusionner « {} »", b::project_name(s, Some(page))),
+            super::bill_fusion::corps(s, page, garde, t, cx),
+            "Fusionner",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Journal(page) => (
             "Ce qui a changé".to_owned(),
             div().child(
@@ -3369,7 +3378,9 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                             .occlude()
                             .w(px(match d {
                                 Dialog::Frais => 740.,
-                                Dialog::Relance(..) | Dialog::Journal(_) => 560.,
+                                Dialog::Relance(..) | Dialog::Journal(_) | Dialog::Fusion(..) => {
+                                    560.
+                                }
                                 _ => 440.,
                             }))
                             .child(div().font_weight(W_STRONG).mb(px(12.)).child(title))
@@ -3461,6 +3472,7 @@ impl SocleApp {
                 }
                 return;
             }
+            Dialog::Fusion(d, g) => return self.bill_fusionner(d, g, cx),
             Dialog::Journal(_) => return self.bill_dialog(None, cx),
             Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),

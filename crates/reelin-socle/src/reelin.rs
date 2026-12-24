@@ -177,7 +177,7 @@ impl SocleApp {
 /// Le plus haut numéro de dossier déjà donné dans la facturation.
 pub fn plus_haut_numero(app: &mut SocleApp) -> Option<u32> {
     let s = app.session()?;
-    crate::billing::projects(s)
+    crate::billing::projects_et_doublons(s)
         .iter()
         .filter_map(|p| match s.pages.nodes.get(&p.page)?.cells.get("no") {
             Some(Cell::Number(n)) => Some(*n as u32),

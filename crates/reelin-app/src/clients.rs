@@ -15,7 +15,7 @@ use reelin_socle::screens::billing::View;
 use std::collections::HashMap;
 
 /// Ce qui, changé, peut faire un client de plus ou avancer un dossier.
-pub fn empreinte(s: &Session) -> [i64; 4] {
+pub fn empreinte(s: &Session) -> [i64; 5] {
     let q = b::quotes(s);
     // Les dates sont à la seconde : les devis signés se comptent aussi.
     let signes = q.iter().filter(|q| q.status == QuoteStatus::Signed).count();
@@ -25,6 +25,11 @@ pub fn empreinte(s: &Session) -> [i64; 4] {
         q.iter().map(|q| q.updated).sum(),
         signes as i64,
         termines as i64,
+        s.billing
+            .projects
+            .iter()
+            .filter(|p| p.fusion.is_some())
+            .count() as i64,
     ]
 }
 
@@ -83,6 +88,13 @@ impl ReelinApp {
             .filter(|p| p.done)
             .map(|p| p.page.to_string())
             .collect();
+        // Les pistes d'un doublon suivent dans le dossier gardé (D-05).
+        let fusions: Vec<(String, String)> = s
+            .billing
+            .projects
+            .iter()
+            .filter_map(|p| Some((p.page.to_string(), p.fusion?.to_string())))
+            .collect();
         // Marquée cliente dans l'onglet Contacts, mais encore rangée avec les prospects.
         let prospection = s
             .spaces
@@ -99,6 +111,7 @@ impl ReelinApp {
         let quand = maintenant();
         self.base.devenir_clientes(&clientes, quand);
         self.base.suivre_etapes(&signes, &termines, quand);
+        self.base.suivre_fusions(&fusions, quand);
         for id in a_ranger {
             if let Some(so) = self.base.societes.get(&id).cloned() {
                 let r = self.base.enregistrer_societe(so, quand).map(|_| ());

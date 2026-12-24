@@ -173,7 +173,9 @@ pub fn render(
     let survol = t.accent_soft;
     let vignette = div()
         .id("hab-logo-zone")
-        .tooltip(ui::tip("Glissez ici un logo (PNG ou JPEG) ou une police"))
+        .tooltip(ui::tip(
+            "Glissez ici un logo (PNG, JPEG ou SVG) ou une police",
+        ))
         .drag_over::<ExternalPaths>(move |d, _, _, _| d.bg(survol))
         .on_drop(cx.listener(|this, p: &ExternalPaths, _, cx| {
             cx.stop_propagation();
@@ -423,7 +425,7 @@ fn boutons(e: Emplacement, a: bool, id: &str, t: &Tokens, cx: &mut Context<Reeli
                 move |this, _, cx| this.habillage_deposer(e, cx),
             )
             .tooltip(ui::tip(match e {
-                Emplacement::Logo => "PNG ou JPEG, 4 Mo au plus",
+                Emplacement::Logo => "PNG, JPEG ou SVG, 4 Mo au plus",
                 _ => "TrueType ou OpenType ; sa licence doit permettre de l'intégrer dans un PDF",
             })),
         )

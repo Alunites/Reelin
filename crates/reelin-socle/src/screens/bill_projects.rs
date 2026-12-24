@@ -38,6 +38,17 @@ fn part(v: i64, sur: i64) -> i64 {
     }
 }
 
+fn aide_numero(s: &Session, page: PageId) -> String {
+    let doublons: Vec<String> = b::fusionnes(s, page)
+        .into_iter()
+        .filter_map(|p| Some(b::project_no(s, p)?.to_string()))
+        .collect();
+    match doublons.is_empty() {
+        true => "Numéro de dossier, jamais changé".to_owned(),
+        false => format!("Doublon fusionné ici : {}", doublons.join(", ")),
+    }
+}
+
 /// L'état du dossier, ou « À régulariser » s'il coûte déjà sans devis signé (D4).
 fn etat_dossier(
     s: &Session,
@@ -751,6 +762,16 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
     };
     let f = b::figures_of(s, page);
     let status = b::status_of(s, &p, &f);
+    let suite_pareille = s
+        .billing
+        .ui
+        .suites
+        .get(&page.to_string())
+        .is_some_and(|x| x.etape == crate::i18n::tr_owned(status.label()))
+        && !f.a_regulariser(
+            crate::commandes::engage(s, page),
+            b::settings(s).minutes_a_day(),
+        );
     let sees = b::sees_margin(s, page);
     let work = b::work_of(s, page);
     let first = work.iter().map(|w| w.day).min();
@@ -810,7 +831,7 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                                 .text_size(TEXT_XL)
                                 .font_weight(W_STRONG)
                                 .child(p.no.clone())
-                                .tooltip(tip("Numéro de dossier, jamais changé")),
+                                .tooltip(tip(aide_numero(s, page))),
                         )
                     })
                     .child(
@@ -821,7 +842,10 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                             .child(p.name.clone())
                             .test_support(),
                     )
-                    .child(etat_dossier(s, page, &f, status, t))
+                    // L'étape dit déjà la même chose, et ouvre la suite du dossier.
+                    .when(!suite_pareille, |d| {
+                        d.child(etat_dossier(s, page, &f, status, t))
+                    })
                     .when_some(s.billing.ui.suites.get(&page.to_string()), |d, x| {
                         let texte = [x.etape.as_str(), x.action.as_str()]
                             .into_iter()
@@ -1200,7 +1224,26 @@ fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
                     this.bill_dialog(Some(Dialog::Journal(page)), cx)
                 }))
                 .test_support(),
-        );
+        )
+        .when(b::peut(s, reelin_core::droits::Droit::CreerDossier), |m| {
+            m.child(
+                menu_item(
+                    "bpm-fusion",
+                    t,
+                    Some("copy"),
+                    "Fusionner un doublon…",
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(s) = this.session() {
+                        s.billing.ui.menu = None;
+                    }
+                    this.bill_dialog(Some(Dialog::Fusion(page, None)), cx)
+                }))
+                .test_support(),
+            )
+        });
     popup_below(drop_in(m.test_support()), CONTROL_MD).into_any_element()
 }
 

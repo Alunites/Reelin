@@ -298,7 +298,7 @@ impl ReelinApp {
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
             let e = match ext.as_str() {
-                "png" | "jpg" | "jpeg" => Emplacement::Logo,
+                "png" | "jpg" | "jpeg" | "svg" => Emplacement::Logo,
                 "ttf" | "otf" => police,
                 _ => continue,
             };
@@ -316,12 +316,12 @@ impl ReelinApp {
             }
         }
         if rien {
-            self.toast = Some("Logo : PNG ou JPEG ; police : TrueType ou OpenType".into());
+            self.toast = Some("Logo : PNG, JPEG ou SVG ; police : TrueType ou OpenType".into());
             cx.notify();
         }
     }
 
-    /// Range un fichier déposé, après l'avoir vérifié (logo : PNG ou JPEG ; police : lisible, et
+    /// Range un fichier déposé, après l'avoir vérifié (logo : PNG, JPEG, ou SVG gardé en PNG ; police : lisible, et
     /// ce que dit sa licence de l'intégration dans un PDF).
     pub fn habillage_fichier(
         &mut self,
@@ -331,10 +331,15 @@ impl ReelinApp {
         octets: &[u8],
         cx: &mut Context<Self>,
     ) {
+        // Un SVG devient une image nette : les PDF et l'aperçu n'ont qu'un seul chemin.
+        let dessine = (e == Emplacement::Logo && nom.to_lowercase().ends_with(".svg"))
+            .then(|| logo_svg(octets))
+            .flatten();
+        let octets = dessine.as_deref().unwrap_or(octets);
         let (mime, integrable) = match e {
             Emplacement::Logo => {
                 let Some(p) = reelin_docs::Picture::read(Arc::from(octets)) else {
-                    self.toast = Some("Logo : PNG ou JPEG seulement".into());
+                    self.toast = Some("Logo illisible : PNG, JPEG ou SVG".into());
                     cx.notify();
                     return;
                 };
@@ -498,9 +503,41 @@ impl ReelinApp {
     }
 }
 
+/// Un logo SVG dessiné en PNG, 1 600 points sur son plus grand côté. Une image ou un fichier
+/// extérieur qu'il nommerait n'est jamais lu.
+fn logo_svg(octets: &[u8]) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    let mut o = usvg::Options::default();
+    o.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let polices = o.fontdb_mut();
+    polices.load_font_data(reelin_docs::REGULAR.to_vec());
+    polices.load_font_data(reelin_docs::BOLD.to_vec());
+    let arbre = usvg::Tree::from_data(octets, &o).ok()?;
+    let t = arbre.size();
+    let k = 1600. / t.width().max(t.height());
+    let cote = |v: f32| (v * k).ceil().max(1.) as u32;
+    let mut image = tiny_skia::Pixmap::new(cote(t.width()), cote(t.height()))?;
+    resvg::render(
+        &arbre,
+        tiny_skia::Transform::from_scale(k, k),
+        &mut image.as_mut(),
+    );
+    image.encode_png().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_logo_svg_devient_une_image() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><rect width="40" height="10" fill="#4b4a78"/><image href="/etc/hosts" width="4" height="4"/></svg>"##;
+        let png = logo_svg(svg).unwrap();
+        assert!(reelin_docs::Picture::read(Arc::from(&png[..])).is_some());
+        let lu = png::Decoder::new(&png[..]).read_info().unwrap();
+        assert_eq!((lu.info().width, lu.info().height), (1600, 400));
+        assert!(logo_svg(b"pas un dessin").is_none());
+    }
 
     /// Un logo fictif : un bloc de couleur et trois barres.
     fn logo_essai() -> Vec<u8> {

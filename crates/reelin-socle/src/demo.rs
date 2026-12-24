@@ -1769,6 +1769,7 @@ pub fn billing(s: &mut crate::app::Session) {
                 space: bill.r(),
                 carried: Carried::Project,
                 lead: lea.r(),
+                fusion: None,
                 updated: 0,
             },
         );

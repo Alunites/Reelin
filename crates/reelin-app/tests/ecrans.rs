@@ -1752,3 +1752,39 @@ fn la_sauvegarde_n_oublie_aucune_sorte() {
     assert!(lues > 10);
     assert_eq!(lues, sauvees);
 }
+
+/// Un doublon rejoint l'autre dossier avec ses pièces ; son numéro reste pris (D-05).
+#[gpui_kit::test]
+fn un_doublon_rejoint_l_autre_dossier(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::bill_fusion::{empechement, fusionner};
+    let (_, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    cleis.update(cx, |a, cx| {
+        let haut = reelin_socle::reelin::plus_haut_numero(a).unwrap();
+        let s = a.session().unwrap();
+        let v = b::projects(s);
+        // Le site : un devis signé, un achat, une commande, aucune facture.
+        let double = v.iter().find(|p| p.no == "5725").unwrap().page;
+        let garde = v.iter().find(|p| p.no == "5649").unwrap().page;
+        let facture = v.iter().find(|p| p.no == "5702").unwrap().page;
+        assert!(empechement(s, facture).is_some());
+        assert!(fusionner(s, facture, garde).is_err());
+        let avant = b::figures_of(s, double);
+        fusionner(s, double, garde).unwrap();
+        assert_eq!(b::projects(s).len(), v.len() - 1);
+        let apres = b::figures_of(s, garde);
+        assert_eq!(
+            (apres.quoted, apres.purchases),
+            (avant.quoted, avant.purchases)
+        );
+        assert_eq!(reelin_socle::commandes::engage(s, double), 0);
+        // Le plus haut numéro, fusionné à son tour, n'est pas redonné.
+        let dernier = v.iter().max_by_key(|p| p.no.clone()).unwrap().page;
+        if empechement(s, dernier).is_none() {
+            fusionner(s, dernier, garde).unwrap();
+        }
+        assert_eq!(reelin_socle::reelin::plus_haut_numero(a), Some(haut));
+        assert!(a.billing_undo(false, cx));
+    });
+}

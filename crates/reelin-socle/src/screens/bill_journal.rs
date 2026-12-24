@@ -65,7 +65,7 @@ fn trace(s: &Session, x: &Trace, heure: &str, t: &Tokens) -> Div {
             .gap(px(8.))
             .child(
                 div()
-                    .w(px(42.))
+                    .w(px(58.))
                     .flex_none()
                     .text_color(t.text_faint)
                     .child(heure.to_owned()),
@@ -98,7 +98,7 @@ fn trace(s: &Session, x: &Trace, heure: &str, t: &Tokens) -> Div {
         };
         d = d.child(
             div()
-                .pl(px(50.))
+                .pl(px(66.))
                 .text_size(TEXT_SM)
                 .text_color(t.text_muted)
                 .child(texte),

@@ -667,7 +667,31 @@ pub struct Project {
 }
 
 /// The projects of the organization's project tables (the Library's rows).
+/// Le dossier dans lequel celui-ci a été fusionné (D-05).
+pub fn fusion_de(s: &Session, page: PageId) -> Option<PageId> {
+    project_bill(s, page)?.fusion.c()
+}
+
+/// Les doublons fusionnés dans ce dossier.
+pub fn fusionnes(s: &Session, page: PageId) -> Vec<PageId> {
+    in_space::<ProjectBill>(s, space(s))
+        .filter(|p| p.fusion == Some(page.r()))
+        .map(|p| p.page.c())
+        .collect()
+}
+
 pub fn projects(s: &Session) -> Vec<Project> {
+    let retires: std::collections::HashSet<PageId> = in_space::<ProjectBill>(s, space(s))
+        .filter(|p| p.fusion.is_some())
+        .map(|p| p.page.c())
+        .collect();
+    let mut v = projects_et_doublons(s);
+    v.retain(|p| !retires.contains(&p.page));
+    v
+}
+
+/// Avec les doublons fusionnés, dont le numéro reste pris.
+pub fn projects_et_doublons(s: &Session) -> Vec<Project> {
     use cleis_core::library::Cell;
     crate::pages::projects(s, "")
         .into_iter()
@@ -730,18 +754,20 @@ pub fn agenda_de(s: &Session, page: PageId) -> Vec<Work> {
     let st = settings(s);
     let done_only = rates(s).visibility.done_only;
     let mad = st.minutes_a_day();
+    let doublons = fusionnes(s, page);
+    let ici = |p: Option<PageId>| p.is_some_and(|p| p == page || doublons.contains(&p));
     let mut w: Vec<Work> = s
         .travail
         .tasks
         .iter()
-        .filter(|t| t.page == Some(page))
+        .filter(|t| ici(t.page))
         .flat_map(|t| task_work(t, mad, done_only))
         .collect();
     w.extend(
         s.travail
             .events
             .iter()
-            .filter(|e| e.page == Some(page) && e.outside.is_none())
+            .filter(|e| ici(e.page) && e.outside.is_none())
             .flat_map(event_work),
     );
     w

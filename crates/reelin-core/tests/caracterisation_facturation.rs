@@ -1170,6 +1170,7 @@ fn formats(r: &mut String) {
         space: SpaceId(u(1)),
         carried: Carried::Client,
         lead: Some(MemberId(u(7))),
+        fusion: None,
         updated: 5,
     };
     let shared = Shared {

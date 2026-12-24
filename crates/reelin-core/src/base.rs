@@ -554,6 +554,29 @@ impl Base {
         Ok(id)
     }
 
+    /// Pistes et échanges d'un dossier fusionné (`de`, `vers`) passent dans celui qui reste.
+    pub fn suivre_fusions(&mut self, fusions: &[(String, String)], quand: i64) {
+        let vers = |d: &Option<String>| {
+            let d = d.as_ref()?;
+            fusions
+                .iter()
+                .find(|(de, _)| de == d)
+                .map(|(_, v)| v.clone())
+        };
+        for l in self.pistes.values_mut() {
+            if let Some(v) = vers(&l.dossier) {
+                (l.dossier, l.modifie) = (Some(v), quand);
+                note(&mut self.a_ecrire, l);
+            }
+        }
+        for e in self.echanges.values_mut() {
+            if let Some(v) = vers(&e.dossier) {
+                (e.dossier, e.modifie) = (Some(v), quand);
+                note(&mut self.a_ecrire, e);
+            }
+        }
+    }
+
     pub fn modifier_dossier(&mut self, d: Dossier, quand: i64) -> Result<(), Refus> {
         let old = self.dossiers.get(&d.id).ok_or(Refus::Introuvable)?;
         let mut d = d;

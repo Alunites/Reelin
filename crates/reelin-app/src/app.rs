@@ -299,7 +299,7 @@ pub struct ReelinApp {
     /// Pour ne relire les contacts de Cleis que lorsqu'ils changent.
     pub empreinte_contacts: (usize, i64),
     /// Les devis et dossiers déjà pris en compte (clients, étapes).
-    pub empreinte_devis: [i64; 4],
+    pub empreinte_devis: [i64; 5],
     /// Cmd+Z dans la prospection et Ma journée.
     pub annulation: reelin_core::annulation::Annulation,
     /// « Aller à… » (Cmd+K).

@@ -1179,6 +1179,9 @@ pub struct ProjectBill {
     pub carried: Carried,
     /// Its lead (the first person of the project when not set).
     pub lead: Option<MemberId>,
+    /// Reelin (D-05) : doublon, fusionné dans ce dossier. Son numéro est retiré.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fusion: Option<PageId>,
     pub updated: Timestamp,
 }
 
