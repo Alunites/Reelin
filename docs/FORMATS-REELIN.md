@@ -14,7 +14,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 | Sorte | Type | Espace | Contenu |
 |---|---|---|---|
-| `r.settings` | `reelin_core::Reglages` | Reelin | Premier numéro de dossier, client dormant, exercice, objectifs ; `habillage` d'Alunites (documents sans marque, CGV par défaut) |
+| `r.settings` | `reelin_core::Reglages` | Reelin | Premier numéro de dossier, client dormant, exercice, objectifs ; `habillage` d'Alunites (documents sans marque, CGV par défaut) ; `en_service` (quand l'organisation a été mise en service, absent avant) |
 | `r.brand` | `reelin_core::Marque` | Reelin | Nom, site, couleur ; `habillage` de ses documents (logo, couleur, mention, pied de page, CGV, polices) |
 | `r.asset` | `reelin_core::Fichier` | Reelin | Fichier de l'habillage, un par emplacement (`logo-<marque>`, `police-<marque>`, `police-titres-<marque>`, `…-alunites`) : nom, type, contenu en base64, taille, police intégrable ou non (4 Mo au plus) |
 | `r.company` | `reelin_core::Societe` | Reelin | Compagne d'un contact société (secteur, client) |

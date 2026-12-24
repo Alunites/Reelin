@@ -1653,3 +1653,42 @@ fn la_tresorerie_part_du_solde_saisi(cx: &mut TestAppContext) {
     });
     cliquer(h, "tr-mois-1", cx);
 }
+
+/// Tant que l'organisation n'est pas en service (D-59), aucun numéro n'est donné.
+#[gpui_kit::test]
+fn aucun_numero_avant_la_mise_en_service(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    let (_, app) = ouvrir("dossiers", cx);
+    let essai = |en_test: bool, cx: &mut TestAppContext| {
+        let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+        cleis.update(cx, |a, cx| {
+            a.session().unwrap().billing.ui.en_test = en_test;
+            let brouillon = b::invoices(a.session().unwrap())
+                .iter()
+                .find(|i| !i.issued())
+                .map(|i| i.id);
+            let avant = b::quotes(a.session().unwrap()).len();
+            a.bill_new_quote_with(None, vec![], cx, |_, _, _| {});
+            if let Some(id) = brouillon {
+                a.bill_issue(id, cx);
+                assert_ne!(
+                    b::invoice(a.session().unwrap(), id).unwrap().issued(),
+                    en_test
+                );
+            }
+            b::quotes(a.session().unwrap()).len() - avant
+        })
+    };
+    assert_eq!(essai(true, cx), 0);
+    assert_eq!(essai(false, cx), 1);
+    // Le bac à sable n'est jamais bloqué.
+    app.read_with(cx, |a, cx| assert!(!a.en_test(cx)));
+    let v = app.update(cx, |a, cx| {
+        a.cleis
+            .clone()
+            .unwrap()
+            .update(cx, |c, _| reelin_socle::reelin::prochains_numeros(c, 6000))
+    });
+    assert_eq!(v.len(), 5);
+    assert!(v[2].1.starts_with("F-"));
+}

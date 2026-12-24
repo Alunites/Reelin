@@ -667,6 +667,7 @@ fn rapport() -> String {
             objectifs_marge: [("2026-27/1".to_string(), 6_000)].into_iter().collect(),
             jour_essai: "2027-01-01".into(),
             habillage: Default::default(),
+            en_service: 12,
             modifie: 11,
         },
     );

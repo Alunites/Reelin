@@ -1455,6 +1455,9 @@ impl ReelinApp {
         let Some(cleis) = self.cleis.clone() else {
             return erreur(self, "La facturation n'est pas ouverte.");
         };
+        if self.en_test(cx) {
+            return erreur(self, reelin_socle::reelin::EN_TEST);
+        }
         let premier = self.base.reglages.premier_dossier;
         let numero = match recu {
             Some(Ok(n)) => u32::try_from(n).ok(),

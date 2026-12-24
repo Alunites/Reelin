@@ -326,6 +326,8 @@ pub struct BillingUi {
     pub reelin_demande: Option<crate::reelin::Demande>,
     /// Reelin : où en est chaque dossier (identifiant de page).
     pub suites: std::collections::HashMap<String, crate::reelin::Suite>,
+    /// Reelin : organisation pas encore en service (D-59), aucun numéro réel n'est donné.
+    pub en_test: bool,
     /// Reelin : ce que la personne peut faire, et la signature de ses e-mails.
     pub droits: Option<std::collections::BTreeSet<Droit>>,
     pub signature: String,

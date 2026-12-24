@@ -668,6 +668,9 @@ impl SocleApp {
         if self.bill_refuse(&[Droit::Facturer], cx) {
             return;
         }
+        if self.reelin_sans_numero(cx) {
+            return;
+        }
         if !self.reelin_en_organisation() {
             self.bill_issue_local(id, cx);
             return;

@@ -18,22 +18,47 @@ impl ReelinApp {
             None => self.base.mes_droits(self.vrai_admin(cx)),
         };
         let signature = self.base.mes_choix().signature;
+        let en_test = self.en_test(cx);
         let Some(c) = &self.cleis else { return };
         // Écrire à chaque dessin ferait dessiner sans fin.
         let pareil = self.session(cx).is_none_or(|s| {
-            s.billing.ui.droits.as_ref() == Some(&droits) && s.billing.ui.signature == signature
+            s.billing.ui.droits.as_ref() == Some(&droits)
+                && s.billing.ui.signature == signature
+                && s.billing.ui.en_test == en_test
         });
         if !pareil {
             c.update(cx, |a, _| {
                 if let Some(s) = a.session() {
                     s.billing.ui.droits = Some(droits);
                     s.billing.ui.signature = signature;
+                    s.billing.ui.en_test = en_test;
                 }
             });
         }
         if !self.onglet_permis(self.onglet, cx) {
             self.onglet = Onglet::Journee;
         }
+    }
+
+    /// Une vraie organisation pas encore mise en service (D-59).
+    pub fn en_test(&self, cx: &gpui_kit::App) -> bool {
+        self.lieu == crate::entreprise::Lieu::Reel
+            && !self.en_essai()
+            && self.base.reglages.en_service == 0
+            && self.session(cx).is_some_and(|s| s.org.is_some())
+    }
+
+    /// Met l'organisation en service, ou la remet en test ; un administrateur seulement.
+    pub fn mettre_en_service(&mut self, oui: bool, cx: &mut Context<Self>) {
+        if !self.facturation_admin(cx) {
+            return;
+        }
+        let quand = maintenant();
+        let mut r = self.base.reglages.clone();
+        r.en_service = if oui { quand } else { 0 };
+        self.base.enregistrer_reglages(r, quand);
+        self.ecrire(cx);
+        self.droits_pour_socle(cx);
     }
 
     pub fn profil_essaye(&self) -> Option<&reelin_core::droits::Profil> {

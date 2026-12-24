@@ -445,7 +445,13 @@ pub struct Reglages {
     /// L'habillage d'Alunites : documents sans marque, et CGV par défaut de toutes les marques.
     #[serde(skip_serializing_if = "Habillage::est_vide")]
     pub habillage: Habillage,
+    /// Quand l'organisation a été mise en service (D-59) ; avant, aucun numéro réel n'est donné.
+    #[serde(skip_serializing_if = "est_nul")]
+    pub en_service: i64,
     pub modifie: i64,
+}
+fn est_nul(n: &i64) -> bool {
+    *n == 0
 }
 fiche!(Reglages, "r.settings");
 
@@ -465,6 +471,7 @@ impl Default for Reglages {
             objectifs_marge: Default::default(),
             jour_essai: String::new(),
             habillage: Habillage::default(),
+            en_service: 0,
             modifie: 0,
         }
     }

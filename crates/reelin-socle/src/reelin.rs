@@ -188,6 +188,48 @@ pub fn plus_haut_numero(app: &mut SocleApp) -> Option<u32> {
         .max()
 }
 
+pub const EN_TEST: &str = "Organisation pas encore en service : aucun numéro n'est donné. À régler dans Réglages › Exercice et numérotation";
+
+/// Le numéro que chaque série donnerait maintenant, vu de ce poste (D-58) : le serveur peut être
+/// déjà plus loin.
+pub fn prochains_numeros(app: &mut SocleApp, premier: u32) -> Vec<(&'static str, String)> {
+    use reelin_core::numerotation::{MOTIF_COMMANDE, Piece, Tirage};
+    let dossier = plus_haut_numero(app).map_or(premier, |n| (n + 1).max(premier));
+    let mut v = vec![("Dossiers", dossier.to_string())];
+    let Some(s) = app.session() else { return v };
+    let (st, jour) = (crate::billing::settings(s), crate::screens::commun::today());
+    let factures = crate::billing::invoices(s);
+    for (nom, piece) in [
+        ("Devis", Piece::Devis),
+        ("Factures", Piece::Facture),
+        ("Avoirs", Piece::Avoir),
+        ("Commandes", Piece::Commande),
+    ] {
+        let motif = match piece {
+            Piece::Commande => MOTIF_COMMANDE,
+            p => p.motif(&st),
+        };
+        let pris: Vec<&str> = match piece {
+            Piece::Devis => crate::billing::quotes(s)
+                .iter()
+                .map(|q| q.number.as_str())
+                .collect(),
+            Piece::Commande => crate::billing::commandes(s)
+                .iter()
+                .map(|c| c.numero.as_str())
+                .collect(),
+            p => factures
+                .iter()
+                .filter(|i| i.issued() && Piece::de(i) == p)
+                .map(|i| i.number.as_str())
+                .collect(),
+        };
+        let t = Tirage::de(piece, motif, jour, pris);
+        v.extend(t.numero(t.plancher).map(|n| (nom, n)));
+    }
+    v
+}
+
 /// Le dossier de contacts propre à Reelin, jamais montré dans Cleis (D-04, D-38).
 pub const DOSSIER_PROSPECTION: &str = "Prospection";
 
@@ -336,6 +378,16 @@ impl SocleApp {
         true
     }
 
+    /// L'organisation n'est pas en service (D-59) : le dit, et rend vrai. Un essai prendrait un
+    /// numéro que l'ancien logiciel donnera aussi, ou un numéro de la série légale.
+    pub fn reelin_sans_numero(&mut self, cx: &mut Context<Self>) -> bool {
+        let en_test = self.session().is_some_and(|s| s.billing.ui.en_test);
+        if en_test {
+            self.toast(EN_TEST, cx);
+        }
+        en_test
+    }
+
     /// Le numéro d'un devis ou d'une commande (D-57, A6), comme celui d'un dossier : dans une
     /// organisation joignable, le compteur du serveur, au-dessus des numéros déjà pris ; sinon
     /// `local`, calculé sur ce poste comme avant. Une erreur du serveur ne crée rien.
@@ -346,6 +398,9 @@ impl SocleApp {
         fait: impl FnOnce(&mut SocleApp, String, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        if self.reelin_sans_numero(cx) {
+            return;
+        }
         if !self.reelin_en_organisation() || self.org_conn().is_none() {
             fait(self, local, cx);
             return;

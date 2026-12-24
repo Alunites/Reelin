@@ -573,6 +573,81 @@ fn carte_versions(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> D
         )
 }
 
+/// Le prochain numéro de chaque série (D-58), et la mise en service (D-59).
+fn numeros(app: &ReelinApp, c: Div, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let premier = app.base.reglages.premier_dossier;
+    let v = app
+        .cleis
+        .clone()
+        .map(|c| {
+            c.update(cx, |a, _| {
+                reelin_socle::reelin::prochains_numeros(a, premier)
+            })
+        })
+        .unwrap_or_default();
+    let mut suite = div().flex().flex_wrap().gap(px(20.));
+    for (nom, n) in v {
+        suite = suite.child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(div().text_color(t.text_muted).child(nom))
+                .child(n),
+        );
+    }
+    let c = c
+        .child(kit::label(t, "Prochains numéros"))
+        .child(
+            div()
+                .id("rg-prochains")
+                .tooltip(ui::tip(
+                    "Vu de ce poste ; le serveur peut être déjà plus loin",
+                ))
+                .child(suite),
+        )
+        .child(kit::label(t, "Mise en service"));
+    if app.en_essai() {
+        return c.child(kit::faint(
+            t,
+            "Organisation d'essai : ses numéros ne comptent pas",
+        ));
+    }
+    let depuis = app.base.reglages.en_service;
+    let texte = if depuis > 0 {
+        format!(
+            "En service depuis le {}",
+            reelin_socle::screens::billing::jour_fr(depuis / 86_400_000)
+        )
+    } else {
+        "En test : aucun numéro de dossier, devis, commande ou facture n'est donné".to_owned()
+    };
+    let c = c.child(div().text_color(t.text_muted).child(texte));
+    if !app.facturation_admin(cx) {
+        return c;
+    }
+    c.child(
+        div().flex().child(clic(
+            crate::app::bouton(
+                "rg-service",
+                t,
+                BtnKind::Default,
+                if depuis > 0 {
+                    "Remettre en test"
+                } else {
+                    "Mettre en service"
+                },
+            )
+            .tooltip(ui::tip(if depuis > 0 {
+                "Les numéros déjà donnés restent"
+            } else {
+                "Réglez d'abord le premier numéro de dossier et les séries de la facturation"
+            })),
+            cx,
+            move |this, _, cx| this.mettre_en_service(depuis == 0, cx),
+        )),
+    )
+}
+
 /// La suite de « Mon profil » : le compte, le profil, la signature, l'onglet du démarrage.
 fn profil(
     app: &ReelinApp,
@@ -775,6 +850,7 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
                     ),
                     "puis un de plus à chaque dossier",
                 ));
+            c = numeros(app, c, t, cx);
         }
         _ => {
             c = c.child(suffixe(
