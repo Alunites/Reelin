@@ -1592,6 +1592,46 @@ pub fn billing(s: &mut crate::app::Session) {
     ] {
         let _ = crate::billing::write(s, p);
     }
+    // Notes de frais du film : un hôtel à trois taux, un repas à valider.
+    let ligne = |libelle: &str, ttc, taux, recup| reelin_core::frais::LigneFrais {
+        libelle: libelle.into(),
+        ttc,
+        taux: Some(taux),
+        recup,
+    };
+    use reelin_core::frais::Recup;
+    for (nom, no, age, cat, status, lignes) in [
+        (
+            "Hôtel Exemple",
+            "4471",
+            3,
+            "Hébergement",
+            PurchaseStatus::Approved,
+            vec![
+                ligne("Chambre", 11_000, 1000, Recup::Non),
+                ligne("Taxe de séjour", 260, 0, Recup::Non),
+                ligne("Petit-déjeuner", 1_400, 1000, Recup::Oui),
+            ],
+        ),
+        (
+            "Bistrot Exemple",
+            "",
+            2,
+            "Repas",
+            PurchaseStatus::Received,
+            vec![ligne("Repas équipe, 3 couverts", 8_640, 1000, Recup::Oui)],
+        ),
+    ] {
+        let mut p = buy(None, nom, no, age, 0, 0, "", film, None, cat, status, "");
+        p.file = None;
+        p.frais = Some(reelin_core::frais::Frais {
+            paye_par: hugo.r(),
+            lignes,
+            marge: 0,
+        });
+        reelin_core::frais::reporter(&mut p);
+        let _ = crate::billing::write(s, p);
+    }
     // Who carries the film's overrun, its lead.
     if let Some(p) = film {
         let _ = crate::billing::write(

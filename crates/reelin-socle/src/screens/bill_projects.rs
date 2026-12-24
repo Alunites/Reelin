@@ -89,6 +89,10 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
             Line { p, f, st }
         })
         .filter(|l| match pick {
+            _ if ui.choisis.is_some() => ui
+                .choisis
+                .as_ref()
+                .is_some_and(|(_, v)| v.contains(&l.p.page)),
             Pick::All => in_period(s, &l.p, &l.f),
             Pick::PreSale => matches!(
                 l.st,
@@ -606,6 +610,18 @@ pub fn list(s: &Session, pick: Pick, t: &Tokens, cx: &mut Context<SocleApp>) -> 
                 .flex()
                 .flex_col()
                 .gap(px(12.))
+                .children(ui.choisis.as_ref().map(|(nom, _)| {
+                    div().flex().child(
+                        button("bill-choisis", t, BtnKind::Default, true)
+                            .child(nom.clone())
+                            .child(icon("x", 12., t.text_muted))
+                            .tooltip(tip("Revoir tous les dossiers"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.bill_go(View::Projects(pick), cx)
+                            }))
+                            .test_support(),
+                    )
+                }))
                 .child(strip)
                 .child(body),
             t,
@@ -916,13 +932,17 @@ fn pieces_a_creer(
             .on_click(cx.listener(move |this, _, _, cx| this.bill_new_purchase(Some(page), cx)))
             .test_support(),
         )
-        .child(carte(
-            "bp-new-expense",
-            "receipt",
-            "Note de frais",
-            "Fonction prévue : justificatif rangé dans le dossier",
-            false,
-        ))
+        .child(
+            carte(
+                "bp-new-expense",
+                "receipt",
+                "Note de frais",
+                "Un repas, un train, un hôtel : justificatif, TVA, remboursement",
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.bill_frais(None, Some(page), cx)))
+            .test_support(),
+        )
         .child(
             div()
                 .flex_1()
@@ -1969,6 +1989,7 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
         .filter(|p| p.project == Some(page.r()))
     {
         let id = p.id;
+        let modifiable = p.frais.is_some() && p.status != PurchaseStatus::Paid;
         list = list.child(
             row_of(format!("pj-buy-row-{id}"), t, false)
                 .on_mouse_down(
@@ -1998,6 +2019,9 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
                 ))
                 .child(cell(cols[5], super::bill_docs::purchase_chip(t, p.status)))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if modifiable {
+                        return this.bill_frais(Some(id), None, cx);
+                    }
                     if let Some(s) = this.session() {
                         s.billing.ui.purchase = Some(id);
                         s.billing.ui.bought = Bought::All;
@@ -2007,15 +2031,39 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
                 .test_support(),
         );
     }
-    div().flex().flex_col().gap(px(12.)).child(list).child(
-        div().child(
-            button("pj-new-purchase", t, BtnKind::Default, true)
-                .child(icon("plus", 14., t.text_muted))
-                .child(tr("New purchase"))
-                .on_click(cx.listener(move |this, _, _, cx| this.bill_new_purchase(Some(page), cx)))
-                .test_support(),
-        ),
-    )
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .children(super::bill_frais::carte(s, page, t, cx))
+        .child(list)
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(
+                    button("pj-new-expense", t, BtnKind::Default, true)
+                        .child(icon("plus", 14., t.text_muted))
+                        .child("Nouvelle note de frais")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.bill_frais(None, Some(page), cx)
+                            }),
+                        )
+                        .test_support(),
+                )
+                .child(
+                    button("pj-new-purchase", t, BtnKind::Default, true)
+                        .child(icon("plus", 14., t.text_muted))
+                        .child(tr("New purchase"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.bill_new_purchase(Some(page), cx)
+                            }),
+                        )
+                        .test_support(),
+                ),
+        )
 }
 
 /// Reelin (D-41) : les commandes passées et pas encore facturées, tous dossiers confondus.

@@ -10,7 +10,7 @@ use crate::Base;
 use crate::facturation::{Avoirs, Figures, Invoice, Purchase, Quote};
 use crate::ids::PageId;
 use crate::jours::{days, ymd};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Un exercice : son année de début et son mois de début.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,12 +84,24 @@ pub fn nom_mois(m: u32) -> &'static str {
     ][(m.clamp(1, 12) - 1) as usize]
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Marque {
-    pub nom: String,
-    pub couleur: String,
-    /// Facturé et en cours (HT, centimes) sur la période.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Couche {
+    Facture,
+    EnCours,
+    Probable,
+}
+
+/// Une somme posée sur un mois de l'exercice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mouvement {
+    pub page: Option<PageId>,
+    pub client: String,
+    pub responsable: String,
+    pub mois: usize,
+    pub couche: Couche,
     pub ca: i64,
+    /// Sa part de la marge brute du dossier, quand elle est connue ici.
+    pub marge: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,18 +112,84 @@ pub struct Chiffres {
     pub probable: [i64; 12],
     /// Facturé de l'exercice précédent, mois par mois (comparaison).
     pub facture_n1: [i64; 12],
-    pub marques: Vec<Marque>,
+    pub mouvements: Vec<Mouvement>,
     pub a_encaisser: i64,
     pub en_retard: i64,
     pub a_payer: i64,
     pub nb_a_payer: usize,
-    pub marge_reelle: Option<i64>,
+    /// Marge après le temps interne des dossiers entièrement facturés, et leur facturé.
+    pub marge_nette: Option<(i64, i64)>,
+}
+
+/// Le chiffre d'affaires d'un groupe (une marque, un client, un responsable, une période).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Groupe {
+    pub cle: String,
+    pub facture: i64,
+    pub en_cours: i64,
+    pub probable: i64,
+    pub marge: i64,
+    /// Le chiffre d'affaires dont la marge est connue : la base du taux.
+    pub ca_marge: i64,
+}
+
+impl Groupe {
+    /// Facturé et en cours : ce qui est signé.
+    pub fn ca(&self) -> i64 {
+        self.facture + self.en_cours
+    }
+    /// La marge brute, en points de base.
+    pub fn taux(&self) -> Option<i64> {
+        (self.ca_marge > 0).then(|| self.marge * 10_000 / self.ca_marge)
+    }
+    fn ajouter(&mut self, m: &Mouvement) {
+        match m.couche {
+            Couche::Facture => self.facture += m.ca,
+            Couche::EnCours => self.en_cours += m.ca,
+            Couche::Probable => self.probable += m.ca,
+        }
+        if let (Some(v), true) = (m.marge, m.couche != Couche::Probable) {
+            self.marge += v;
+            self.ca_marge += m.ca;
+        }
+    }
 }
 
 impl Chiffres {
     /// Somme d'une couche sur les mois `de..a`.
     pub fn somme(v: &[i64; 12], (de, a): (usize, usize)) -> i64 {
         v[de..a].iter().sum()
+    }
+    /// Tout ce qui tombe sur les mois `de..a`.
+    pub fn total(&self, (de, a): (usize, usize)) -> Groupe {
+        let mut g = Groupe::default();
+        for m in self.mouvements.iter().filter(|m| (de..a).contains(&m.mois)) {
+            g.ajouter(m);
+        }
+        g
+    }
+    /// Les dossiers de ce qui tombe sur les mois `de..a` et que `garde` retient.
+    pub fn dossiers(
+        &self,
+        (de, a): (usize, usize),
+        garde: impl Fn(&Mouvement) -> bool,
+    ) -> BTreeSet<PageId> {
+        self.mouvements
+            .iter()
+            .filter(|m| (de..a).contains(&m.mois) && garde(m))
+            .filter_map(|m| m.page)
+            .collect()
+    }
+    /// Le même, par groupe, dans l'ordre alphabétique des clés.
+    pub fn par(&self, (de, a): (usize, usize), cle: impl Fn(&Mouvement) -> String) -> Vec<Groupe> {
+        let mut v: BTreeMap<String, Groupe> = BTreeMap::new();
+        for m in self.mouvements.iter().filter(|m| (de..a).contains(&m.mois)) {
+            let k = cle(m);
+            let g = v.entry(k.clone()).or_default();
+            g.cle = k;
+            g.ajouter(m);
+        }
+        v.into_values().collect()
     }
 }
 
@@ -125,7 +203,6 @@ pub fn periode(p: u8) -> (usize, usize) {
     }
 }
 
-/// Calcule les chiffres du pilotage pour la période `p` de l'exercice qui contient `aujourdhui`.
 /// Les données que le calcul lit, prises par l'appelant.
 pub struct Entrees<'a> {
     pub factures: Vec<&'a Invoice>,
@@ -139,12 +216,36 @@ pub struct Entrees<'a> {
 /// voit la marge.
 pub struct DossierChiffre {
     pub page: PageId,
+    pub client: String,
+    pub responsable: String,
     pub echeance: Option<i64>,
     pub chiffres: Figures,
     pub voit_marge: bool,
 }
 
-pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
+impl DossierChiffre {
+    /// La marge brute et le chiffre d'affaires qui la porte : le réel d'un dossier soldé, sinon le
+    /// devis moins son objectif de coût.
+    fn marge_brute(&self) -> Option<(i64, i64)> {
+        let f = &self.chiffres;
+        let (marge, ca) = if f.soldee() {
+            (f.invoiced - f.purchases, f.invoiced)
+        } else {
+            (f.prevue()?, f.quoted)
+        };
+        (self.voit_marge && ca > 0).then_some((marge, ca))
+    }
+}
+
+/// Ce que l'on regarde : une marque (son identifiant ; vide : sans marque), un responsable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filtre {
+    pub marque: Option<String>,
+    pub responsable: Option<String>,
+}
+
+/// Les chiffres de l'exercice qui contient `aujourdhui`. La trésorerie ne se filtre pas.
+pub fn calculer(e: &Entrees, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
     let base = e.base;
     let ex = Exercice::de(aujourdhui, base.reglages.debut_exercice);
     let n1 = ex.precedent();
@@ -153,39 +254,72 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
         exercice: Some(ex),
         ..Default::default()
     };
-    let (de, a) = periode(p);
-    let dossier = |page: Option<PageId>| page.and_then(|pg| base.dossiers.get(&pg.to_string()));
-    let mut par_marque: BTreeMap<String, i64> = BTreeMap::new();
-    let mut ajouter_marque = |page: Option<PageId>, mois: usize, v: i64| {
-        if mois >= de && mois < a {
-            let m = dossier(page)
-                .and_then(|d| d.marque.clone())
-                .unwrap_or_default();
-            *par_marque.entry(m).or_default() += v;
-        }
+    let dossiers: BTreeMap<PageId, &DossierChiffre> =
+        e.dossiers.iter().map(|d| (d.page, d)).collect();
+    let garde = |page: Option<PageId>| {
+        filtre
+            .marque
+            .as_ref()
+            .is_none_or(|m| *m == marque_de(base, page))
+            && filtre.responsable.as_ref().is_none_or(|r| {
+                page.and_then(|p| dossiers.get(&p))
+                    .is_some_and(|d| d.responsable == *r)
+            })
+    };
+    let mut poser = |page: Option<PageId>, client: String, mois, couche, ca: i64| {
+        let marge = page
+            .and_then(|p| dossiers.get(&p))
+            .and_then(|d| d.marge_brute())
+            .map(|(m, base)| (i128::from(ca) * i128::from(m) / i128::from(base)) as i64);
+        let v = match couche {
+            Couche::Facture => &mut c.facture,
+            Couche::EnCours => &mut c.en_cours,
+            Couche::Probable => &mut c.probable,
+        };
+        v[mois] += ca;
+        c.mouvements.push(Mouvement {
+            page,
+            responsable: page
+                .and_then(|p| dossiers.get(&p))
+                .map(|d| d.responsable.clone())
+                .unwrap_or_default(),
+            client,
+            mois,
+            couche,
+            ca,
+            marge,
+        });
     };
     let avoirs = Avoirs::de(e.factures.iter().copied());
     for i in e.factures.iter().copied() {
         if !avoirs.compte(i) {
             continue;
         }
-        // Les lignes d'un avoir sont déjà négatives (`credit_lines`).
-        let v = i.totaux_eur().excl;
-        if let Some(m) = ex.mois_de(i.date) {
-            c.facture[m] += v;
-            ajouter_marque(i.project, m, v);
-        }
-        if let Some(m) = n1.mois_de(i.date) {
-            c.facture_n1[m] += v;
-        }
         let du = i.eur(avoirs.reste(i));
         c.a_encaisser += du;
         if avoirs.retard(i, aujourdhui).is_some() {
             c.en_retard += du;
         }
+        if !garde(i.project) {
+            continue;
+        }
+        // Les lignes d'un avoir sont déjà négatives (`credit_lines`).
+        let v = i.totaux_eur().excl;
+        if let Some(m) = ex.mois_de(i.date) {
+            poser(
+                i.project,
+                i.client.shown_name().to_owned(),
+                m,
+                Couche::Facture,
+                v,
+            );
+        }
+        if let Some(m) = n1.mois_de(i.date) {
+            c.facture_n1[m] += v;
+        }
     }
-    let mut reelles = vec![];
-    for pr in &e.dossiers {
+    let mut nette: Option<(i64, i64)> = None;
+    for pr in e.dossiers.iter().filter(|d| garde(Some(d.page))) {
         let f = &pr.chiffres;
         let signe = f.quote_status == Some(crate::facturation::QuoteStatus::Signed);
         if signe && f.to_invoice > 0 {
@@ -194,23 +328,40 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
                 .and_then(|d| ex.mois_de(d))
                 .unwrap_or(ce_mois)
                 .max(ce_mois);
-            c.en_cours[m] += f.to_invoice;
-            ajouter_marque(Some(pr.page), m, f.to_invoice);
+            poser(
+                Some(pr.page),
+                pr.client.clone(),
+                m,
+                Couche::EnCours,
+                f.to_invoice,
+            );
         }
         // Un dossier facturé en partie a déjà tous ses coûts : il paraîtrait en perte.
-        if f.soldee() && pr.voit_marge {
-            reelles.extend(f.reelle());
+        if f.soldee()
+            && pr.voit_marge
+            && let Some(m) = f.reelle()
+        {
+            let (a, b) = nette.unwrap_or_default();
+            nette = Some((a + m, b + f.invoiced));
         }
     }
     for q in e.devis.iter().copied() {
-        if q.status != crate::facturation::QuoteStatus::Sent {
+        if q.status != crate::facturation::QuoteStatus::Sent || !garde(q.project) {
             continue;
         }
-        let prob = dossier(q.project)
+        let prob = q
+            .project
+            .and_then(|p| base.dossiers.get(&p.to_string()))
             .map(|d| i64::from(d.probabilite.min(100)))
             .unwrap_or(50);
         let m = ex.mois_de(q.date + 30).unwrap_or(ce_mois).max(ce_mois);
-        c.probable[m] += q.totaux_eur().excl * prob / 100;
+        poser(
+            q.project,
+            q.client.shown_name().to_owned(),
+            m,
+            Couche::Probable,
+            q.totaux_eur().excl * prob / 100,
+        );
     }
     for pu in e.achats.iter().copied() {
         if pu.status == crate::facturation::PurchaseStatus::Approved {
@@ -218,25 +369,15 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             c.nb_a_payer += 1;
         }
     }
-    c.marge_reelle = (!reelles.is_empty()).then(|| reelles.iter().sum());
-    let mut marques: Vec<Marque> = par_marque
-        .into_iter()
-        .map(|(id, ca)| {
-            let m = base.marques.get(&id);
-            Marque {
-                nom: m
-                    .map(|m| m.nom.clone())
-                    .unwrap_or_else(|| "Sans marque".into()),
-                couleur: m
-                    .map(|m| m.couleur.clone())
-                    .unwrap_or_else(|| "#8f8f8f".into()),
-                ca,
-            }
-        })
-        .collect();
-    marques.sort_by_key(|m| std::cmp::Reverse(m.ca));
-    c.marques = marques;
+    c.marge_nette = nette;
     c
+}
+
+/// La marque d'un dossier (vide : aucune).
+pub fn marque_de(base: &Base, page: Option<PageId>) -> String {
+    page.and_then(|p| base.dossiers.get(&p.to_string()))
+        .and_then(|d| d.marque.clone())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -361,12 +502,15 @@ mod tests {
         };
         let signe = DossierChiffre {
             page: page(1),
+            client: "Client Exemple".into(),
+            responsable: "Léa".into(),
             echeance: Some(days(2027, 3, 15)),
             chiffres: Figures {
                 quote_status: Some(QuoteStatus::Signed),
                 to_invoice: 40_000,
                 invoiced: 90_000,
                 quoted: 130_000,
+                objectif: Some(52_000),
                 ..Default::default()
             },
             voit_marge: true,
@@ -378,7 +522,7 @@ mod tests {
             dossiers: vec![signe],
             base: &base,
         };
-        let c = calculer(&e, auj, 0);
+        let c = calculer(&e, auj, &Filtre::default());
         assert_eq!(c.exercice.unwrap().nom(), "2026-27");
         assert_eq!(
             (c.facture[0], c.facture[1]),
@@ -390,14 +534,30 @@ mod tests {
         // Envoyé le 20/12 : un mois plus tard (janvier), à 80 % ; sans dossier : 50 %, ce mois-ci.
         assert_eq!((c.probable[2], c.probable[1]), (40_000, 10_000));
         assert_eq!((c.a_payer, c.nb_a_payer), (1_200, 1));
-        assert_eq!(c.marques.len(), 1);
-        assert_eq!(
-            (c.marques[0].nom.as_str(), c.marques[0].ca),
-            ("Marque Exemple", 130_000)
-        );
+        let par_marque = c.par(periode(0), |m| marque_de(&base, m.page));
+        assert_eq!(par_marque.len(), 2, "la marque, et le devis sans dossier");
+        let g = &par_marque[1];
+        assert_eq!((g.cle.as_str(), g.ca()), ("m1", 130_000));
+        // Prévue : 130 000 − 52 000, soit 60 %.
+        assert_eq!((g.marge, g.taux()), (78_000, Some(6_000)));
+        let seul = |marque: &str, r: Option<&str>| {
+            calculer(
+                &e,
+                auj,
+                &Filtre {
+                    marque: Some(marque.into()),
+                    responsable: r.map(Into::into),
+                },
+            )
+            .total(periode(0))
+        };
+        assert_eq!(seul("m1", None).ca(), 130_000);
+        assert_eq!(seul("m1", Some("Léa")).ca(), 130_000);
+        assert_eq!(seul("m1", Some("Hugo")).ca(), 0);
+        assert_eq!(seul("", None).probable, 10_000);
         // TTC dû des factures ; un avoir ne réduit pas ce qui reste à encaisser (comportement repris).
         assert_eq!(c.a_encaisser, 120_000 + 84_000);
-        // Premier quadrimestre seulement pour les marques : novembre à février.
-        assert_eq!(calculer(&e, auj, 1).marques[0].ca, 90_000);
+        // Premier quadrimestre : novembre à février.
+        assert_eq!(c.total(periode(1)).ca(), 90_000);
     }
 }

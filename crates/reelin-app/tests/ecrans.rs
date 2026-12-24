@@ -1356,3 +1356,107 @@ fn un_devis_se_tape_et_suit_son_client(cx: &mut TestAppContext) {
     assert!(nom.ends_with(".pdf") && !pdf.is_empty());
     cliquer(h, "bq-devise", cx);
 }
+
+/// Une note de frais : saisie en TTC, TVA de l'hôtel, justificatif rangé, validation, liste des
+/// frais à rembourser, puis l'écart avec la provision refacturé une seule fois.
+#[gpui_kit::test]
+fn une_note_de_frais_de_bout_en_bout(cx: &mut TestAppContext) {
+    use reelin_core::facturation::PurchaseStatus;
+    use reelin_socle::billing::{self as b, VersReelin};
+    let (h, app) = ouvrir_sur("dossiers", Some("dossier"), cx);
+    let page = session(&app, cx, |s| {
+        let reelin_socle::screens::billing::View::Project(p) = s.billing.ui.view else {
+            panic!("un dossier ouvert");
+        };
+        p
+    });
+    cliquer(h, "bp-new-expense", cx);
+    let champ = |k: &str, cx: &mut TestAppContext| {
+        let k = format!("dlg.fr.{k}");
+        for _ in 0..3 {
+            cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+        }
+        session(&app, cx, |s| s.billing.ui.boxes.map[&k].input.clone())
+    };
+    let c = champ("fournisseur", cx);
+    ecrire_dans(h, &c, "Hôtel du Port", cx);
+    cliquer(h, "frais-categorie", cx);
+    cliquer(h, "bpick-0", cx);
+    let c = champ("l.0.libelle", cx);
+    ecrire_dans(h, &c, "Chambre", cx);
+    let c = champ("l.0.montant", cx);
+    ecrire_dans(h, &c, "110", cx);
+    cliquer(h, "frais-l-plus", cx);
+    let c = champ("l.1.libelle", cx);
+    ecrire_dans(h, &c, "Petit-déjeuner", cx);
+    let c = champ("l.1.montant", cx);
+    ecrire_dans(h, &c, "14", cx);
+    let f = std::env::temp_dir().join(format!("reelin-frais-{}.pdf", std::process::id()));
+    std::fs::write(&f, b"%PDF-1.4 essai").unwrap();
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    cleis.update(cx, |a, cx| a.bill_frais_fichier(f.clone(), cx));
+    std::fs::remove_file(&f).unwrap();
+    cx.run_until_parked();
+    cliquer(h, "bill-dlg-ok", cx);
+    let note = |cx: &mut TestAppContext| {
+        session(&app, cx, |s| {
+            b::purchases(s)
+                .into_iter()
+                .find(|p| p.supplier_name == "Hôtel du Port")
+                .cloned()
+                .expect("la note est écrite")
+        })
+    };
+    let p = note(cx);
+    assert_eq!((p.excl, p.vat), (12_273, 127), "petit-déjeuner seul");
+    assert_eq!(p.description, "Chambre, Petit-déjeuner");
+    assert_eq!(p.project, Some(page.r()));
+    assert_eq!(
+        p.file.as_ref().unwrap().1.split('.').next_back(),
+        Some("pdf")
+    );
+    cleis.update(cx, |a, cx| {
+        a.bill_purchase_status(p.id, PurchaseStatus::Approved, cx)
+    });
+    let p = note(cx);
+    assert!(reelin_core::frais::rembourse_a(&p).is_some());
+    // Modifiée après validation : à revalider.
+    cleis.update(cx, |a, cx| a.bill_frais(Some(p.id), None, cx));
+    cx.run_until_parked();
+    let c = champ("l.0.montant", cx);
+    ecrire_dans(h, &c, "120", cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(note(cx).status, PurchaseStatus::Received);
+}
+
+#[gpui_kit::test]
+fn le_pilotage_se_regle_et_ouvre_ses_dossiers(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir("pilotage", cx);
+    let objectif = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, _| {
+            a.base
+                .reglages
+                .objectifs
+                .values()
+                .copied()
+                .max()
+                .unwrap_or(0)
+        })
+    };
+    let avant = objectif(cx);
+    cliquer(h, "pl-obj-2-false", cx);
+    let champ = app.read_with(cx, |a, _| a.pilotage.champ().expect("la case est ouverte"));
+    ecrire_dans(h, &champ, "88 000", cx);
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    assert_ne!(avant, 8_800_000);
+    assert_eq!(objectif(cx), 8_800_000);
+    // Un groupe ouvre ses dossiers, et seulement eux.
+    cliquer(h, "pl-clients", cx);
+    cliquer(h, "pl-groupe-0", cx);
+    let choisis = session(&app, cx, |s| s.billing.ui.choisis.clone());
+    assert!(!choisis.expect("un choix").1.is_empty());
+    cliquer(h, "bill-choisis", cx);
+    assert!(session(&app, cx, |s| s.billing.ui.choisis.is_none()));
+}

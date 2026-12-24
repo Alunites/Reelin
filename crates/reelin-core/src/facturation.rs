@@ -1135,6 +1135,9 @@ pub struct Purchase {
     pub rebilled_on: Option<DocId>,
     /// Its file, kept as a sealed blob of the Billing space (`blob id`, file name).
     pub file: Option<(String, String)>,
+    /// Reelin : une note de frais (qui a payé, la ventilation par taux).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frais: Option<crate::frais::Frais>,
     pub created: Timestamp,
     pub updated: Timestamp,
 }

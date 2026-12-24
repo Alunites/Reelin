@@ -114,6 +114,22 @@ pub fn ouvrir(
         "devis-apercu" => devis(app, cx, |s| s.billing.ui.preview = true),
         "dossier" => dossier(app, ProjTab::Overview, cx),
         "dossier-temps" => dossier(app, ProjTab::Time, cx),
+        "dossier-achats" => dossier(app, ProjTab::Purchases, cx),
+        "note-frais" => {
+            dossier(app, ProjTab::Purchases, cx);
+            if let Some(c) = app.cleis.clone() {
+                c.update(cx, |a, cx| {
+                    let id = a.session().and_then(|s| {
+                        reelin_socle::billing::purchases(s)
+                            .into_iter()
+                            .filter(|p| p.frais.is_some())
+                            .max_by_key(|p| p.excl)
+                            .map(|p| p.id)
+                    });
+                    a.bill_frais(id, None, cx)
+                });
+            }
+        }
         _ => {}
     }
 }

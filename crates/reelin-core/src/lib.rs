@@ -15,6 +15,7 @@ pub mod devises;
 pub mod electronique;
 pub mod export;
 pub mod facturation;
+pub mod frais;
 pub mod historique;
 pub mod ia;
 pub mod ids;

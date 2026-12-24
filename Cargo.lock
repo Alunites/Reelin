@@ -8506,6 +8506,7 @@ dependencies = [
  "reelin-docs",
  "reelin-pipette",
  "reelin-socle",
+ "resvg 0.46.0",
  "rust_xlsxwriter",
  "seamline-crypto",
  "seamline-net",

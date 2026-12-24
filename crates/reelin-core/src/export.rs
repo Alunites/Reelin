@@ -282,6 +282,8 @@ impl Contenu {
                 ("tva", "TVA"),
                 ("ttc", "Total TTC"),
                 ("refacture", "À refacturer"),
+                ("note", "Note de frais"),
+                ("a_verifier", "TVA à vérifier"),
                 ("justificatif", "Justificatif"),
             ],
             Contenu::Temps => &[
@@ -539,6 +541,14 @@ pub fn tableau(m: &Modele, d: &Donnees) -> Tableau {
                     "tva" => Cellule::Montant(p.vat),
                     "ttc" => Cellule::Montant(p.excl + p.vat),
                     "refacture" => Cellule::texte(if p.rebill { "Oui" } else { "Non" }),
+                    "note" => Cellule::texte(if p.frais.is_some() { "Oui" } else { "Non" }),
+                    "a_verifier" => {
+                        Cellule::texte(if p.frais.as_ref().is_some_and(|f| f.a_verifier()) {
+                            "Oui"
+                        } else {
+                            "Non"
+                        })
+                    }
                     "justificatif" => {
                         Cellule::texte(p.file.as_ref().map(|f| f.1.clone()).unwrap_or_default())
                     }

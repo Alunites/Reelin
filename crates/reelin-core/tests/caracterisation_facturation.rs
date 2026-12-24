@@ -1142,6 +1142,7 @@ fn formats(r: &mut String) {
         person: Some(ContactId(u(22))),
         category: "Freelance".into(),
         status: PurchaseStatus::Approved,
+        frais: None,
         rebill: true,
         rebilled_on: Some(u(12)),
         file: Some(("blob-1".into(), "facture.pdf".into())),

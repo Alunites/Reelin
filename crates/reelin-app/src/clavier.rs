@@ -84,6 +84,7 @@ impl ReelinApp {
         let ferme = if self.calendrier.take().is_some()
             || self.menu_objectif.take().is_some()
             || self.palette.take().is_some()
+            || self.pilotage.fermer()
         {
             true
         } else if self.menu_entreprise {

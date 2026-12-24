@@ -58,6 +58,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **24/12/2026, frais et pilotage** : `frais` sur `bpurchase` (qui a payé, lignes : libellé, TTC, taux, TVA récupérable ou non) et `objectifs_marge` sur `r.settings` (points de base, mêmes clés que `objectifs`), écrits seulement quand ils servent.
 - **24/12/2026, lot du devis** : nouvelle sorte `r.terms`. Sur `bquote` et `binvoice` : `devise`, `cours` (dix-millièmes d'unité pour 1 €), `langue` ; sur leur client : `pays`, `regime`, `mention_tva` ; sur `bquote` : `deplacement` ; sur une ligne : `accord`, `provision`. Sur `r.catalog`, une activité : `accords` (client, prix, du, au) et `provision`. Tous écrits seulement quand ils servent.
 - **23/12/2026, modèles et facture électronique** : nouvelles sortes `r.template`, `r.transmission` et `r.received`. `escompte` sur `bset` (mention d'escompte), écrit seulement quand il est rempli. Aucune autre fiche ne change.
 - **23/12/2026, nuit** : marges, temps et exports. Nouvelles sortes `r.time` et `r.export`. `r.costs` ne garde plus qu'un coût moyen d'une journée (aucune donnée de salaire) ; les anciennes fiches de coûts par personne ne sont plus lues. Sur `r.catalog` : `part_defaut`, `remise_max`, `part` d'un dossier, `plancher`, `plafond` et `options` d'une activité. Sur le devis : `estimation` (objectif de coût, figé à l'envoi, corrections datées) et `accord` ; sur une ligne : `variante`. Tous écrits seulement quand ils servent.

@@ -6,6 +6,7 @@ pub mod bill_couts;
 pub mod bill_devis;
 pub mod bill_docs;
 pub mod bill_electronique;
+pub mod bill_frais;
 pub mod bill_modeles;
 pub mod bill_projects;
 pub mod bill_rates;

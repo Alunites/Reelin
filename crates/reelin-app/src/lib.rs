@@ -20,6 +20,7 @@ pub mod import;
 pub mod kit;
 pub mod menu;
 pub mod pilotage;
+pub mod pilotage_export;
 pub mod pont;
 pub mod screens;
 pub mod store;

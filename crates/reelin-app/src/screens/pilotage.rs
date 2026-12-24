@@ -1,24 +1,430 @@
-//! Pilotage (D-40, D-41, maquette validée le 13/12/2026) : exercice et quadrimestres, chiffre
-//! d'affaires facturé, en cours et probable, par marque, objectifs.
+//! Pilotage (D-40, D-41, maquette « Pilotage2 ») : l'exercice en trois couches (facturé, en cours,
+//! probable) et sa marge, par quadrimestre ou par mois ; par marque, par responsable, par client ;
+//! objectifs fixés sur place ; tout ce qui est montré s'exporte.
 
 use crate::app::{Onglet, ReelinApp};
 use crate::kit::{self, clic};
-use crate::pilotage::{Chiffres, Exercice, calculer, nom_mois, periode};
+use crate::pilotage::*;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Hsla, SharedString, Window, div, px};
-use reelin_socle::screens::billing::{Bought, Liste, View};
+use gpui_kit::{
+    AnyElement, Context, Div, Entity, Hsla, SharedString, Subscription, Window, div, px,
+};
+use reelin_core::export::Cellule;
+use reelin_socle::billing::{self as b, VersCleis};
+use reelin_socle::screens::billing::{Bought, Liste, Pick, View};
 use reelin_socle::theme::*;
-use reelin_socle::ui::{self, W_MEDIUM, W_STRONG};
+use reelin_socle::ui::{self, BtnKind, W_MEDIUM, W_STRONG};
 
-/// « 152,6 k€ ».
-fn keur(c: i64) -> String {
-    let k = c as f64 / 100_000.;
-    let s = format!("{k:.1}").replace('.', ",");
-    format!("{} k€", s.trim_end_matches(",0"))
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vue {
+    #[default]
+    Ensemble,
+    Marques,
+    Responsables,
+    Clients,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    Marques,
+    Responsables,
+    Exporter,
+    /// Le détail d'une colonne du graphique.
+    Colonne(usize),
+}
+
+/// Un objectif en cours de saisie : son quadrimestre, chiffre d'affaires ou marge.
+struct Case {
+    q: usize,
+    marge: bool,
+    champ: Entity<InputState>,
+    _abonnement: Subscription,
+}
+
+#[derive(Default)]
+pub struct PilotageUi {
+    pub vue: Vue,
+    /// 0 l'exercice, 1 à 3 un quadrimestre.
+    periode: u8,
+    n1: bool,
+    par_mois: bool,
+    filtre: Filtre,
+    menu: Option<Menu>,
+    case: Option<Case>,
+}
+
+impl PilotageUi {
+    /// La case d'objectif ouverte.
+    pub fn champ(&self) -> Option<Entity<InputState>> {
+        self.case.as_ref().map(|c| c.champ.clone())
+    }
+    /// Échap : ferme le menu ou la case ouverts.
+    pub fn fermer(&mut self) -> bool {
+        self.menu.take().is_some() || self.case.take().is_some()
+    }
 }
 
 fn eur(c: i64) -> String {
-    reelin_socle::billing::whole(c, "EUR")
+    b::whole(c, "EUR")
+}
+
+fn signe(c: i64) -> String {
+    format!("{}{}", if c > 0 { "+ " } else { "" }, eur(c))
+}
+
+/// « 60 % » ; points de base.
+fn taux(bp: i64) -> String {
+    format!("{} %", (bp as f64 / 100.).round() as i64)
+}
+
+fn nom_du_mois(ex: Exercice, i: usize) -> &'static str {
+    nom_mois(((ex.mois - 1 + i as u32) % 12) + 1)
+}
+
+fn nom_periode(ex: Exercice, (de, a): (usize, usize)) -> String {
+    format!("{} à {}", nom_du_mois(ex, de), nom_du_mois(ex, a - 1))
+}
+
+/// Tout ce que l'écran montre et exporte.
+fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exercice, Page)> {
+    let s = app.session(cx)?;
+    let ui = &app.pilotage;
+    let jour = reelin_socle::screens::commun::today();
+    let c = calculer(s, &app.base, jour, &ui.filtre);
+    let ex = c.exercice?;
+    let r = &app.base.reglages;
+    let tout = ui.filtre == Filtre::default();
+    // Les objectifs valent pour toute l'organisation : sans filtre seulement.
+    let objectif = |q: usize| tout.then(|| r.objectifs.get(&ex.cle(q)).copied()).flatten();
+    let objectif_marge = |q: usize| {
+        tout.then(|| r.objectifs_marge.get(&ex.cle(q)).copied())
+            .flatten()
+            .map(i64::from)
+    };
+    let per = periode(ui.periode);
+    let g = c.total(per);
+    let ce_mois = ex.mois_de(jour).unwrap_or(0);
+    let quads: Vec<usize> = match ui.periode {
+        0 => vec![1, 2, 3],
+        q => vec![q as usize],
+    };
+    let lignes: Vec<LigneObjectif> = quads
+        .iter()
+        .map(|&q| {
+            let p = periode(q as u8);
+            LigneObjectif {
+                q,
+                nom: nom_periode(ex, p),
+                commence: p.0 <= ce_mois,
+                objectif: objectif(q),
+                objectif_marge: objectif_marge(q),
+                g: c.total(p),
+            }
+        })
+        .collect();
+    let vise: Option<i64> = lignes
+        .iter()
+        .map(|l| l.objectif)
+        .collect::<Option<Vec<_>>>()
+        .map(|v| v.iter().sum());
+    let vise_marge = marge_visee(&lignes);
+    let ecart = ecart_a_date(&lignes);
+    let n1 = Chiffres::somme(&c.facture_n1, per);
+    let part = |v: i64, sur: i64| (v * 100).checked_div(sur).unwrap_or(0);
+    let evolution = (n1 > 0).then(|| part(g.facture - n1, n1));
+    let tuiles = vec![
+        Tuile {
+            nom: "Facturé",
+            valeur: eur(g.facture),
+            sous: match (vise.filter(|v| *v > 0), evolution) {
+                (_, Some(e)) if ui.n1 => {
+                    format!("{}{e} % sur N-1", if e > 0 { "+ " } else { "" })
+                }
+                (Some(v), _) => format!("{} % de l'objectif", part(g.facture, v)),
+                _ => "HT, sur la période".into(),
+            },
+            aide: "Factures émises, avoirs déduits",
+            etat: Etat::Neutre,
+        },
+        Tuile {
+            nom: "En cours et probable",
+            valeur: eur(g.en_cours + g.probable),
+            sous: format!("dont {} signés", eur(g.en_cours)),
+            aide: "Devis signés à facturer, et devis envoyés selon la chance de leur dossier",
+            etat: Etat::Neutre,
+        },
+        Tuile {
+            nom: "Marge brute",
+            valeur: g.taux().map_or("—".into(), |_| eur(g.marge)),
+            sous: match (g.taux(), vise_marge) {
+                (Some(x), Some(v)) => format!("{} · objectif {}", taux(x), taux(v)),
+                (Some(x), None) => taux(x),
+                _ => "Pas encore de dossier chiffré".into(),
+            },
+            aide: "Le chiffre d'affaires moins les achats ; pour un dossier en cours, d'après l'objectif de coût du devis",
+            etat: match (g.taux(), vise_marge) {
+                (Some(x), Some(v)) if x < v => Etat::Sous,
+                (Some(_), _) => Etat::Bien,
+                _ => Etat::Neutre,
+            },
+        },
+        Tuile {
+            nom: "Marge nette",
+            valeur: c.marge_nette.map_or("—".into(), |(m, _)| eur(m)),
+            sous: c
+                .marge_nette
+                .filter(|(_, v)| *v > 0)
+                .map_or("Aucun dossier entièrement facturé".into(), |(m, v)| {
+                    format!("{} % des dossiers soldés", part(m, v))
+                }),
+            aide: "Le facturé moins les achats et le temps interne, des dossiers entièrement facturés",
+            etat: Etat::Neutre,
+        },
+        Tuile {
+            nom: "Écart à l'objectif",
+            valeur: ecart.map_or("—".into(), signe),
+            sous: match (ecart, tout) {
+                (Some(_), _) => "à date, facturé et en cours".into(),
+                (None, false) => "Sans filtre seulement".into(),
+                _ => "Pas d'objectif fixé".into(),
+            },
+            aide: "Les quadrimestres commencés : facturé et en cours, moins l'objectif",
+            etat: match ecart {
+                Some(e) if e < 0 => Etat::Sous,
+                Some(_) => Etat::Bien,
+                None => Etat::Neutre,
+            },
+        },
+    ];
+    let colonnes: Vec<Colonne> = if ui.par_mois {
+        (per.0..per.1)
+            .map(|m| Colonne {
+                nom: nom_du_mois(ex, m).to_owned(),
+                mois: (m, m + 1),
+                g: c.total((m, m + 1)),
+                n1: ui.n1.then(|| c.facture_n1[m]),
+                objectif: None,
+            })
+            .collect()
+    } else {
+        lignes
+            .iter()
+            .map(|l| {
+                let p = periode(l.q as u8);
+                Colonne {
+                    nom: l.nom.clone(),
+                    mois: p,
+                    g: l.g.clone(),
+                    n1: ui.n1.then(|| Chiffres::somme(&c.facture_n1, p)),
+                    objectif: l.objectif,
+                }
+            })
+            .collect()
+    };
+    let groupes = grouper(app, &c, ui.vue, per);
+    let titre = match ui.vue {
+        Vue::Ensemble => "Chiffre d'affaires et marge",
+        Vue::Marques => "Par marque",
+        Vue::Responsables => "Par responsable",
+        Vue::Clients => "Par client",
+    };
+    let mut sous = format!("Exercice {}", ex.nom());
+    if ui.periode > 0 {
+        sous += &format!(" · {}", nom_periode(ex, per));
+    }
+    if let Some(m) = &ui.filtre.marque {
+        sous += &format!(" · {}", nom_marque(app, m));
+    }
+    if let Some(r) = &ui.filtre.responsable {
+        sous += &format!(" · {}", nom_ou(r, "Sans responsable"));
+    }
+    let page = Page {
+        titre,
+        sous,
+        tuiles,
+        colonnes,
+        objectifs: lignes,
+        groupes,
+    };
+    Some((c, ex, page))
+}
+
+fn nom_ou(nom: &str, sinon: &str) -> String {
+    if nom.is_empty() { sinon } else { nom }.to_owned()
+}
+
+fn nom_marque(app: &ReelinApp, id: &str) -> String {
+    app.base
+        .marques
+        .get(id)
+        .map_or_else(|| "Sans marque".to_owned(), |m| m.nom.clone())
+}
+
+/// Les lignes d'une vue. Marques et clients par chiffre d'affaires ; les personnes par ordre
+/// alphabétique, jamais classées.
+fn grouper(app: &ReelinApp, c: &Chiffres, vue: Vue, per: (usize, usize)) -> Vec<LigneGroupe> {
+    if vue == Vue::Ensemble {
+        return vec![];
+    }
+    let cle = |m: &Mouvement| match vue {
+        Vue::Marques => marque_de(&app.base, m.page),
+        Vue::Responsables => m.responsable.clone(),
+        _ => m.client.clone(),
+    };
+    let mut v: Vec<LigneGroupe> = c
+        .par(per, cle)
+        .into_iter()
+        .map(|g| LigneGroupe {
+            nom: match vue {
+                Vue::Marques => nom_marque(app, &g.cle),
+                Vue::Responsables => nom_ou(&g.cle, "Sans responsable"),
+                _ => nom_ou(&g.cle, "Sans client"),
+            },
+            dossiers: c.dossiers(per, |m| cle(m) == g.cle),
+            g,
+        })
+        .collect();
+    if vue == Vue::Responsables {
+        v.sort_by_key(|l| cleis_core::text::fold(&l.nom));
+    } else {
+        v.sort_by_key(|l| std::cmp::Reverse(l.g.ca()));
+    }
+    v
+}
+
+fn carte(t: &Tokens) -> Div {
+    div()
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .rounded(RADIUS_LG)
+        .border_1()
+        .border_color(t.line)
+        .bg(t.surface_raised)
+}
+
+/// Un bouton qui ouvre un menu sous lui.
+fn avec_menu(
+    app: &ReelinApp,
+    m: Menu,
+    bouton: gpui_kit::Stateful<Div>,
+    boite: Option<Div>,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let ouvert = app.pilotage.menu == Some(m);
+    div()
+        .relative()
+        .child(clic(
+            bouton.when(ouvert, |d| d.bg(t.surface_active)),
+            cx,
+            move |this, _, _| {
+                this.pilotage.menu = (this.pilotage.menu != Some(m)).then_some(m);
+            },
+        ))
+        .when_some(boite.filter(|_| ouvert), |d, x| {
+            d.child(ui::popup_below(
+                x.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.pilotage.menu = None;
+                    cx.notify();
+                })),
+                CONTROL_MD,
+            ))
+        })
+}
+
+/// Un filtre : tout, ou une valeur.
+fn filtre(
+    app: &ReelinApp,
+    m: Menu,
+    tous: &'static str,
+    choix: Vec<(String, String)>,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let actuel = match m {
+        Menu::Marques => &app.pilotage.filtre.marque,
+        _ => &app.pilotage.filtre.responsable,
+    };
+    let nom = actuel
+        .as_ref()
+        .and_then(|a| choix.iter().find(|(id, _)| id == a))
+        .map_or(tous.to_owned(), |(_, n)| n.clone());
+    let actif = actuel.is_some();
+    let mut boite = ui::menu_box(t);
+    let entrees = std::iter::once((None, tous.to_owned()))
+        .chain(choix.into_iter().map(|(id, n)| (Some(id), n)));
+    for (i, (id, n)) in entrees.enumerate() {
+        boite = boite.child(clic(
+            ui::menu_item(format!("pl-choix-{m:?}-{i}"), t, None, n, false),
+            cx,
+            move |this, _, _| {
+                let f = &mut this.pilotage.filtre;
+                match m {
+                    Menu::Marques => f.marque = id.clone(),
+                    _ => f.responsable = id.clone(),
+                }
+                this.pilotage.menu = None;
+            },
+        ));
+    }
+    let bouton = ui::button(
+        SharedString::from(format!("pl-filtre-{m:?}")),
+        t,
+        if actif {
+            BtnKind::Default
+        } else {
+            BtnKind::Ghost
+        },
+        false,
+    )
+    .child(nom)
+    .child(ui::icon("chevron", 12., t.text_muted));
+    avec_menu(app, m, bouton, Some(boite), t, cx)
+}
+
+/// Des choix côte à côte.
+fn segments(
+    id: &'static str,
+    noms: Vec<(String, String)>,
+    actif: usize,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+    f: impl Fn(&mut PilotageUi, usize) + Clone + 'static,
+) -> Div {
+    let mut d = div()
+        .flex()
+        .gap(px(2.))
+        .p(px(2.))
+        .bg(t.bg)
+        .border_1()
+        .border_color(t.line_strong)
+        .rounded(RADIUS_MD);
+    for (i, (nom, aide)) in noms.into_iter().enumerate() {
+        let on = i == actif;
+        let f = f.clone();
+        d = d.child(clic(
+            div()
+                .id(SharedString::from(format!("{id}-{i}")))
+                .h(px(22.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .rounded(RADIUS_SM)
+                .text_color(if on { t.text } else { t.text_muted })
+                .when(on, |d| d.bg(t.surface_active))
+                .when(!aide.is_empty(), |d| d.tooltip(ui::tip(aide)))
+                .child(nom),
+            cx,
+            move |this, _, _| {
+                this.pilotage.menu = None;
+                f(&mut this.pilotage, i)
+            },
+        ));
+    }
+    d
 }
 
 pub fn render(
@@ -27,39 +433,80 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
-    let jour = reelin_socle::screens::commun::today();
-    let p = app.pilotage_periode;
-    let (c, droit) = match app.cleis.as_ref().map(|c| &c.read(cx).phase) {
-        Some(reelin_socle::app::Phase::Main(s)) => (
-            calculer(s, &app.base, jour, p),
-            reelin_socle::billing::is_admin(s),
-        ),
-        _ => (Chiffres::default(), false),
+    let Some((c, ex, page)) = preparer(app, cx) else {
+        return div().size_full();
     };
-    let ex = c
-        .exercice
-        .unwrap_or_else(|| Exercice::de(jour, app.base.reglages.debut_exercice));
-    let per = periode(p);
-    let n1 = app.pilotage_n1;
-
-    // Colonne de gauche.
-    let mut side = kit::sidebar(t)
-        .child(clic(
-            kit::side_item(
-                "pl-vue",
+    let droit = app.facturation_admin(cx);
+    let side = colonne(app, &c, droit, t, cx);
+    if app.exports.ouvert {
+        return div()
+            .size_full()
+            .flex()
+            .child(side)
+            .child(super::exports::centre(app, t, cx));
+    }
+    let per = periode(app.pilotage.periode);
+    let mut corps = div()
+        .id("pilotage")
+        .flex_1()
+        .min_w_0()
+        .overflow_y_scroll()
+        .p(px(20.))
+        .px(px(24.))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(entete(app, ex, t, cx))
+        .child(tuiles(&page, t));
+    if app.pilotage.vue == Vue::Ensemble {
+        corps = corps
+            .child(graphique(app, &c, &page, t, cx))
+            .child(objectifs(app, &page, droit, t, cx));
+        if app.ouvert(Onglet::Prospection, cx) && app.pilotage.filtre == Filtre::default() {
+            let de = ex.jour_du_mois(per.0 as u32);
+            let a = ex.jour_du_mois(per.1 as u32) - 1;
+            let devis = app.session(cx).map(b::quotes).unwrap_or_default();
+            corps = corps.child(parcours(
+                &reelin_core::parcours::calculer(&app.base, devis, de, a),
                 t,
-                "Vue d'ensemble",
-                None,
-                None,
-                !app.exports.ouvert,
-            ),
+            ));
+        }
+    } else {
+        corps = corps.child(groupes(app, &page, t, cx));
+    }
+    div().size_full().flex().child(side).child(corps)
+}
+
+fn colonne(
+    app: &ReelinApp,
+    c: &Chiffres,
+    droit: bool,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let mut side = kit::sidebar(t);
+    for (id, nom, vue) in [
+        ("pl-vue", "Vue d'ensemble", Vue::Ensemble),
+        ("pl-marques", "Par marque", Vue::Marques),
+        ("pl-responsables", "Par responsable", Vue::Responsables),
+        ("pl-clients", "Par client", Vue::Clients),
+    ] {
+        let on = !app.exports.ouvert && app.pilotage.vue == vue;
+        side = side.child(clic(
+            kit::side_item(id, t, nom, None, None, on),
             cx,
-            |this, _, _| this.exports.ouvert = false,
-        ))
+            move |this, _, _| {
+                this.exports.ouvert = false;
+                this.pilotage.fermer();
+                this.pilotage.vue = vue;
+            },
+        ));
+    }
+    side = side
         .child(clic(
             kit::side_item("pl-marges", t, "Marges par dossier", None, None, false),
             cx,
-            |this, _, cx| this.voir_liste(View::Projects(Default::default()), cx),
+            |this, _, cx| this.voir_liste(View::Projects(Pick::All), cx),
         ))
         .child(clic(
             kit::side_item("pl-exports", t, "Exports", None, None, app.exports.ouvert),
@@ -67,6 +514,11 @@ pub fn render(
             |this, _, _| this.exports.ouvert = true,
         ));
     if droit {
+        let retard = if c.en_retard > 0 {
+            format!("dont {} en retard", eur(c.en_retard))
+        } else {
+            "Rien en retard".into()
+        };
         side = side
             .child(kit::side_title(t, "Trésorerie"))
             .child(clic(
@@ -74,15 +526,21 @@ pub fn render(
                     "pl-encaisser",
                     t,
                     "À encaisser",
-                    Some(keur(c.a_encaisser)),
+                    Some(eur(c.a_encaisser)),
                     None,
                     false,
-                ),
+                )
+                .tooltip(ui::tip(retard)),
                 cx,
                 |this, _, cx| this.voir_liste_filtree(View::Invoices, Liste::AEncaisser, None, cx),
             ))
             .child(clic(
-                kit::side_item("pl-payer", t, "À payer", Some(keur(c.a_payer)), None, false),
+                kit::side_item("pl-payer", t, "À payer", Some(eur(c.a_payer)), None, false)
+                    .tooltip(ui::tip(reelin_socle::i18n::plural(
+                        c.nb_a_payer,
+                        "{} facture fournisseur",
+                        "{} factures fournisseurs",
+                    ))),
                 cx,
                 |this, _, cx| {
                     this.voir_liste_filtree(
@@ -92,195 +550,121 @@ pub fn render(
                         cx,
                     )
                 },
-            ))
-            .child(
-                kit::side_item("pl-rappro", t, "Rapprochements", None, None, false)
-                    .opacity(0.5)
-                    .tooltip(ui::tip("Fonction prévue : relevés bancaires et factures")),
-            );
+            ));
     }
-    side = side.child(div().flex_1()).child(
-        clic(
-            kit::side_item("pl-exercice", t, "Exercice et objectifs", None, None, false).tooltip(
-                ui::tip("Début d'exercice et objectifs par quadrimestre (administrateurs)"),
-            ),
-            cx,
-            |this, window, cx| this.dialogue_reglages(window, cx),
-        )
-        .when(!droit, |d| d.opacity(0.5)),
-    );
+    side.child(div().flex_1()).child(clic(
+        kit::side_item("pl-exercice", t, "Réglages du pilotage", None, None, false)
+            .tooltip(ui::tip("Le mois où commence l'exercice")),
+        cx,
+        |this, window, cx| this.reglages_exercice(window, cx),
+    ))
+}
 
-    if app.exports.ouvert {
-        return div()
-            .size_full()
-            .flex()
-            .child(side)
-            .child(super::exports::centre(app, t, cx));
-    }
-
-    // En-tête : exercice, période, comparaison.
-    let mut choix = div()
-        .flex()
-        .gap(px(2.))
-        .p(px(2.))
-        .bg(t.bg)
-        .border_1()
-        .border_color(t.line_strong)
-        .rounded(RADIUS_MD);
-    for (i, nom) in ["Exercice", "Q1", "Q2", "Q3"].into_iter().enumerate() {
-        let i = i as u8;
-        let (de, a) = periode(i);
-        let aide = format!(
-            "{} à {}",
-            nom_mois(((ex.mois - 1 + de as u32) % 12) + 1),
-            nom_mois(((ex.mois - 1 + a as u32 - 1) % 12) + 1)
-        );
-        let on = p == i;
-        choix = choix.child(clic(
-            div()
-                .id(SharedString::from(format!("pl-per-{i}")))
-                .h(px(22.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .rounded(RADIUS_SM)
-                .text_color(if on { t.text } else { t.text_muted })
-                .when(on, |d| d.bg(t.surface_active))
-                .tooltip(ui::tip(aide))
-                .child(nom),
+fn entete(app: &ReelinApp, ex: Exercice, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let marques = app
+        .base
+        .marques
+        .values()
+        .map(|m| (m.id.clone(), m.nom.clone()))
+        .chain([(String::new(), "Sans marque".to_owned())])
+        .collect();
+    let responsables: std::collections::BTreeSet<String> = app
+        .session(cx)
+        .map(|s| {
+            b::projects(s)
+                .iter()
+                .filter_map(|p| b::lead_of(s, p))
+                .map(|m| b::member(s, m).0)
+                .collect()
+        })
+        .unwrap_or_default();
+    let responsables = responsables.into_iter().map(|r| (r.clone(), r)).collect();
+    let periodes = ["Exercice", "Q1", "Q2", "Q3"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| ((*n).to_owned(), nom_periode(ex, periode(i as u8))))
+        .collect();
+    let n1 = app.pilotage.n1;
+    let mut boite = ui::menu_box(t);
+    for (id, icone, nom, format) in [
+        (
+            "pl-ex-xlsx",
+            "table",
+            "Données affichées, Excel",
+            Format::Excel,
+        ),
+        ("pl-ex-csv", "table", "Données affichées, CSV", Format::Csv),
+        ("pl-ex-png", "image", "Graphique, image PNG", Format::Png),
+        ("pl-ex-pdf", "file", "Page, PDF", Format::Pdf),
+    ] {
+        if format == Format::Png && app.pilotage.vue != Vue::Ensemble {
+            continue;
+        }
+        boite = boite.child(clic(
+            ui::menu_item(id, t, Some(icone), nom, false),
             cx,
-            move |this, _, _| this.pilotage_periode = i,
+            move |this, _, cx| {
+                this.pilotage.menu = None;
+                exporter(this, format, cx)
+            },
         ));
     }
-    let tete = div()
+    div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(12.))
+        .gap(px(8.))
         .child(kit::heading(t, format!("Exercice {}", ex.nom())))
-        .child(kit::faint(
-            t,
-            format!(
-                "1er {} {} au {}",
-                nom_mois(ex.mois),
-                ex.annee,
-                reelin_socle::billing::short_day(ex.fin())
-            ),
-        ))
         .child(div().flex_1())
-        .child(div().flex().child(choix))
+        .child(filtre(app, Menu::Marques, "Marques", marques, t, cx))
+        .child(filtre(
+            app,
+            Menu::Responsables,
+            "Responsables",
+            responsables,
+            t,
+            cx,
+        ))
+        .child(segments(
+            "pl-per",
+            periodes,
+            app.pilotage.periode as usize,
+            t,
+            cx,
+            |u, i| u.periode = i as u8,
+        ))
         .child(clic(
             crate::app::bouton(
                 "pl-n1",
                 t,
                 if n1 {
-                    ui::BtnKind::Primary
+                    BtnKind::Primary
                 } else {
-                    ui::BtnKind::Default
+                    BtnKind::Default
                 },
                 "Comparer à N-1",
             ),
             cx,
-            |this, _, _| this.pilotage_n1 = !this.pilotage_n1,
-        ));
+            |this, _, _| this.pilotage.n1 = !this.pilotage.n1,
+        ))
+        .child(avec_menu(
+            app,
+            Menu::Exporter,
+            crate::app::bouton("pl-exporter", t, BtnKind::Default, "Exporter").child(ui::icon(
+                "chevron",
+                12.,
+                t.text_muted,
+            )),
+            Some(boite),
+            t,
+            cx,
+        ))
+}
 
-    // Indicateurs.
-    let f = Chiffres::somme(&c.facture, per);
-    let e = Chiffres::somme(&c.en_cours, per);
-    let pr = Chiffres::somme(&c.probable, per);
-    let f1 = Chiffres::somme(&c.facture_n1, per);
-    let objectif: Option<i64> = {
-        let qs: Vec<usize> = match p {
-            0 => vec![1, 2, 3],
-            q => vec![q as usize],
-        };
-        let v: Vec<i64> = qs
-            .iter()
-            .filter_map(|q| app.base.reglages.objectifs.get(&ex.cle(*q)).copied())
-            .collect();
-        (!v.is_empty()).then(|| v.iter().sum())
-    };
-    let evol = if f1 > 0 {
-        let d = (f - f1) * 100 / f1;
-        format!(
-            "N-1 : {} · {}{d} %",
-            keur(f1),
-            if d >= 0 { "+" } else { "" }
-        )
-    } else {
-        "N-1 : aucun".to_owned()
-    };
-    let mut kpis: Vec<(&str, String, String, Hsla, &str)> = vec![
-        (
-            "Facturé",
-            keur(f),
-            if n1 {
-                evol
-            } else {
-                "HT, sur la période".into()
-            },
-            t.text,
-            "Factures émises, avoirs déduits",
-        ),
-        (
-            "En cours",
-            keur(e),
-            "Devis signés à facturer".into(),
-            t.text,
-            "Signé, pas encore facturé",
-        ),
-        (
-            "Prévisionnel",
-            keur(f + e + pr),
-            match objectif {
-                Some(o) => format!(
-                    "Objectif {} · {} %",
-                    keur(o),
-                    if o > 0 { (f + e + pr) * 100 / o } else { 0 }
-                ),
-                None => "Pas d'objectif fixé".into(),
-            },
-            t.text,
-            "Facturé, en cours et probable (devis envoyés × probabilité)",
-        ),
-        (
-            "Marge réelle",
-            c.marge_reelle.map(keur).unwrap_or_else(|| "—".into()),
-            "Dossiers soldés".into(),
-            t.success_text,
-            "Le facturé moins les achats et le temps interne, des dossiers entièrement facturés",
-        ),
-    ];
-    if droit {
-        kpis.push((
-            "À encaisser",
-            keur(c.a_encaisser),
-            if c.en_retard > 0 {
-                format!("dont {} en retard", eur(c.en_retard))
-            } else {
-                "Rien en retard".into()
-            },
-            if c.en_retard > 0 {
-                t.warning_text
-            } else {
-                t.text
-            },
-            "Visible avec le droit Facturation",
-        ));
-        kpis.push((
-            "À payer",
-            keur(c.a_payer),
-            if c.nb_a_payer > 1 {
-                format!("{} factures fournisseurs", c.nb_a_payer)
-            } else {
-                format!("{} facture fournisseur", c.nb_a_payer)
-            },
-            t.text,
-            "Visible avec le droit Facturation",
-        ));
-    }
-    let mut cartes = div().flex().gap(px(10.));
-    for (i, (nom, v, sous, couleur, aide)) in kpis.into_iter().enumerate() {
-        cartes = cartes.child(
+fn tuiles(page: &Page, t: &Tokens) -> Div {
+    let mut d = div().flex().gap(px(10.));
+    for (i, k) in page.tuiles.iter().enumerate() {
+        d = d.child(
             div()
                 .id(SharedString::from(format!("pl-kpi-{i}")))
                 .flex_1()
@@ -293,352 +677,632 @@ pub fn render(
                 .border_1()
                 .border_color(t.line)
                 .bg(t.surface_raised)
-                .tooltip(ui::tip(aide))
+                .tooltip(ui::tip(k.aide))
                 .child(
                     div()
                         .text_size(TEXT_XS)
                         .font_weight(W_MEDIUM)
                         .text_color(t.text_muted)
-                        .child(nom),
+                        .child(k.nom),
                 )
                 .child(
                     div()
                         .text_size(TEXT_XL)
                         .font_weight(W_STRONG)
-                        .text_color(couleur)
-                        .child(v),
+                        .text_color(match k.etat {
+                            Etat::Neutre => t.text,
+                            Etat::Bien => t.success_text,
+                            Etat::Sous => t.warning_text,
+                        })
+                        .child(k.valeur.clone()),
                 )
                 .child(
                     div()
                         .text_size(TEXT_XS)
                         .text_color(t.text_faint)
                         .truncate()
-                        .child(sous),
+                        .child(k.sous.clone()),
                 ),
         );
     }
+    d
+}
 
-    // Graphique mois par mois.
-    let haut = 200.;
-    let max = (0..12)
-        .map(|m| {
-            (c.facture[m] + c.en_cours[m] + c.probable[m]).max(if n1 { c.facture_n1[m] } else { 0 })
-        })
-        .max()
-        .unwrap_or(0)
-        .max(1) as f32;
-    let h = |v: i64| (v.max(0) as f32 / max * haut).max(0.);
-    let ce_mois = ex.mois_de(jour);
-    let mut barres = div()
-        .h(px(haut))
-        .flex()
-        .items_end()
-        .gap(px(10.))
-        .border_b_1()
-        .border_color(t.line_strong);
-    let mut noms = div().flex().gap(px(10.));
-    for m in 0..12usize {
-        let dans = m >= per.0 && m < per.1;
-        let mois = ((ex.mois - 1 + m as u32) % 12) + 1;
-        let aide = format!(
-            "{} : facturé {}, en cours {}, probable {}{}",
-            nom_mois(mois),
-            eur(c.facture[m]),
-            eur(c.en_cours[m]),
-            eur(c.probable[m]),
-            if n1 {
-                format!(" · N-1 {}", eur(c.facture_n1[m]))
-            } else {
-                String::new()
-            }
-        );
-        let pile = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .justify_end()
-            .child(
-                div()
-                    .h(px(h(c.probable[m])))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(t.accent_text)
-                    .rounded_t(px(3.)),
-            )
-            .child(div().h(px(h(c.en_cours[m]))).bg(t.accent_soft))
-            .child(div().h(px(h(c.facture[m]))).bg(t.primary));
-        barres = barres.child(
-            div()
-                .id(SharedString::from(format!("pl-mois-{m}")))
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_end()
-                .gap(px(2.))
-                .when(!dans, |d| d.opacity(0.3))
-                .tooltip(ui::tip(aide))
-                .child(pile)
-                .when(n1, |d| {
-                    d.child(
-                        div()
-                            .w(px(4.))
-                            .h(px(h(c.facture_n1[m])))
-                            .bg(t.text_faint)
-                            .rounded_t(px(2.)),
-                    )
-                }),
-        );
-        noms = noms.child(
-            div()
-                .flex_1()
-                .text_size(TEXT_XS)
-                .text_color(if ce_mois == Some(m) {
-                    t.text
-                } else {
-                    t.text_faint
-                })
-                .flex()
-                .justify_center()
-                .child(nom_mois(mois)),
-        );
-    }
-    let legende = |couleur: Div, nom: &str| {
+const HAUT: f32 = 220.;
+
+fn graphique(
+    app: &ReelinApp,
+    c: &Chiffres,
+    page: &Page,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let (pas, max) = echelle(&page.colonnes);
+    let h = |v: i64| px(v.max(0) as f32 / max as f32 * HAUT);
+    let marge = t.success_text;
+    let legende = |forme: Div, nom: &str| {
         div()
             .flex()
             .items_center()
             .gap(px(6.))
             .text_size(TEXT_XS)
             .text_color(t.text_muted)
-            .child(couleur.size(px(10.)).rounded(px(2.)))
+            .child(forme)
             .child(nom.to_owned())
     };
-    let graphique = div()
-        .flex_1()
-        .min_w_0()
-        .p(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .rounded(RADIUS_LG)
-        .border_1()
-        .border_color(t.line)
-        .bg(t.surface_raised)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(TEXT_LG)
-                        .font_weight(W_MEDIUM)
-                        .child("Chiffre d'affaires et prévisionnel"),
-                )
-                .child(legende(div().bg(t.primary), "Facturé"))
-                .child(legende(div().bg(t.accent_soft), "En cours"))
-                .child(legende(
-                    div().border_1().border_dashed().border_color(t.accent_text),
-                    "Probable",
-                ))
-                .when(n1, |d| {
-                    d.child(legende(div().bg(t.text_faint), "Facturé N-1"))
-                }),
-        )
-        .child(barres)
-        .child(noms);
-
-    // Par marque.
-    let total: i64 = c.marques.iter().map(|m| m.ca).sum();
-    let plus = c.marques.first().map(|m| m.ca).unwrap_or(1).max(1);
-    let mut marques = div()
-        .w(px(320.))
-        .flex_none()
-        .p(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .rounded(RADIUS_LG)
-        .border_1()
-        .border_color(t.line)
-        .bg(t.surface_raised)
-        .child(
-            div()
-                .text_size(TEXT_LG)
-                .font_weight(W_MEDIUM)
-                .child("Par marque"),
-        );
-    if c.marques.is_empty() {
-        marques = marques.child(kit::faint(t, "Rien sur la période"));
-    }
-    for m in &c.marques {
-        let col = kit::brand_color(t, &m.couleur);
-        let part = if total > 0 { m.ca * 100 / total } else { 0 };
-        marques = marques.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().size(px(8.)).rounded(px(4.)).bg(col))
-                        .child(div().flex_1().font_weight(W_MEDIUM).child(m.nom.clone()))
-                        .child(eur(m.ca))
-                        .child(
-                            div()
-                                .w(px(36.))
-                                .flex()
-                                .justify_end()
-                                .text_size(TEXT_XS)
-                                .text_color(t.text_faint)
-                                .child(format!("{part} %")),
-                        ),
-                )
-                .child(
-                    div().h(px(4.)).rounded(px(2.)).bg(t.bg).child(
-                        div()
-                            .h(px(4.))
-                            .rounded(px(2.))
-                            .bg(col)
-                            .w(gpui_kit::relative(m.ca.max(0) as f32 / plus as f32)),
-                    ),
-                ),
-        );
-    }
-
-    // Quadrimestres et objectifs.
-    let cols = [
-        None,
-        Some(110.),
-        Some(110.),
-        Some(120.),
-        Some(110.),
-        Some(130.),
-    ];
-    let cell = |w: Option<f32>, el: Div, droite: bool| {
-        let d = match w {
-            Some(w) => div().w(px(w)).flex_none(),
-            None => div().flex_1().min_w_0(),
-        };
-        d.flex().when(droite, |d| d.justify_end()).child(el)
-    };
-    let mut table = div()
-        .p(px(12.))
-        .px(px(16.))
-        .rounded(RADIUS_LG)
-        .border_1()
-        .border_color(t.line)
-        .bg(t.surface_raised)
-        .flex()
-        .flex_col();
-    let mut ent = div()
-        .h(px(30.))
+    let carre = || div().size(px(10.)).rounded(px(2.));
+    let n1 = app.pilotage.n1;
+    let vise = page.colonnes.iter().any(|x| x.objectif.is_some());
+    let titre = div()
         .flex()
         .items_center()
-        .text_size(TEXT_XS)
-        .text_color(t.text_muted)
-        .font_weight(W_MEDIUM)
-        .border_b_1()
-        .border_color(t.line);
-    for (i, n) in [
-        "Quadrimestre",
-        "Objectif",
-        "Facturé",
-        "En cours",
-        "Probable",
-        "Écart à l'objectif",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        ent = ent.child(cell(cols[i], div().child(n), i > 0));
-    }
-    table = table.child(ent);
-    for q in 1..=3usize {
-        let (de, a) = periode(q as u8);
-        let (fq, eq, pq) = (
-            Chiffres::somme(&c.facture, (de, a)),
-            Chiffres::somme(&c.en_cours, (de, a)),
-            Chiffres::somme(&c.probable, (de, a)),
-        );
-        let obj = app.base.reglages.objectifs.get(&ex.cle(q)).copied();
-        let ecart = obj.map(|o| fq + eq + pq - o);
-        let nom = format!(
-            "Q{q} · {} à {}",
-            nom_mois(((ex.mois - 1 + de as u32) % 12) + 1),
-            nom_mois(((ex.mois - 1 + a as u32 - 1) % 12) + 1)
-        );
-        table = table.child(
+        .gap(px(14.))
+        .child(
             div()
-                .h(px(32.))
+                .flex_1()
+                .text_size(TEXT_LG)
+                .font_weight(W_MEDIUM)
+                .child(page.titre),
+        )
+        .child(legende(carre().bg(t.primary), "Facturé"))
+        .child(legende(carre().bg(t.primary.opacity(0.45)), "En cours"))
+        .child(legende(
+            carre()
+                .border_1()
+                .border_dashed()
+                .border_color(t.accent_text),
+            "Probable",
+        ))
+        .child(legende(carre().bg(marge), "Marge brute"))
+        .when(vise, |d| {
+            d.child(legende(div().w(px(14.)).h(px(2.)).bg(t.text), "Objectif"))
+        })
+        .when(n1, |d| {
+            d.child(legende(carre().bg(t.text_faint), "Facturé N-1"))
+        })
+        .child(segments(
+            "pl-grain",
+            vec![
+                ("Quadrimestres".into(), String::new()),
+                ("Mois".into(), String::new()),
+            ],
+            usize::from(app.pilotage.par_mois),
+            t,
+            cx,
+            |u, i| u.par_mois = i == 1,
+        ));
+    // L'échelle, et ses traits derrière les colonnes.
+    let mut axe = div().relative().w(px(48.)).h(px(HAUT)).flex_none();
+    let mut zone = div()
+        .relative()
+        .flex_1()
+        .h(px(HAUT))
+        .flex()
+        .items_end()
+        .gap(px(10.));
+    for v in (0..).map(|i| i * pas).take_while(|v| *v <= max) {
+        let y = h(v);
+        axe = axe.child(
+            div()
+                .absolute()
+                .right(px(8.))
+                .bottom(y - px(7.))
+                .text_size(TEXT_XS)
+                .text_color(t.text_faint)
+                .child(court(v)),
+        );
+        zone = zone.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(y)
+                .h(px(1.))
+                .bg(if v == 0 { t.line_strong } else { t.line }),
+        );
+    }
+    let large = if app.pilotage.par_mois { 22. } else { 64. };
+    let mut noms = div().flex().gap(px(10.)).pl(px(48.));
+    for (i, col) in page.colonnes.iter().enumerate() {
+        let ouvert = app.pilotage.menu == Some(Menu::Colonne(i));
+        let g = &col.g;
+        let pile = div()
+            .w(px(large))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(h(g.probable))
+                    .when(g.probable > 0, |d| {
+                        d.border_1().border_dashed().border_color(t.accent_text)
+                    })
+                    .rounded_t(px(3.)),
+            )
+            .child(div().h(h(g.en_cours)).bg(t.primary.opacity(0.45)))
+            .child(div().h(h(g.facture)).bg(t.primary));
+        let barre = |v: i64, couleur: Hsla| {
+            div()
+                .w(px(large / 3.))
+                .h(h(v))
+                .bg(couleur)
+                .rounded_t(px(2.))
+        };
+        let mut boite = div()
+            .id(SharedString::from(format!("pl-col-{i}")))
+            .relative()
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_end()
+            .justify_center()
+            .gap(px(3.))
+            .rounded(RADIUS_SM)
+            .hover(|d| d.bg(t.surface_hover.opacity(0.5)))
+            .when(ouvert, |d| d.bg(t.surface_hover.opacity(0.5)))
+            .when_some(col.n1, |d, v| d.child(barre(v, t.text_faint)))
+            .child(pile)
+            .child(barre(g.marge, marge));
+        if let Some(o) = col.objectif {
+            boite = boite.child(
+                div()
+                    .absolute()
+                    .left(px(8.))
+                    .right(px(8.))
+                    .bottom(h(o))
+                    .h(px(2.))
+                    .bg(t.text),
+            );
+        }
+        if ouvert {
+            boite = boite.child(ui::popup_below(
+                detail(c, col, t, cx).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.pilotage.menu = None;
+                    cx.notify();
+                })),
+                px(40.),
+            ));
+        }
+        zone = zone.child(clic(boite, cx, move |this, _, _| {
+            let m = Menu::Colonne(i);
+            this.pilotage.menu = (this.pilotage.menu != Some(m)).then_some(m);
+        }));
+        noms = noms.child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_center()
+                .text_size(TEXT_XS)
+                .text_color(t.text_muted)
+                .child(col.nom.clone()),
+        );
+    }
+    carte(t)
+        .child(titre)
+        .child(div().pt(px(8.)).flex().child(axe).child(zone))
+        .child(noms)
+}
+
+/// Le détail d'une colonne : ses montants, et ses dossiers à ouvrir.
+fn detail(c: &Chiffres, col: &Colonne, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let g = &col.g;
+    let mut lignes = vec![
+        ("Facturé", eur(g.facture)),
+        ("En cours", eur(g.en_cours)),
+        ("Probable", eur(g.probable)),
+    ];
+    if let Some(x) = g.taux() {
+        lignes.push(("Marge brute", format!("{} · {}", eur(g.marge), taux(x))));
+    }
+    lignes.extend(col.objectif.map(|o| ("Objectif", eur(o))));
+    lignes.extend(col.n1.map(|v| ("Facturé N-1", eur(v))));
+    let mut d = ui::menu_box(t)
+        .w(px(250.))
+        .p(px(12.))
+        .gap(px(6.))
+        .child(div().font_weight(W_MEDIUM).child(col.nom.clone()));
+    for (nom, v) in lignes {
+        d = d.child(
+            div()
+                .flex()
+                .text_size(TEXT_SM)
+                .child(div().flex_1().text_color(t.text_muted).child(nom))
+                .child(v),
+        );
+    }
+    let pages = c.dossiers(col.mois, |_| true);
+    let nom = col.nom.clone();
+    d.when(!pages.is_empty(), |d| {
+        d.child(div().pt(px(4.)).flex().child(clic(
+            crate::app::bouton(
+                "pl-ouvrir",
+                t,
+                BtnKind::Default,
+                &reelin_socle::i18n::plural(
+                    pages.len(),
+                    "Ouvrir le dossier",
+                    "Ouvrir les {} dossiers",
+                ),
+            ),
+            cx,
+            move |this, _, cx| this.voir_dossiers(nom.clone(), pages.clone(), cx),
+        )))
+    })
+}
+
+/// Une case de tableau : `None` prend la place qui reste.
+fn cellule(w: Option<f32>, el: impl IntoElement) -> Div {
+    match w {
+        Some(w) => div().w(px(w)).flex_none().flex().justify_end(),
+        None => div().flex_1().min_w_0().flex().truncate(),
+    }
+    .child(el)
+}
+
+fn rangee(t: &Tokens, titre: bool) -> Div {
+    div()
+        .h(px(34.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .border_b_1()
+        .border_color(t.line)
+        .when(titre, |d| {
+            d.text_size(TEXT_XS)
+                .text_color(t.text_muted)
+                .font_weight(W_MEDIUM)
+        })
+}
+
+fn objectifs(
+    app: &ReelinApp,
+    page: &Page,
+    droit: bool,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let l = [
+        None,
+        Some(130.),
+        Some(130.),
+        Some(120.),
+        Some(120.),
+        Some(110.),
+        Some(80.),
+    ];
+    let mut tete = rangee(t, true);
+    for (w, n) in l.into_iter().zip(TITRES_OBJECTIFS) {
+        tete = tete.child(cellule(w, n));
+    }
+    let couleur = |v: Option<i64>| match v {
+        Some(x) if x < 0 => t.warning_text,
+        Some(_) => t.success_text,
+        None => t.text_faint,
+    };
+    let modifiable = droit && app.pilotage.filtre == Filtre::default();
+    let mut d = carte(t).gap(px(0.)).child(
+        div()
+            .flex()
+            .items_center()
+            .pb(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(TEXT_LG)
+                    .font_weight(W_MEDIUM)
+                    .child("Objectifs et écarts"),
+            )
+            .when(app.pilotage.filtre != Filtre::default(), |d| {
+                d.child(kit::faint(
+                    t,
+                    "Les objectifs valent pour toute l'organisation",
+                ))
+            }),
+    );
+    d = d.child(tete);
+    let mut case = |q: usize, marge: bool, texte: String| -> AnyElement {
+        if let Some(c) = &app.pilotage.case
+            && c.q == q
+            && c.marge == marge
+        {
+            return div()
+                .w(px(110.))
+                .child(Input::new(&c.champ))
+                .into_any_element();
+        }
+        if !modifiable {
+            return div().child(texte).into_any_element();
+        }
+        clic(
+            div()
+                .id(SharedString::from(format!("pl-obj-{q}-{marge}")))
+                .h(px(26.))
+                .px(px(8.))
                 .flex()
                 .items_center()
-                .border_b_1()
+                .rounded(RADIUS_SM)
+                .border_1()
                 .border_color(t.line)
-                .child(cell(cols[0], div().font_weight(W_MEDIUM).child(nom), false))
-                .child(cell(
-                    cols[1],
-                    div()
-                        .text_color(t.text_muted)
-                        .child(obj.map(eur).unwrap_or_else(|| "—".into())),
-                    true,
+                .hover(|d| d.border_color(t.line_strong).bg(t.surface_hover))
+                .tooltip(ui::tip(
+                    "Modifier l'objectif ; Entrée enregistre, Échap annule",
                 ))
-                .child(cell(cols[2], div().child(eur(fq)), true))
-                .child(cell(cols[3], div().child(eur(eq)), true))
-                .child(cell(
-                    cols[4],
-                    div().text_color(t.text_muted).child(eur(pq)),
-                    true,
+                .child(texte),
+            cx,
+            move |this, window, cx| this.saisir_objectif(q, marge, window, cx),
+        )
+        .into_any_element()
+    };
+    let tiret = || "—".to_owned();
+    for x in &page.objectifs {
+        let (e, em) = (x.ecart(), x.ecart_marge());
+        d = d.child(
+            rangee(t, false)
+                .child(cellule(
+                    l[0],
+                    div().font_weight(W_MEDIUM).child(x.nom.clone()),
                 ))
-                .child(cell(
-                    cols[5],
+                .child(cellule(
+                    l[1],
+                    case(x.q, false, x.objectif.map_or_else(tiret, eur)),
+                ))
+                .child(cellule(l[2], eur(x.g.ca())))
+                .child(cellule(
+                    l[3],
                     div()
-                        .text_color(match ecart {
-                            Some(x) if x >= 0 => t.success_text,
-                            Some(_) => t.warning_text,
-                            None => t.text_faint,
-                        })
-                        .child(match ecart {
-                            Some(x) => format!("{}{}", if x > 0 { "+" } else { "" }, eur(x)),
-                            None => "—".into(),
-                        }),
-                    true,
+                        .text_color(couleur(e))
+                        .child(e.map_or_else(tiret, signe)),
+                ))
+                .child(cellule(
+                    l[4],
+                    case(x.q, true, x.objectif_marge.map_or_else(tiret, taux)),
+                ))
+                .child(cellule(l[5], x.g.taux().map_or_else(tiret, taux)))
+                .child(cellule(
+                    l[6],
+                    div()
+                        .text_color(couleur(em))
+                        .child(em.map_or_else(tiret, points)),
                 )),
         );
     }
+    if page.objectifs.len() > 1 {
+        let x = total_objectifs(&page.objectifs);
+        d = d.child(
+            rangee(t, false)
+                .border_b_0()
+                .font_weight(W_STRONG)
+                .child(cellule(l[0], "Exercice"))
+                .child(cellule(l[1], x.objectif.map_or_else(tiret, eur)))
+                .child(cellule(l[2], eur(x.g.ca())))
+                .child(
+                    cellule(l[3], x.ecart().map_or_else(tiret, signe))
+                        .id("pl-ecart-date")
+                        .tooltip(ui::tip("Quadrimestres commencés seulement")),
+                )
+                .child(cellule(l[4], x.objectif_marge.map_or_else(tiret, taux)))
+                .child(cellule(l[5], x.g.taux().map_or_else(tiret, taux)))
+                .child(cellule(l[6], x.ecart_marge().map_or_else(tiret, points))),
+        );
+    }
+    d
+}
 
-    let prospection = app.ouvert(Onglet::Prospection, cx).then(|| {
-        let (m0, m1) = per;
-        let de = ex.jour_du_mois(m0 as u32);
-        let a = ex.jour_du_mois(m1 as u32) - 1;
-        let devis = app
-            .session(cx)
-            .map(reelin_socle::billing::quotes)
-            .unwrap_or_default();
-        parcours(&reelin_core::parcours::calculer(&app.base, devis, de, a), t)
-    });
-
-    div().size_full().flex().child(side).child(
-        div()
-            .id("pilotage")
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll()
-            .p(px(20.))
-            .px(px(24.))
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(tete)
-            .child(cartes)
-            .child(div().flex().gap(px(12.)).child(graphique).child(marques))
-            .child(table)
-            .children(prospection),
+fn points(bp: i64) -> String {
+    let p = (bp as f64 / 100.).round() as i64;
+    format!(
+        "{}{p} {}",
+        if p > 0 { "+ " } else { "" },
+        if p.abs() > 1 { "pts" } else { "pt" }
     )
+}
+
+fn groupes(app: &ReelinApp, page: &Page, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let l = [
+        None,
+        Some(80.),
+        Some(120.),
+        Some(120.),
+        Some(120.),
+        Some(120.),
+        Some(70.),
+    ];
+    let mut tete = rangee(t, true);
+    for (w, n) in l.into_iter().zip(TITRES_GROUPES) {
+        tete = tete.child(cellule(w, n));
+    }
+    let mut d = carte(t)
+        .gap(px(0.))
+        .child(
+            div()
+                .pb(px(8.))
+                .text_size(TEXT_LG)
+                .font_weight(W_MEDIUM)
+                .child(page.titre),
+        )
+        .child(tete);
+    if page.groupes.is_empty() {
+        d = d.child(
+            div()
+                .pt(px(12.))
+                .child(kit::faint(t, "Rien sur la période")),
+        );
+    }
+    for (i, x) in page.groupes.iter().enumerate() {
+        let couleur = (app.pilotage.vue == Vue::Marques).then(|| {
+            let c = app.base.marques.get(&x.g.cle).map(|m| m.couleur.clone());
+            div()
+                .size(px(8.))
+                .rounded_full()
+                .bg(kit::brand_color(t, c.as_deref().unwrap_or("#8f8f8f")))
+        });
+        let (nom, pages) = (x.nom.clone(), x.dossiers.clone());
+        d = d.child(clic(
+            rangee(t, false)
+                .id(SharedString::from(format!("pl-groupe-{i}")))
+                .hover(|d| d.bg(t.surface_hover))
+                .tooltip(ui::tip("Ouvrir ces dossiers"))
+                .child(
+                    cellule(l[0], div())
+                        .items_center()
+                        .gap(px(8.))
+                        .children(couleur)
+                        .child(div().font_weight(W_MEDIUM).child(x.nom.clone())),
+                )
+                .child(cellule(l[1], x.dossiers.len().to_string()))
+                .child(cellule(l[2], eur(x.g.facture)))
+                .child(cellule(l[3], eur(x.g.en_cours)))
+                .child(cellule(
+                    l[4],
+                    div().text_color(t.text_muted).child(eur(x.g.probable)),
+                ))
+                .child(cellule(
+                    l[5],
+                    x.g.taux().map_or("—".to_owned(), |_| eur(x.g.marge)),
+                ))
+                .child(cellule(l[6], x.g.taux().map_or("—".to_owned(), taux))),
+            cx,
+            move |this, _, cx| {
+                if !pages.is_empty() {
+                    this.voir_dossiers(nom.clone(), pages.clone(), cx)
+                }
+            },
+        ));
+    }
+    d
+}
+
+const TITRES_OBJECTIFS: [&str; 7] = [
+    "Quadrimestre",
+    "Objectif CA",
+    "Réel et en cours",
+    "Écart",
+    "Objectif marge",
+    "Marge brute",
+    "Écart",
+];
+const TITRES_GROUPES: [&str; 7] = [
+    "Nom",
+    "Dossiers",
+    "Facturé",
+    "En cours",
+    "Probable",
+    "Marge brute",
+    "Taux",
+];
+
+/// Le tableau montré, pour Excel ou CSV.
+fn donnees(page: &Page) -> (Vec<&'static str>, Vec<Vec<Cellule>>) {
+    let m = |v: Option<i64>| v.map_or(Cellule::Vide, Cellule::Montant);
+    let pct = |v: Option<i64>| v.map_or(Cellule::Vide, |x| Cellule::Nombre(x as f64 / 100.));
+    if page.groupes.is_empty() {
+        let titres = vec![
+            "Période",
+            "Facturé",
+            "En cours",
+            "Probable",
+            "Marge brute",
+            "Taux de marge (%)",
+            "Objectif CA",
+            "Facturé N-1",
+        ];
+        let lignes = page
+            .colonnes
+            .iter()
+            .map(|c| {
+                vec![
+                    Cellule::Texte(c.nom.clone()),
+                    m(Some(c.g.facture)),
+                    m(Some(c.g.en_cours)),
+                    m(Some(c.g.probable)),
+                    m(c.g.taux().map(|_| c.g.marge)),
+                    pct(c.g.taux()),
+                    m(c.objectif),
+                    m(c.n1),
+                ]
+            })
+            .collect();
+        return (titres, lignes);
+    }
+    let lignes = page
+        .groupes
+        .iter()
+        .map(|x| {
+            vec![
+                Cellule::Texte(x.nom.clone()),
+                Cellule::Nombre(x.dossiers.len() as f64),
+                m(Some(x.g.facture)),
+                m(Some(x.g.en_cours)),
+                m(Some(x.g.probable)),
+                m(x.g.taux().map(|_| x.g.marge)),
+                pct(x.g.taux()),
+            ]
+        })
+        .collect();
+    let mut titres = TITRES_GROUPES.to_vec();
+    titres[6] = "Taux de marge (%)";
+    (titres, lignes)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Excel,
+    Csv,
+    Png,
+    Pdf,
+}
+
+fn exporter(app: &mut ReelinApp, f: Format, cx: &mut Context<ReelinApp>) {
+    if !app.peut_exporter("pilotage", cx) {
+        return;
+    }
+    let Some((_, _, page)) = preparer(app, cx) else {
+        return;
+    };
+    let ext = match f {
+        Format::Excel => "xlsx",
+        Format::Csv => "csv",
+        Format::Png => "png",
+        Format::Pdf => "pdf",
+    };
+    let defaut = reelin_socle::pieces::nom_sur(&format!(
+        "Pilotage, {} {}.{ext}",
+        page.titre, app.aujourdhui
+    ));
+    let rx = cx.prompt_for_new_path(&crate::export::telechargements(), Some(&defaut));
+    cx.spawn(async move |this, cx| {
+        if let Ok(Ok(Some(chemin))) = rx.await {
+            let _ = this.update(cx, |this, cx| {
+                let r = ecrire(&page, f, &chemin);
+                this.toast = Some(match r {
+                    Ok(()) => format!("Exporté : {}", chemin.display()),
+                    Err(e) => format!("Export impossible : {e}"),
+                });
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+fn ecrire(page: &Page, f: Format, chemin: &std::path::Path) -> anyhow::Result<()> {
+    match f {
+        Format::Excel | Format::Csv => {
+            let (titres, lignes) = donnees(page);
+            crate::export::ecrire_tableau(chemin, "Pilotage", &titres, &lignes)
+        }
+        Format::Png => Ok(std::fs::write(chemin, crate::pilotage_export::png(page)?)?),
+        Format::Pdf => {
+            let (titres, lignes) = donnees(page);
+            let lignes = lignes
+                .iter()
+                .map(|l| l.iter().map(Cellule::en_texte).collect())
+                .collect::<Vec<Vec<String>>>();
+            Ok(std::fs::write(
+                chemin,
+                crate::pilotage_export::pdf(page, &titres, &lignes),
+            )?)
+        }
+    }
 }
 
 /// Ce que devient la prospection sur la période (T1, T2) : l'ensemble, jamais une personne.
@@ -740,6 +1404,113 @@ fn parcours(p: &reelin_core::parcours::Parcours, t: &Tokens) -> Div {
 }
 
 impl ReelinApp {
+    /// Une case d'objectif, prête à taper.
+    fn saisir_objectif(
+        &mut self,
+        q: usize,
+        marge: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ex) = self.exercice() else { return };
+        let r = &self.base.reglages;
+        let v = if marge {
+            r.objectifs_marge.get(&ex.cle(q)).map(|x| b::pct_text(*x))
+        } else {
+            r.objectifs.get(&ex.cle(q)).map(|x| (x / 100).to_string())
+        };
+        let champ = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(if marge { "%" } else { "€ HT" })
+                .default_value(v.unwrap_or_default())
+        });
+        let abonnement = cx.subscribe(&champ, |this, _, ev: &InputEvent, cx| match ev {
+            InputEvent::PressEnter { .. } => this.fixer_objectif(cx),
+            // Quitter la case n'enregistre rien.
+            InputEvent::Blur => {
+                this.pilotage.case = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        champ.update(cx, |s, cx| s.focus(window, cx));
+        self.pilotage.menu = None;
+        self.pilotage.case = Some(Case {
+            q,
+            marge,
+            champ,
+            _abonnement: abonnement,
+        });
+    }
+
+    fn exercice(&self) -> Option<Exercice> {
+        let jour = reelin_socle::screens::commun::today();
+        Some(Exercice::de(jour, self.base.reglages.debut_exercice))
+    }
+
+    fn fixer_objectif(&mut self, cx: &mut Context<Self>) {
+        let (Some(c), Some(ex)) = (self.pilotage.case.take(), self.exercice()) else {
+            return;
+        };
+        let texte = c.champ.read(cx).value().trim().to_owned();
+        let cle = ex.cle(c.q);
+        let mut r = self.base.reglages.clone();
+        if texte.is_empty() {
+            if c.marge {
+                r.objectifs_marge.remove(&cle);
+            } else {
+                r.objectifs.remove(&cle);
+            }
+        } else if c.marge {
+            let Some(p) = b::parse_pct(&texte).filter(|p| *p <= 10_000) else {
+                self.toast = Some("Objectif de marge : un pourcentage, de 0 à 100".into());
+                return cx.notify();
+            };
+            r.objectifs_marge.insert(cle, p);
+        } else {
+            let Some(v) = b::parse_cents(&texte).filter(|v| *v >= 0) else {
+                self.toast = Some("Objectif : un montant en euros".into());
+                return cx.notify();
+            };
+            r.objectifs.insert(cle, v);
+        }
+        if r != self.base.reglages {
+            self.base.enregistrer_reglages(r, crate::app::maintenant());
+            self.ecrire(cx);
+        }
+        cx.notify();
+    }
+
+    fn reglages_exercice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialogue_reglages(window, cx);
+        if let Some(c) = self.cleis.clone() {
+            c.update(cx, |a, _| {
+                if let Some(s) = a.session() {
+                    s.settings_page = super::reglages::EXERCICE;
+                }
+            });
+        }
+    }
+
+    /// La liste des dossiers, réduite à ceux-ci.
+    fn voir_dossiers(
+        &mut self,
+        nom: String,
+        pages: std::collections::BTreeSet<reelin_core::ids::PageId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pilotage.menu = None;
+        self.voir_liste(View::Projects(Pick::All), cx);
+        if let Some(c) = &self.cleis {
+            c.update(cx, |a, _| {
+                if let Some(s) = a.session() {
+                    let v = pages.into_iter().map(|p| p.c()).collect();
+                    s.billing.ui.choisis = Some((nom, v));
+                }
+            });
+        }
+    }
+
     /// Droit Facturation dans la session Cleis (administrateur de l'espace Facturation).
     pub fn facturation_admin(&self, cx: &Context<Self>) -> bool {
         match self.cleis.as_ref().map(|c| &c.read(cx).phase) {

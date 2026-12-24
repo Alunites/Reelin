@@ -18,7 +18,7 @@ pub const IA: &str = "IA et droits";
 pub const PROFIL: &str = "Mon profil";
 pub const MARQUES: &str = "Marques";
 pub const HABILLAGE: &str = "Habillage des marques";
-/// Exercice comptable, objectifs, numérotation des dossiers : la vie comptable de l'entreprise.
+/// Exercice comptable, numérotation des dossiers : la vie comptable de l'entreprise.
 pub const EXERCICE: &str = "Exercice et numérotation";
 /// La page des organisations du poste (D-45, D-47, D-48, maquette « OrganisationReglages »).
 pub const ORGANISATIONS: &str = "Organisations et connexions";
@@ -569,19 +569,12 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
         marques,
         nouvelle,
         debut,
-        objectifs,
         erreur,
         ..
     } = app.reglages.as_ref()?
     else {
         return None;
     };
-    // Exercice et objectifs : administrateurs seulement (D-41).
-    let admin = app.facturation_admin(cx);
-    let ex = crate::pilotage::Exercice::de(
-        reelin_socle::screens::commun::today(),
-        app.base.reglages.debut_exercice,
-    );
     let ligne = |label: &str,
                  aide: &'static str,
                  champ: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
@@ -702,23 +695,6 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
                     ),
                     "puis un de plus à chaque dossier",
                 ));
-            if admin {
-                c = c.child(kit::label(t, format!("Objectifs, exercice {}", ex.nom())));
-                for (q, champ) in objectifs.iter().enumerate() {
-                    let (de, a) = crate::pilotage::periode(q as u8 + 1);
-                    let m =
-                        |i: usize| crate::pilotage::nom_mois(((ex.mois - 1 + i as u32) % 12) + 1);
-                    c = c.child(
-                        ligne(
-                            ["Quadrimestre 1", "Quadrimestre 2", "Quadrimestre 3"][q],
-                            "Chiffre d'affaires HT visé, en euros",
-                            champ,
-                            160.,
-                        )
-                        .child(kit::faint(t, format!("€ HT · {} à {}", m(de), m(a - 1)))),
-                    );
-                }
-            }
         }
         _ => {
             c = c.child(suffixe(

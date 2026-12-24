@@ -194,9 +194,11 @@ Fait le 24/12 (go du propriétaire pour toute la liste, codé sans maquette) :
 - **Dates** : un contact de Cleis est daté en secondes, une fiche `r.…` en millisecondes (`contacts::en_s`, `en_ms`).
 - **Devis** (`screens/bill_devis.rs`) : conditions du client (`reelin_core::devises`, sorte `r.terms` : pays, régime de TVA, devise, langue) que le devis suit ; cours tapé à la main, sommes en euros par `totaux_eur` ; accords-cadres (`Fiche.accords`, `suivre_accords`) ; déplacement guidé (`reelin_core::deplacement`) et lignes « provision » ; suggestions pendant la saisie (`catalogue::suggerer`) ; descriptif sur plusieurs lignes. Toute ligne neuve passe par `bill_devis::habiller`.
 - **Polices des marques** dans le PDF et l'aperçu (`reelin_docs::Font::de_marque`, `Trait`), nom de la marque dans le Factur-X (BT-28).
+- **Notes de frais** (`reelin_core::frais`, `screens/bill_frais.rs`) : un achat (`bpurchase`) avec ses lignes par taux ; le dossier porte le TTC moins la TVA récupérable ; écart avec la provision du devis à refacturer.
+- **Pilotage** (maquette « Pilotage2 ») : `reelin_core::pilotage` rend des mouvements (dossier, client, responsable, mois, couche, marge) que l'écran groupe ; par marque, client et responsable (ordre alphabétique : personne n'est classé) ; objectifs de CA et de marge saisis sur place (plus dans les Réglages) ; `pilotage_export.rs` écrit l'image et le PDF à partir de la même `pilotage::Page` que l'écran.
 
 Suite :
-1. À coder : notes de frais, rapprochement bancaire.
+1. À coder : rapprochement bancaire.
 2. Serveur : espace des coûts, robot.
 3. Rôles et droits (D-28) : actions par rôle, données par espace.
 4. Coûts et exports comptables : à revoir avec la comptabilité (L-14) ; tout y est réglable.

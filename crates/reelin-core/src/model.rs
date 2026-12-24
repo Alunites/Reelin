@@ -437,6 +437,9 @@ pub struct Reglages {
     /// Objectifs de chiffre d'affaires HT en centimes, par exercice et quadrimestre
     /// (« 2026-27/1 »…), fixés par un administrateur (D-41).
     pub objectifs: std::collections::BTreeMap<String, i64>,
+    /// Objectifs de marge brute en points de base, sous les mêmes clés.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub objectifs_marge: std::collections::BTreeMap<String, u32>,
     /// Bac à sable : jour (`AAAA-MM-JJ`) où les échéances du jeu d'essai ont été recalées.
     pub jour_essai: String,
     /// L'habillage d'Alunites : documents sans marque, et CGV par défaut de toutes les marques.
@@ -459,6 +462,7 @@ impl Default for Reglages {
             iban: String::new(),
             debut_exercice: 11,
             objectifs: Default::default(),
+            objectifs_marge: Default::default(),
             jour_essai: String::new(),
             habillage: Habillage::default(),
             modifie: 0,

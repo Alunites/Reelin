@@ -81,6 +81,8 @@ pub enum Liste {
     Encaissees,
     /// Achats à refacturer au client, pas encore refacturés.
     ARefacturer,
+    /// Notes de frais validées, à rembourser à quelqu'un.
+    ARembourser,
 }
 
 impl Liste {
@@ -104,6 +106,7 @@ impl Liste {
     pub fn garde_achat(self, p: &reelin_core::facturation::Purchase) -> bool {
         match self {
             Liste::ARefacturer => p.rebill && p.rebilled_on.is_none(),
+            Liste::ARembourser => reelin_core::frais::rembourse_a(p).is_some(),
             _ => true,
         }
     }
@@ -203,6 +206,8 @@ pub enum Field {
     RecueCommande(DocId),
     RecueDossier(DocId),
     RefusRecue(DocId),
+    /// Reelin : une liste de la note de frais.
+    Frais(super::bill_frais::Choix),
     Group,
     Filter,
 }
@@ -242,6 +247,8 @@ pub enum Dialog {
     RefusRecue(DocId),
     /// Reelin : le déplacement guidé d'un devis (D-67).
     Deplacement(DocId),
+    /// Reelin : une note de frais (`ui.frais`).
+    Frais,
     /// Reelin : le descriptif d'une ligne, sur plusieurs lignes.
     Descriptif(DocId, usize),
 }
@@ -376,10 +383,14 @@ pub struct BillingUi {
     pub hidden_cols: Vec<&'static str>,
     /// Projects' filter: only the late ones, those with an overrun.
     pub only_over: bool,
+    /// Reelin : la liste ne montre que ces dossiers (nom du choix, pages), depuis le Pilotage.
+    pub choisis: Option<(String, std::collections::BTreeSet<PageId>)>,
     pub sending: bool,
     /// Reelin : la ligne tapée et sa suggestion (D-52) ; le déplacement en cours de réglage.
     pub saisie: Option<super::bill_devis::Saisie>,
     pub deplacement: Option<reelin_core::deplacement::Deplacement>,
+    /// La note de frais du dialogue.
+    pub frais: Option<super::bill_frais::Saisie>,
     pub zone: Option<gpui_kit::Entity<gpui_kit::component::input::TextareaState>>,
     /// The last PDF made in the tests and the demo (no file chooser there).
     pub last_pdf: Option<(String, Vec<u8>)>,
@@ -709,6 +720,9 @@ impl SocleApp {
                 && !matches!(ui.view, View::Project(_))
             {
                 ui.proj_tab = ProjTab::Overview;
+            }
+            if matches!(v, View::Projects(_)) {
+                ui.choisis = None;
             }
             ui.view = v;
             ui.menu = None;
@@ -1581,6 +1595,7 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
         Field::Client(..) | Field::DevisDevise(_) | Field::DevisLangue(_) => {
             super::bill_devis::options(s, f)
         }
+        Field::Frais(c) => super::bill_frais::options(s, c),
         Field::PurchaseSupplier(_)
         | Field::QuoteClient(_)
         | Field::InvoiceClient(_)
@@ -1902,6 +1917,10 @@ impl SocleApp {
                 }
             }
             Field::LineOption(id, i) => super::bill_docs::choisir_option(s, id, i, &k),
+            Field::Frais(c) => {
+                self.bill_frais_choix(c, &k, cx);
+                return;
+            }
             Field::Client(..) | Field::DevisDevise(_) | Field::DevisLangue(_) => {
                 super::bill_devis::choisir(s, f, &k)
             }
@@ -2489,6 +2508,17 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         View::Purchases,
         Liste::Tout,
         Some(Bought::Approved),
+        cx,
+    ));
+    fourn = fourn.child(item(
+        "bill-p-frais",
+        "receipt",
+        "Frais à rembourser",
+        Some(np(&|p| reelin_core::frais::rembourse_a(p).is_some())),
+        pv(Liste::ARembourser, Bought::All),
+        View::Purchases,
+        Liste::ARembourser,
+        Some(Bought::All),
         cx,
     ));
     fourn = fourn.child(item(
@@ -3226,6 +3256,13 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::Frais => (
+            "Note de frais".to_owned(),
+            super::bill_frais::corps(s, t, cx),
+            "Save",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Bank => {
             let st = b::settings(s);
             (
@@ -3271,7 +3308,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                         "bill-dlg",
                         dialog_box(t)
                             .occlude()
-                            .w(px(440.))
+                            .w(px(if d == Dialog::Frais { 740. } else { 440. }))
                             .child(div().font_weight(W_STRONG).mb(px(12.)).child(title))
                             .child(body)
                             .child(
@@ -3361,6 +3398,7 @@ impl SocleApp {
             }
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
             Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),
+            Dialog::Frais => return self.bill_frais_ok(cx),
             Dialog::Delete(id) => super::bill_docs::delete_doc(s, id),
             Dialog::Bank => {
                 let iban = text("dlg.iban", s, cx).trim().to_uppercase();

@@ -1122,7 +1122,11 @@ impl SocleApp {
             let Some(mut p) = b::purchase(s, id).cloned() else {
                 return Ok(());
             };
-            p.status = st;
+            // Une note payée par l'entreprise n'a personne à rembourser.
+            p.status = match (&p.frais, st) {
+                (Some(f), PurchaseStatus::Approved) if f.paye_par.is_none() => PurchaseStatus::Paid,
+                _ => st,
+            };
             let what = p.supplier_name.clone();
             b::save(s, p, &what)
         });
@@ -1444,7 +1448,7 @@ impl SocleApp {
                         (
                             p.id,
                             format!("{} — {}", p.supplier_name, p.description),
-                            p.excl,
+                            reelin_core::frais::prix_refacture(p),
                         )
                     })
                     .collect()
@@ -5330,174 +5334,191 @@ fn purchase_panel(
                         })
                         .test_support(),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(div().text_color(t.text_muted).child(p.description.clone()))
+                .map(|d| match super::bill_frais::resume(s, p, t, cx) {
+                    Some(r) => d.child(r),
+                    None => d
                         .child(
                             div()
-                                .font_weight(W_MEDIUM)
-                                .child(crate::format::money_cents(p.excl, &cur)),
-                        ),
-                )
-                .when(!p.mention.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(TEXT_SM)
-                            .text_color(t.text_muted)
-                            .child(crate::i18n::tr_owned(&p.mention)),
-                    )
-                })
-                .child(label("Supplier"))
-                .child(select(
-                    "bbuy-supplier",
-                    s,
-                    t,
-                    supplier.clone(),
-                    Field::PurchaseSupplier(id),
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
                                 .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(label("Number"))
-                                .child(field_box(s, k("number"), &p.number, "No.", t, false)),
+                                .justify_between()
+                                .child(div().text_color(t.text_muted).child(p.description.clone()))
+                                .child(
+                                    div()
+                                        .font_weight(W_MEDIUM)
+                                        .child(crate::format::money_cents(p.excl, &cur)),
+                                ),
                         )
-                        .child(
-                            div()
-                                .w(px(140.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(label("Date"))
-                                .child(super::billing::date_box(s, k("date"), p.date, t, cx)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(label("Excl. VAT"))
-                                .child(field_box(
-                                    s,
-                                    k("excl"),
-                                    &crate::format::money_cents(p.excl, &cur),
-                                    "0",
-                                    t,
-                                    false,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(label("VAT"))
-                                .child(field_box(
-                                    s,
-                                    k("vat"),
-                                    &crate::format::money_cents(p.vat, &cur),
-                                    "0",
-                                    t,
-                                    false,
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(label("Description"))
-                        .child(field_box(
+                        .when(!p.mention.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(TEXT_SM)
+                                    .text_color(t.text_muted)
+                                    .child(crate::i18n::tr_owned(&p.mention)),
+                            )
+                        })
+                        .child(label("Supplier"))
+                        .child(select(
+                            "bbuy-supplier",
                             s,
-                            k("desc"),
-                            &p.description,
-                            "3 days camera operator × 400 €",
                             t,
-                            false,
-                        )),
-                )
-                .child(label("Project"))
-                .child(select(
-                    "bbuy-project",
-                    s,
-                    t,
-                    if p.project.is_some() {
-                        b::project_name(s, p.project.c())
-                    } else {
-                        tr("— Overheads").to_owned()
-                    },
-                    Field::PurchaseProject(id),
-                    cx,
-                ))
-                .child(label("Activity"))
-                .child(select(
-                    "bbuy-activity",
-                    s,
-                    t,
-                    p.activity
-                        .as_deref()
-                        .and_then(|a| r.activity(a))
-                        .map(|a| a.name.clone())
-                        .unwrap_or_else(|| tr("No activity").to_owned()),
-                    Field::PurchaseActivity(id),
-                    cx,
-                ))
-                .child(label("Category"))
-                .child(select(
-                    "bbuy-category",
-                    s,
-                    t,
-                    if p.category.is_empty() {
-                        tr("Choose").to_owned()
-                    } else {
-                        crate::i18n::tr_owned(&p.category)
-                    },
-                    Field::PurchaseCategory(id),
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
+                            supplier.clone(),
+                            Field::PurchaseSupplier(id),
+                            cx,
+                        ))
                         .child(
                             div()
-                                .text_color(t.text_muted)
-                                .child(tr("Rebill to the client")),
+                                .flex()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(label("Number"))
+                                        .child(field_box(
+                                            s,
+                                            k("number"),
+                                            &p.number,
+                                            "No.",
+                                            t,
+                                            false,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(140.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(label("Date"))
+                                        .child(super::billing::date_box(
+                                            s,
+                                            k("date"),
+                                            p.date,
+                                            t,
+                                            cx,
+                                        )),
+                                ),
                         )
                         .child(
-                            switch("bbuy-rebill", t, p.rebill)
-                                .tooltip(tip(tr("Offered on the client's next invoice")))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.bill_doc_flag(id, "rebill", cx)
-                                }))
-                                .test_support(),
-                        ),
-                )
-                .when_some(p.rebilled_on.and_then(|i| b::invoice(s, i)), |d, i| {
-                    d.child(
-                        div()
-                            .text_size(TEXT_SM)
-                            .text_color(t.text_muted)
-                            .child(crate::trf!("Rebilled on {}", i.number)),
-                    )
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(label("Excl. VAT"))
+                                        .child(field_box(
+                                            s,
+                                            k("excl"),
+                                            &crate::format::money_cents(p.excl, &cur),
+                                            "0",
+                                            t,
+                                            false,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(label("VAT"))
+                                        .child(field_box(
+                                            s,
+                                            k("vat"),
+                                            &crate::format::money_cents(p.vat, &cur),
+                                            "0",
+                                            t,
+                                            false,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(label("Description"))
+                                .child(field_box(
+                                    s,
+                                    k("desc"),
+                                    &p.description,
+                                    "3 days camera operator × 400 €",
+                                    t,
+                                    false,
+                                )),
+                        )
+                        .child(label("Project"))
+                        .child(select(
+                            "bbuy-project",
+                            s,
+                            t,
+                            if p.project.is_some() {
+                                b::project_name(s, p.project.c())
+                            } else {
+                                tr("— Overheads").to_owned()
+                            },
+                            Field::PurchaseProject(id),
+                            cx,
+                        ))
+                        .child(label("Activity"))
+                        .child(select(
+                            "bbuy-activity",
+                            s,
+                            t,
+                            p.activity
+                                .as_deref()
+                                .and_then(|a| r.activity(a))
+                                .map(|a| a.name.clone())
+                                .unwrap_or_else(|| tr("No activity").to_owned()),
+                            Field::PurchaseActivity(id),
+                            cx,
+                        ))
+                        .child(label("Category"))
+                        .child(select(
+                            "bbuy-category",
+                            s,
+                            t,
+                            if p.category.is_empty() {
+                                tr("Choose").to_owned()
+                            } else {
+                                crate::i18n::tr_owned(&p.category)
+                            },
+                            Field::PurchaseCategory(id),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_color(t.text_muted)
+                                        .child(tr("Rebill to the client")),
+                                )
+                                .child(
+                                    switch("bbuy-rebill", t, p.rebill)
+                                        .tooltip(tip(tr("Offered on the client's next invoice")))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.bill_doc_flag(id, "rebill", cx)
+                                        }))
+                                        .test_support(),
+                                ),
+                        )
+                        .when_some(p.rebilled_on.and_then(|i| b::invoice(s, i)), |d, i| {
+                            d.child(
+                                div()
+                                    .text_size(TEXT_SM)
+                                    .text_color(t.text_muted)
+                                    .child(crate::trf!("Rebilled on {}", i.number)),
+                            )
+                        }),
                 }),
             t,
             cx,

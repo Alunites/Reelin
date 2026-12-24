@@ -629,6 +629,7 @@ fn rapport() -> String {
             iban: "FR76 9999".into(),
             debut_exercice: 11,
             objectifs: [("2026-27/1".to_string(), 1_000_000)].into_iter().collect(),
+            objectifs_marge: [("2026-27/1".to_string(), 6_000)].into_iter().collect(),
             jour_essai: "2027-01-01".into(),
             habillage: Default::default(),
             modifie: 11,
