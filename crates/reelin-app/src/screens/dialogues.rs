@@ -1,5 +1,4 @@
-//! Les boîtes de dialogue : nouvelle piste, nouveau dossier, propositions collées ou importées,
-//! réglages.
+//! Les boîtes de dialogue : leur cadre, et le nouveau dossier.
 
 use crate::app::{ChoixClient, Dialogue, ReelinApp};
 use crate::kit::{self, clic};
@@ -34,31 +33,10 @@ pub fn render(
     if app.dialogue.is_none() {
         app.dlg_decalage = (0., 0.);
         app.dlg_geste = None;
+        app.calendrier = app.calendrier.take().filter(|_| app.piste.is_some());
     }
     let (dx, dy) = app.dlg_decalage;
     let (titre, corps, largeur): (&str, Div, f32) = match app.dialogue.as_ref()? {
-        Dialogue::NouvellePiste {
-            champs,
-            marque,
-            erreur,
-        } => {
-            let mut c = div().flex().flex_col().gap(px(8.));
-            for pair in champs.chunks(2) {
-                let mut r = div().flex().gap(px(8.));
-                for (_, st) in pair {
-                    r = r.child(div().flex_1().child(Input::new(st)));
-                }
-                c = c.child(r);
-            }
-            c = c
-                .child(kit::label(t, "Marque"))
-                .child(choix_marque(app, t, marque.clone(), cx));
-            c = c.when_some(erreur.clone(), |d, e| d.child(erreur_txt(t, e)));
-            c = c.child(pied(t, cx, "Créer la piste", |this, window, cx| {
-                this.creer_piste(window, cx)
-            }));
-            ("Nouvelle piste", c, 520.)
-        }
         Dialogue::NouveauDossier {
             recherche,
             client,
@@ -265,7 +243,7 @@ pub fn render(
                 480.,
             )
         }
-        Dialogue::Import(ui) => super::importer::corps(app, ui, t, cx),
+        Dialogue::Ajouter(ui) => super::ajouter::corps(app, ui, t, cx),
         Dialogue::Rejointe { id, nom, habituel } => {
             let id = id.clone();
             let c = div()
@@ -321,8 +299,14 @@ pub fn render(
             .absolute()
             .inset_0()
             .flex()
-            .items_center()
             .justify_center()
+            // Ses pages n'ont pas la même hauteur : le haut ne bouge pas en passant de l'une à
+            // l'autre.
+            .when_else(
+                matches!(app.dialogue, Some(Dialogue::Ajouter(_))),
+                |d| d.items_start().pt(px(90.)),
+                |d| d.items_center(),
+            )
             .child(
                 ui::scrim(t)
                     .on_mouse_move(cx.listener(glisser))
@@ -428,7 +412,7 @@ fn pied(
         ))
 }
 
-fn choix_marque(
+pub fn choix_marque(
     app: &ReelinApp,
     t: &Tokens,
     actuelle: Option<String>,
@@ -471,10 +455,8 @@ fn choix_marque(
             )
             .child(m.nom.clone());
         r = r.child(clic(el, cx, move |this, _, _| {
-            if let Some(
-                Dialogue::NouvellePiste { marque, .. } | Dialogue::NouveauDossier { marque, .. },
-            ) = &mut this.dialogue
-            {
+            super::ajouter::choisir_marque(this, &id);
+            if let Some(Dialogue::NouveauDossier { marque, .. }) = &mut this.dialogue {
                 *marque = Some(id.clone());
             }
         }));

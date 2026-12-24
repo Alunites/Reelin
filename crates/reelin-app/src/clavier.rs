@@ -66,7 +66,9 @@ impl ReelinApp {
 
     /// Ferme ce qui est au-dessus : menu, fenêtre. Rend si quelque chose l'était.
     pub fn echap(&mut self, cx: &mut Context<Self>) -> bool {
-        let ferme = if self.menu_entreprise {
+        let ferme = if self.calendrier.take().is_some() || self.menu_objectif.take().is_some() {
+            true
+        } else if self.menu_entreprise {
             self.menu_entreprise = false;
             true
         } else if self

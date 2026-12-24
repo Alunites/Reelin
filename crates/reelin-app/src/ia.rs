@@ -216,6 +216,36 @@ impl ReelinApp {
         self.lancer(r, suite, 0, cx);
     }
 
+    /// Relie l'IA simulée du bac à sable.
+    pub fn relier_simulation(&mut self, cx: &mut Context<Self>) {
+        let b = Branchement {
+            nom: "IA simulée".into(),
+            modele: reelin_core::simulation::MODELE.into(),
+            plafond: 1,
+            ..Default::default()
+        };
+        let admin = self.facturation_admin(cx);
+        let r = self
+            .base
+            .relier_ia(admin, b, reelin_core::simulation::MODELE, maintenant())
+            .and_then(|_| {
+                let moi = self.moi();
+                self.base.regler_droits(
+                    admin,
+                    |d| {
+                        if !d.recherches.contains(&moi) {
+                            d.recherches.push(moi);
+                        }
+                    },
+                    maintenant(),
+                )
+            });
+        if r.is_ok() {
+            self.toast = Some("IA simulée : les réponses sont fictives et gratuites".into());
+        }
+        self.apres(r, cx);
+    }
+
     /// Reprend avec l'IA de secours, sur le clic de la personne.
     pub fn secourir(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.ia.secours.take() {
@@ -269,6 +299,19 @@ impl ReelinApp {
         self.ia
             .en_cours
             .push((suite.clone(), cout(&ia.modele, r.estimation)));
+        if ia.modele == reelin_core::simulation::MODELE {
+            let texte = Ok(reelin_core::simulation::repondre(&r));
+            let conso = Conso::default();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(900))
+                    .await;
+                let rep = Reponse { texte, conso };
+                let _ = this.update(cx, |this, cx| this.recevoir(&ia, rep, r, suite, rang, cx));
+            })
+            .detach();
+            return;
+        }
         // Un fil à part : une recherche approfondie dure plusieurs minutes.
         let (tx, rx) = tokio::sync::oneshot::channel();
         let modele = ia.modele.clone();

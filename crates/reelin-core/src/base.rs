@@ -329,6 +329,13 @@ impl Base {
         Ok(())
     }
 
+    /// La piste ouverte d'une personne.
+    pub fn piste_ouverte(&self, personne: &str) -> Option<&Piste> {
+        self.pistes
+            .values()
+            .find(|l| l.personne == personne && l.statut.ouverte())
+    }
+
     pub fn noter_echange(&mut self, piste: &str, texte: &str, quand: i64) -> Result<(), Refus> {
         let l = self.pistes.get(piste).ok_or(Refus::Introuvable)?.clone();
         self.histo(

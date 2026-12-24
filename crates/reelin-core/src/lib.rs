@@ -25,6 +25,7 @@ pub mod numerotation;
 pub mod pilotage;
 pub mod prospection;
 pub mod rules;
+pub mod simulation;
 pub mod temps;
 pub mod texte;
 

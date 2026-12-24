@@ -191,8 +191,6 @@ pub fn prepare_scoped(cloud: Cloud, e: &Endpoints, scopes: &str) -> Result<Pendi
     })
 }
 
-const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
-
 /// What a sign-in or a renewal gives.
 #[derive(Clone, Debug, Default)]
 pub struct Grant {

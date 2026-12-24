@@ -109,6 +109,9 @@ pub struct Conso {
 
 /// Le coût en micro-dollars ; un modèle inconnu compte au prix du plus cher.
 pub fn cout(modele: &str, c: Conso) -> u64 {
+    if modele == crate::simulation::MODELE {
+        return 0;
+    }
     let m = MODELES
         .iter()
         .find(|m| m.id == modele)
@@ -311,6 +314,12 @@ impl Base {
             ));
         }
         Ok(())
+    }
+
+    /// Ce que la personne connectée peut encore dépenser cette semaine, en micro-dollars.
+    pub fn reste_semaine(&self, aujourdhui: &str) -> u64 {
+        (u64::from(self.droits.plafond_personne) * 10_000)
+            .saturating_sub(self.ma_depense(aujourdhui))
     }
 
     pub fn noter_depense(&mut self, ia: &Branchement, c: Conso, quand: i64) -> u64 {
@@ -860,6 +869,20 @@ pub struct Connue {
 }
 
 impl Base {
+    /// Une piste ouverte chez cette société, si quelqu'un la suit.
+    pub fn piste_de_societe(&self, nom: &str) -> Option<&crate::Piste> {
+        let c = cle_societe(nom);
+        self.pistes
+            .values()
+            .filter(|l| l.statut.ouverte())
+            .find(|l| {
+                self.personnes
+                    .get(&l.personne)
+                    .and_then(|p| self.societes.get(p.societe.as_ref()?))
+                    .is_some_and(|s| cle_societe(&s.nom) == c)
+            })
+    }
+
     pub fn societe_connue(&self, nom: &str) -> Connue {
         let c = cle_societe(nom);
         let ids: Vec<&Societe> = self

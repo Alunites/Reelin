@@ -8,6 +8,7 @@ pub mod captures;
 pub mod clavier;
 pub mod connexion;
 pub mod contacts;
+pub mod dates;
 pub mod entreprise;
 pub mod export;
 pub mod export_facturation;

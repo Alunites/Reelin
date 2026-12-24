@@ -838,6 +838,21 @@ impl Quote {
     pub fn totals(&self) -> Totals {
         totals_remise(&self.lines, self.remise)
     }
+    /// Un brouillon où rien n'a été écrit (L-20) : ni ligne, ni texte, ni remise, ni réglage de
+    /// coût. Jamais vrai d'un devis parti, signé ou facturé.
+    pub fn vide(&self) -> bool {
+        self.status == QuoteStatus::Draft
+            && self.sent.is_none()
+            && self.signed.is_none()
+            && self.lines.is_empty()
+            && [&self.objet, &self.introduction, &self.notes]
+                .iter()
+                .all(|x| x.trim().is_empty())
+            && self.remise == 0
+            && sans_estimation(&self.estimation)
+            && self.accord.is_none()
+            && self.invoices.is_empty()
+    }
     /// Minutes sold per activity.
     pub fn sold(&self, minutes_a_day: i64) -> BTreeMap<String, i64> {
         let mut m = BTreeMap::new();

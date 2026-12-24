@@ -5,6 +5,7 @@
 //! n'en a rien fait, ils arrivent ici.
 
 use crate::app::{Onglet, ReelinApp};
+use crate::screens::ajouter::Moyen;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{
     AnyWindowHandle, App, Context, Entity, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType,
@@ -103,7 +104,7 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     on::<CheckUpdates>(cx, &view, window, |app, _, cx| app.rechercher_version(cx));
     on::<NewLead>(cx, &view, window, |app, w, cx| {
         if app.ouvert(Onglet::Prospection, cx) {
-            app.dialogue_nouvelle_piste(w, cx)
+            app.ajouter_prospects(Moyen::Main, w, cx)
         }
     });
     on::<NewDossier>(cx, &view, window, |app, w, cx| {
@@ -113,12 +114,12 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     });
     on::<PasteProposals>(cx, &view, window, |app, w, cx| {
         if app.ouvert(Onglet::Prospection, cx) {
-            app.dialogue_import(w, cx)
+            app.ajouter_prospects(Moyen::Tableau, w, cx)
         }
     });
     on::<ImportFile>(cx, &view, window, |app, w, cx| {
         if app.ouvert(Onglet::Prospection, cx) {
-            app.dialogue_import(w, cx);
+            app.ajouter_prospects(Moyen::Tableau, w, cx);
             crate::screens::importer::choisir_fichier(cx);
         }
     });

@@ -645,6 +645,13 @@ impl SocleApp {
         }
         if let Some(s) = self.session() {
             s.tab = Tab::Billing;
+            if let View::Quote(id) = s.billing.ui.view
+                && v != View::Quote(id)
+            {
+                self.bill_effacer_devis_vide(id, cx);
+            }
+        }
+        if let Some(s) = self.session() {
             let ui = &mut s.billing.ui;
             if ui.view != v {
                 ui.preview = false;
@@ -659,6 +666,30 @@ impl SocleApp {
             ui.menu = None;
         }
         cx.notify();
+    }
+
+    /// Un devis quitté sans rien y avoir écrit s'efface (L-20). Un court délai laisse la case
+    /// quittée s'enregistrer ; Ctrl+Z le ramène.
+    fn bill_effacer_devis_vide(&mut self, id: DocId, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1500))
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(s) = this.session() else { return };
+                let vide = s.billing.ui.view != View::Quote(id)
+                    && b::quote(s, id).is_some_and(|q| {
+                        q.vide()
+                            && q.title.trim() == b::project_name(s, q.project.map(|p| p.c())).trim()
+                    });
+                if vide && let Err(e) = super::bill_docs::delete_doc(s, id) {
+                    eprintln!("devis vide : {e}");
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The keyboard to the tab (Ctrl+Z, Esc), away from any box.
@@ -2126,9 +2157,33 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
                 l: Liste,
                 bt: Option<Bought>,
                 cx: &mut Context<SocleApp>| {
-        side_item(id, t, Some(ico), crate::i18n::tr_owned(label), n, on)
-            .on_click(cx.listener(go(view, l, bt)))
-            .test_support()
+        // Ce qui attend garde sa couleur une fois la famille dépliée (L-21).
+        let couleur = match id {
+            "bill-i-retard" => Some(t.danger_text),
+            "bill-q-relancer" | "bill-i-emettre" | "bill-recues" | "bill-purchases"
+            | "bill-p-payer" => Some(t.warning_text),
+            _ => None,
+        }
+        .filter(|_| n.is_some_and(|n| n > 0));
+        side_item(
+            id,
+            t,
+            Some(ico),
+            crate::i18n::tr_owned(label),
+            n.filter(|_| couleur.is_none()),
+            on,
+        )
+        .when_some(couleur.zip(n), |d, (c, n)| {
+            d.child(
+                div()
+                    .text_size(TEXT_SM)
+                    .font_weight(W_MEDIUM)
+                    .text_color(c)
+                    .child(n.to_string()),
+            )
+        })
+        .on_click(cx.listener(go(view, l, bt)))
+        .test_support()
     };
     let droit = b::is_admin(s);
     let pk = |p: Pick| v == View::Projects(p);
@@ -2424,20 +2479,27 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
                 .child(enfant)
                 .when_some(pastille.filter(|_| ferme), |d, (txt, alerte)| {
                     d.child(
+                        // La hauteur et la marge du titre : la pastille est au milieu de sa ligne.
                         div()
                             .absolute()
                             .right(px(8.))
                             .top(px(8.))
-                            .px(px(6.))
-                            .rounded(RADIUS_SM)
-                            .text_size(TEXT_XS)
-                            .bg(if alerte { t.danger_bg } else { t.warning_bg })
-                            .text_color(if alerte {
-                                t.danger_text
-                            } else {
-                                t.warning_text
-                            })
-                            .child(txt),
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .px(px(6.))
+                                    .rounded(RADIUS_SM)
+                                    .text_size(TEXT_XS)
+                                    .bg(if alerte { t.danger_bg } else { t.warning_bg })
+                                    .text_color(if alerte {
+                                        t.danger_text
+                                    } else {
+                                        t.warning_text
+                                    })
+                                    .child(txt),
+                            ),
                     )
                 })
                 .when(ferme && !detail.is_empty(), |d| d.tooltip(tip(detail)))

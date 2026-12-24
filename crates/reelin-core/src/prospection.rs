@@ -260,6 +260,14 @@ impl Base {
         Ok(())
     }
 
+    /// Un objectif créé par erreur disparaît ; les pistes ouvertes pour lui restent.
+    pub fn supprimer_objectif(&mut self, id: &str) -> Result<(), Refus> {
+        self.objectif_a_moi(id)?;
+        self.objectifs.remove(id);
+        self.effacer("r.goal", id.to_owned());
+        Ok(())
+    }
+
     /// Un objectif que la personne connectée réalise ou a donné.
     fn objectif_a_moi(&self, id: &str) -> Result<Objectif, Refus> {
         let q = self.qui();

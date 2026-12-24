@@ -218,11 +218,7 @@ pub fn render(
                     ))
                 })
                 .child(div().flex_1())
-                .child(clic(
-                    crate::app::bouton("j-new", t, ui::BtnKind::Primary, "Nouvelle piste"),
-                    cx,
-                    |this, window, cx| this.dialogue_nouvelle_piste(window, cx),
-                )),
+                .child(super::prospection::bouton_ajouter("j-new", t, cx)),
         )
         .child(
             div()

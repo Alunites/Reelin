@@ -1272,13 +1272,35 @@ pub fn appliquer(
     Ok(bilan)
 }
 
+/// D'où part une piste ouverte par une personne : l'étape, la suite prévue, la source, ce qu'il
+/// faut retenir.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Depart {
+    pub statut: Statut,
+    pub action: String,
+    pub echeance: Option<String>,
+    pub source: String,
+    pub note: String,
+}
+
+impl Depart {
+    /// Jamais contactée : à inviter ce jour-là.
+    pub fn inviter(jour: &str) -> Depart {
+        Depart {
+            action: "Inviter".into(),
+            echeance: Some(jour.to_owned()),
+            ..Default::default()
+        }
+    }
+}
+
 /// Ouvre la piste d'une personne tapée à la main, pour qui la tape. Une personne déjà connue
 /// est reprise (mêmes règles que l'import) et ses cases vides sont remplies.
 pub fn ouvrir_piste(
     base: &mut Base,
     l: &Ligne,
     marque: String,
-    aujourdhui: &str,
+    depart: &Depart,
     quand: i64,
 ) -> Result<String, Refus> {
     if l.nom.trim().is_empty() {
@@ -1290,7 +1312,7 @@ pub fn ouvrir_piste(
     });
     let personne = match connue {
         Some((id, certain, pourquoi)) if certain || pourquoi == "même nom, même société" => {
-            rules::peut_ouvrir_piste(base, &id, &marque, None)?;
+            peut_partir(base, &id, &marque)?;
             completer(base, &id, l, &mut Lot::default(), quand)?;
             id
         }
@@ -1325,6 +1347,7 @@ pub fn ouvrir_piste(
                     poste: l.poste.clone(),
                     societe,
                     email: l.email.clone(),
+                    telephone: l.telephone.clone(),
                     linkedin: l.linkedin.clone(),
                     ..Default::default()
                 },
@@ -1332,20 +1355,184 @@ pub fn ouvrir_piste(
             )?
         }
     };
-    base.nouvelle_piste(
+    partir(base, personne, marque, depart, None, quand)
+}
+
+/// Une piste ouverte par personne, pas deux.
+fn peut_partir(base: &Base, personne: &str, marque: &str) -> Result<(), Refus> {
+    rules::peut_ouvrir_piste(base, personne, marque, None)?;
+    match base.piste_ouverte(personne) {
+        Some(l) => Err(Refus::Champ(format!(
+            "{} a déjà une piste ouverte, suivie par {}.",
+            base.nom_personne(personne),
+            l.responsable
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn partir(
+    base: &mut Base,
+    personne: String,
+    marque: String,
+    d: &Depart,
+    lot: Option<String>,
+    quand: i64,
+) -> Result<String, Refus> {
+    let id = base.nouvelle_piste(
         Piste {
             personne,
             marque,
+            statut: d.statut,
             responsable: base.moi.clone(),
             responsable_id: base.moi_id.clone(),
             envoi: base.moi.clone(),
             envoi_id: base.moi_id.clone(),
-            action: "Inviter".into(),
-            echeance: Some(aujourdhui.to_owned()),
+            action: d.action.clone(),
+            echeance: d.echeance.clone(),
+            source: d.source.clone(),
+            lot,
             ..Default::default()
         },
         quand,
-    )
+    )?;
+    if !d.note.trim().is_empty() {
+        base.noter_echange(&id, &d.note, quand)?;
+    }
+    Ok(id)
+}
+
+/// Ouvre une piste pour des personnes déjà dans les contacts, en un lot qui s'annule d'un bloc.
+/// Rend les pistes ouvertes et le nombre de personnes laissées (piste ouverte, refus de contact).
+pub fn ouvrir_pour(
+    base: &mut Base,
+    personnes: &[String],
+    marque: &str,
+    depart: &Depart,
+    quand: i64,
+) -> Result<(Vec<String>, usize), Refus> {
+    let bonnes: Vec<&String> = personnes
+        .iter()
+        .filter(|p| peut_partir(base, p, marque).is_ok())
+        .collect();
+    if bonnes.is_empty() {
+        return Err(Refus::Champ("Personne à ajouter dans ce choix.".into()));
+    }
+    let laissees = personnes.len() - bonnes.len();
+    let lot = ouvrir_lot(base, "Mes contacts", quand);
+    let mut pistes = vec![];
+    for p in bonnes {
+        pistes.push(partir(
+            base,
+            p.clone(),
+            marque.to_owned(),
+            depart,
+            Some(lot.clone()),
+            quand,
+        )?);
+    }
+    if let Some(l) = base.lots.get_mut(&lot) {
+        l.pistes = pistes.len() as _;
+        let l = l.clone();
+        base.noter_fiche(&l);
+    }
+    Ok((pistes, laissees))
+}
+
+/// Un profil LinkedIn collé (l'adresse, ou le texte copié de la page) → la personne, et les cases
+/// devinées, à vérifier. Rien n'est lu sur LinkedIn : seul le texte collé compte.
+pub fn lire_profil(texte: &str) -> (Ligne, Vec<Champ>) {
+    let mut l = Ligne::default();
+    let mut devine = vec![];
+    // Lignes utiles : ni boutons, ni degrés de relation, ni doublons (la page répète le nom).
+    let mut lignes: Vec<String> = vec![];
+    for brut in texte.lines() {
+        for mot in brut.split_whitespace() {
+            if l.linkedin.is_empty() && crate::ia::profil_linkedin(mot) {
+                l.linkedin = mot.trim_end_matches(['.', ',', ')']).to_owned();
+            }
+            if l.email.is_empty() && mot.contains('@') && mot.contains('.') && !mot.contains('/') {
+                l.email = mot.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
+            }
+        }
+        let s = brut.split(" · ").next().unwrap_or_default().trim();
+        let f = fold(s);
+        let bruit = s.is_empty()
+            || s.contains("linkedin.com/")
+            || s.contains('@') && !s.contains(' ')
+            || f.contains("relation")
+            || f.contains("abonne")
+            || f.contains("connection")
+            || f.contains("follower")
+            || f.starts_with("il/lui")
+            || f.starts_with("elle")
+            || f.starts_with("coordonnees")
+            || f.starts_with("photo")
+            || [
+                "message",
+                "plus",
+                "suivre",
+                "se connecter",
+                "infos",
+                "contact info",
+            ]
+            .contains(&f.as_str());
+        if !bruit && lignes.last().is_none_or(|x| x != s) {
+            lignes.push(s.to_owned());
+        }
+    }
+    let mut it = lignes.iter();
+    let nomme = |s: &str| {
+        let s = s.split(['(', ',', '|']).next().unwrap_or_default().trim();
+        let n = s.split_whitespace().count();
+        ((2..=5).contains(&n) && !s.chars().any(|c| c.is_ascii_digit())).then(|| s.to_owned())
+    };
+    if let Some(nom) = it.next().and_then(|s| nomme(s)) {
+        (l.prenom, l.nom) = separer_nom(&nom);
+        // Deux noms sans majuscules franches (« Ana De Sousa ») : le partage est un pari.
+        if nom.split_whitespace().count() > 2 {
+            devine.push(Champ::Nom);
+        }
+    } else {
+        it = lignes.iter();
+    }
+    let apres = |titre: &str| {
+        let i = lignes.iter().position(|x| fold(x) == titre)?;
+        Some((lignes.get(i + 1)?.clone(), lignes.get(i + 2).cloned()))
+    };
+    if let Some(titre) = it.next() {
+        // « Poste chez Société », « Poste @ Société », « Poste | Société ».
+        let coupe = [" chez ", " at ", " @ ", " @", " | ", " - ", " – "]
+            .iter()
+            .find_map(|c| titre.split_once(c));
+        match coupe {
+            Some((poste, societe)) => {
+                l.poste = poste.trim().to_owned();
+                l.societe = societe
+                    .split(['|', '•', ','])
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                devine.extend([Champ::Societe, Champ::Poste]);
+            }
+            None => {
+                l.poste = titre.clone();
+                devine.push(Champ::Poste);
+            }
+        }
+    }
+    // La rubrique Expérience dit mieux que le titre : le poste, puis la société.
+    if let Some((poste, Some(societe))) = apres("experience") {
+        if l.poste.is_empty() || l.societe.is_empty() {
+            l.poste = poste;
+        }
+        if l.societe.is_empty() {
+            l.societe = societe;
+            devine.push(Champ::Societe);
+        }
+    }
+    (l, devine)
 }
 
 /// Ouvre un lot vide, pour des ajouts qui viendront un à un.
@@ -1797,6 +1984,91 @@ Ouvrir|Sam|Marque Une|Roche|Inès|Carré|||||Perdu||||";
     }
 
     #[test]
+    fn profil_linkedin_colle() {
+        let (l, devine) = lire_profil(
+            "https://www.linkedin.com/in/thomas-reynaud-demo/\nThomas Reynaud\nThomas Reynaud\nIl/Lui · 2e\nResponsable événementiel chez Groupe Astrée\nLyon, Auvergne-Rhône-Alpes · Coordonnées\n500+ relations\n",
+        );
+        assert_eq!(
+            [&l.prenom, &l.nom, &l.poste, &l.societe].map(String::as_str),
+            [
+                "Thomas",
+                "Reynaud",
+                "Responsable événementiel",
+                "Groupe Astrée"
+            ]
+        );
+        assert_eq!(cle_lien(&l.linkedin), "thomas-reynaud-demo");
+        assert!(devine.contains(&Champ::Societe));
+        let (l, _) = lire_profil(
+            "Nora BELKACEM\nDirectrice de clientèle\nMessage\nExpérience\nDirectrice de clientèle\nStudio Test · CDI\n",
+        );
+        assert_eq!(
+            (l.nom.as_str(), l.societe.as_str()),
+            ("BELKACEM", "Studio Test")
+        );
+        assert_eq!(l.poste, "Directrice de clientèle");
+        let (l, _) = lire_profil("https://www.linkedin.com/in/x");
+        assert!(l.nom.is_empty() && !l.linkedin.is_empty());
+    }
+
+    /// Une personne reçue en rendez-vous : l'étape, la suite et la note voulues, et pas deux
+    /// pistes pour elle ; depuis les contacts, le lot s'annule d'un bloc.
+    #[test]
+    fn pistes_a_la_main_et_depuis_les_contacts() {
+        let mut b = Base {
+            moi: "Moi".into(),
+            ..Default::default()
+        };
+        let m = b.enregistrer_marque(
+            crate::Marque {
+                nom: "Une".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let l = Ligne {
+            prenom: "Iris".into(),
+            nom: "Valmont".into(),
+            societe: "Maison Test".into(),
+            telephone: "06 39 98 00 00".into(),
+            ..Default::default()
+        };
+        let d = Depart {
+            statut: Statut::EnDiscussion,
+            action: "Rappeler".into(),
+            echeance: Some("2026-12-30".into()),
+            source: "Salon".into(),
+            note: "Convention en juin".into(),
+        };
+        let id = ouvrir_piste(&mut b, &l, m.clone(), &d, 2).unwrap();
+        let p = b.pistes[&id].clone();
+        assert_eq!(
+            (p.statut, p.source.as_str()),
+            (Statut::EnDiscussion, "Salon")
+        );
+        assert_eq!(b.personnes[&p.personne].telephone, "06 39 98 00 00");
+        assert!(b.echanges.values().any(|e| e.texte == "Convention en juin"));
+        assert!(ouvrir_piste(&mut b, &l, m.clone(), &d, 3).is_err());
+
+        let autre = b
+            .enregistrer_personne(
+                Personne {
+                    nom: "Tessier".into(),
+                    ..Default::default()
+                },
+                4,
+            )
+            .unwrap();
+        let choix = [p.personne.clone(), autre.clone()];
+        let (pistes, laissees) = ouvrir_pour(&mut b, &choix, &m, &d, 5).unwrap();
+        assert_eq!((pistes.len(), laissees), (1, 1));
+        let lot = b.pistes[&pistes[0]].lot.clone().unwrap();
+        annuler(&mut b, &lot, 6).unwrap();
+        assert!(!b.pistes.contains_key(&pistes[0]));
+        assert!(b.personnes.contains_key(&autre), "le contact reste");
+    }
+
+    #[test]
     fn trie_un_classeur() {
         let (b, une) = base();
         let mut p = plan(&b);
@@ -1890,7 +2162,9 @@ Ouvrir|Sam|Marque Une|Roche|Inès|Carré|||||Perdu||||";
             email: email.into(),
             ..Default::default()
         };
-        let ouvrir = |b: &mut Base, l: &Ligne| ouvrir_piste(b, l, une.clone(), "2026-12-23", 9);
+        let ouvrir = |b: &mut Base, l: &Ligne| {
+            ouvrir_piste(b, l, une.clone(), &Depart::inviter("2026-12-23"), 9)
+        };
         let p = ouvrir(&mut b, &l("Zoé", "Élan", "Atelier Test SAS", "")).unwrap();
         let zoe = b.pistes[&p].personne.clone();
         b.changer_statut(&p, Statut::SansSuite, 10).unwrap();

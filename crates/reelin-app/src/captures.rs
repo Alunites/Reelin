@@ -2,6 +2,7 @@
 //! change les données.
 
 use crate::app::{FiltrePistes, Onglet, ReelinApp};
+use crate::screens::ajouter::Moyen;
 use crate::screens::reglages;
 use gpui_kit::{Context, Window};
 use reelin_socle::app::Session;
@@ -75,8 +76,11 @@ pub fn ouvrir(
         "trouver" => app.filtre_pistes = FiltrePistes::Trouver,
         "equipe" => app.filtre_pistes = FiltrePistes::Equipe,
         "pistes" => app.filtre_pistes = FiltrePistes::Toutes,
-        "nouvelle-piste" => app.dialogue_nouvelle_piste(window, cx),
-        "coller" => app.dialogue_import(window, cx),
+        "ajouter-ia" => app.ajouter_prospects(Moyen::Ia, window, cx),
+        "ajouter-main" => app.ajouter_prospects(Moyen::Main, window, cx),
+        "ajouter-contacts" => app.ajouter_prospects(Moyen::Contacts, window, cx),
+        "ajouter-linkedin" => app.ajouter_prospects(Moyen::LinkedIn, window, cx),
+        "ajouter-tableau" => app.ajouter_prospects(Moyen::Tableau, window, cx),
         "objectif" => app.dialogue_objectif(window, cx),
         "exports" => app.exports.ouvert = true,
         "reglages" => app.dialogue_reglages(window, cx),

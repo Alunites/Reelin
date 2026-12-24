@@ -224,11 +224,6 @@ impl ChoixClient {
 
 /// Les champs d'une boîte de dialogue ouverte.
 pub enum Dialogue {
-    NouvellePiste {
-        champs: Vec<(&'static str, Entity<InputState>)>,
-        marque: Option<String>,
-        erreur: Option<String>,
-    },
     NouveauDossier {
         /// Recherche du client (clients de la facturation et sociétés de la prospection).
         recherche: Entity<InputState>,
@@ -240,10 +235,10 @@ pub enum Dialogue {
         piste: Option<String>,
         erreur: Option<String>,
     },
-    /// Un objectif, fixé ou ajusté, ou les critères d'une recherche.
+    /// Un objectif, fixé ou ajusté.
     Objectif(Box<crate::screens::objectifs::ObjectifUi>),
-    /// Un fichier ou un bloc collé, relu avant d'entrer.
-    Import(Box<crate::screens::importer::ImportUi>),
+    /// De nouveaux prospects, quelle que soit la façon dont ils arrivent (L-24).
+    Ajouter(Box<crate::screens::ajouter::AjouterUi>),
     Reglages {
         premier: Entity<InputState>,
         dormant: Entity<InputState>,
@@ -337,6 +332,10 @@ pub struct ReelinApp {
     /// qui le ferme ne le rouvre pas).
     pub menu_entreprise: bool,
     pub menu_ferme: Option<std::time::Instant>,
+    /// L'objectif dont le menu « … » est ouvert.
+    pub menu_objectif: Option<String>,
+    /// Le calendrier ouvert sous une case de date.
+    pub calendrier: Option<crate::dates::Calendrier>,
     /// L'ordre des onglets du haut, changé en les glissant (comme dans Cleis), gardé sur ce poste.
     pub ordre_onglets: Vec<Onglet>,
     /// Serveur injoignable : la carte se redessine chaque seconde (compte à rebours).
@@ -502,6 +501,8 @@ impl ReelinApp {
             dlg_geste: None,
             menu_entreprise: false,
             menu_ferme: None,
+            menu_objectif: None,
+            calendrier: None,
             ordre_onglets: Onglet::ordre(&crate::store::lire_onglets()),
             tic: false,
             habillage_ui: None,
@@ -1111,7 +1112,7 @@ impl ReelinApp {
         self.fiche = Some(Fiche {
             piste: id.to_owned(),
             action: champ(&lu.action, "Prochaine action"),
-            echeance: champ(&lu.echeance, "JJ/MM"),
+            echeance: champ(&lu.echeance, "JJ/MM/AAAA"),
             poste: champ(&lu.poste, "Poste"),
             email: champ(&lu.email, "E-mail"),
             telephone: champ(&lu.telephone, "Téléphone"),
@@ -1184,7 +1185,7 @@ impl ReelinApp {
             l.action = a;
         }
         if let Some(e) = change(&tape.echeance, &lu.echeance) {
-            let date = lire_date(&e, self.annee);
+            let date = crate::dates::lire(&e, &self.aujourdhui);
             if e.is_empty() || date.is_some() {
                 l.echeance = date;
             } else {
@@ -1227,90 +1228,12 @@ impl ReelinApp {
         self.filtre_pistes = f;
     }
 
-    /// Reporte la prochaine action de `jours` jours à partir d'aujourd'hui.
+    /// Reporte la prochaine action de `jours` jours à partir d'aujourd'hui, à un jour travaillé.
     pub fn reporter(&mut self, jours: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(f) = &self.fiche else { return };
-        let j = reelin_core::rules::jours(&self.aujourdhui).unwrap_or(0) + jours;
-        let d = date_fr(&reelin_core::rules::jour_de(j * 86_400_000));
+        let d = date_fr(&reelin_core::rules::dans(&self.aujourdhui, jours));
         f.echeance.update(cx, |s, cx| s.set_value(d, window, cx));
         self.garder_message(cx);
-    }
-
-    pub fn dialogue_nouvelle_piste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let champs = [
-            ("Prénom", "prenom"),
-            ("NOM", "nom"),
-            ("Poste", "poste"),
-            ("Société", "societe"),
-            ("E-mail", "email"),
-            ("Profil LinkedIn", "linkedin"),
-        ]
-        .into_iter()
-        .map(|(ph, k)| (k, cx.new(|cx| InputState::new(window, cx).placeholder(ph))))
-        .collect::<Vec<_>>();
-        if let Some((_, st)) = champs.first() {
-            st.update(cx, |s, cx| s.focus(window, cx));
-        }
-        let marque = match &self.filtre_pistes {
-            FiltrePistes::Marque(m) => Some(m.clone()),
-            _ => self.base.marques.values().next().map(|m| m.id.clone()),
-        };
-        self.dialogue = Some(Dialogue::NouvellePiste {
-            champs,
-            marque,
-            erreur: None,
-        });
-    }
-
-    pub fn creer_piste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialogue::NouvellePiste { champs, marque, .. }) = &self.dialogue else {
-            return;
-        };
-        let get = |k: &str| {
-            champs
-                .iter()
-                .find(|(kk, _)| *kk == k)
-                .map(|(_, st)| st.read(cx).value().trim().to_string())
-                .unwrap_or_default()
-        };
-        let ligne = reelin_core::importation::Ligne {
-            prenom: get("prenom"),
-            nom: get("nom"),
-            poste: get("poste"),
-            societe: get("societe"),
-            email: get("email"),
-            linkedin: get("linkedin"),
-            ..Default::default()
-        };
-        let Some(marque) = marque.clone() else {
-            if let Some(Dialogue::NouvellePiste { erreur, .. }) = &mut self.dialogue {
-                *erreur =
-                    Some("Choisissez la marque (Réglages › Marques s'il n'y en a pas).".into());
-            }
-            cx.notify();
-            return;
-        };
-        let res = reelin_core::importation::ouvrir_piste(
-            &mut self.base,
-            &ligne,
-            marque,
-            &self.aujourdhui,
-            maintenant(),
-        );
-        match res {
-            Ok(id) => {
-                self.dialogue = None;
-                self.onglet = Onglet::Prospection;
-                self.ouvrir_piste(&id, window, cx);
-                self.toast = Some("Piste créée".into());
-            }
-            Err(e) => {
-                if let Some(Dialogue::NouvellePiste { erreur, .. }) = &mut self.dialogue {
-                    *erreur = Some(e.to_string());
-                }
-            }
-        }
-        cx.notify();
     }
 
     pub fn dialogue_nouveau_dossier(

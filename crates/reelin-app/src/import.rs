@@ -48,6 +48,37 @@ pub fn lire_fichier(chemin: &Path) -> anyhow::Result<Vec<Feuille>> {
     Ok(feuilles)
 }
 
+/// Les personnes d'une fiche contact (.vcf), celle que partagent les téléphones.
+pub fn lire_carte(chemin: &Path) -> Result<Vec<Ligne>, String> {
+    reelin_socle::pieces::verifier_taille(chemin)?;
+    let octets = std::fs::read(chemin).map_err(|e| format!("Fichier illisible : {e}"))?;
+    let espace = cleis_core::SpaceId::new();
+    let v: Vec<Ligne> = cleis_core::vcard::parse(&texte(&octets), espace)
+        .iter()
+        .filter(|c| c.kind == cleis_core::contact::ContactKind::Person)
+        .enumerate()
+        .map(|(i, c)| {
+            let p = crate::contacts::personne(c, None, None);
+            Ligne {
+                numero: i + 1,
+                prenom: p.prenom,
+                nom: p.nom,
+                poste: p.poste,
+                societe: c.company.clone(),
+                email: p.email,
+                telephone: p.telephone,
+                linkedin: p.linkedin,
+                ..Default::default()
+            }
+        })
+        .filter(|l| !l.nom.trim().is_empty())
+        .collect();
+    if v.is_empty() {
+        return Err("Aucune personne dans ce fichier : il faut une fiche contact (.vcf).".into());
+    }
+    Ok(v)
+}
+
 /// Le texte d'un fichier : UTF-8, sinon l'encodage des anciens Excel (Windows-1252, dont les
 /// lettres accentuées sont celles de Latin-1).
 fn texte(octets: &[u8]) -> String {

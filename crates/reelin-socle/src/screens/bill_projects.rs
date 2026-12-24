@@ -1672,12 +1672,13 @@ fn quotes_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
         let id = q.id;
         list = list.child(
             row_of(format!("pj-quote-{id}"), t, false)
+                .when(!q.objet.trim().is_empty(), |d| d.h(px(46.)))
                 .on_mouse_down(
                     gpui_kit::MouseButton::Right,
                     on_right(BillTarget::Quote(id), cx),
                 )
                 .child(cell(cols[0], q.number.clone()))
-                .child(cell(cols[1], q.title.clone()))
+                .child(cell(cols[1], super::bill_docs::titre_et_objet(q, t)))
                 .child(cell(
                     cols[2],
                     div().text_color(t.text_muted).child(b::short_day(q.date)),

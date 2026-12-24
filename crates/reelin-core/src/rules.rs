@@ -154,6 +154,18 @@ pub fn jours_ouvres_apres(date: &str, n: i64) -> Option<String> {
     Some(jour_de(jour * 86_400_000))
 }
 
+/// `n` jours plus tard, au premier jour travaillé ; le jour même pour 0.
+pub fn dans(date: &str, n: i64) -> String {
+    let Some(mut jour) = jours(date) else {
+        return date.to_owned();
+    };
+    jour += n;
+    while n > 0 && !ouvre(jour) {
+        jour += 1;
+    }
+    jour_de(jour * 86_400_000)
+}
+
 /// Si l'action prévue est déjà une relance.
 pub fn est_relance(action: &str) -> bool {
     crate::texte::fold(action).starts_with("relanc")
@@ -493,6 +505,18 @@ mod tests {
         assert_eq!(b.pistes[&l].statut, Statut::Devis);
         assert_eq!(b.pistes[&l].dossier.as_deref(), Some("page-1"));
         assert!(b.societes[&s].client, "la société devient cliente");
+    }
+
+    /// 24/12/2026 : une semaine plus tard, jamais un week-end ni un jour férié.
+    #[test]
+    fn dans_quelques_jours() {
+        assert_eq!(dans("2026-12-23", 7), "2026-12-30");
+        assert_eq!(
+            dans("2026-12-23", 2),
+            "2026-12-28",
+            "Noël, puis le week-end"
+        );
+        assert_eq!(dans("2026-12-25", 0), "2026-12-25");
     }
 
     #[test]

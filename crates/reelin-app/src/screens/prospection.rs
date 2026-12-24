@@ -220,21 +220,7 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
             )
             .tooltip(ui::tip("Exporter les pistes en Excel ou en CSV")),
         )
-        .child(
-            clic(
-                crate::app::bouton("coller", t, BtnKind::Default, "Importer"),
-                cx,
-                |this, window, cx| this.dialogue_import(window, cx),
-            )
-            .tooltip(ui::tip(
-                "Un tableau Excel ou CSV, ou un bloc préparé par une IA ; tout est relu avant d'entrer",
-            )),
-        )
-        .child(clic(
-            crate::app::bouton("p-new", t, BtnKind::Primary, "Nouvelle piste"),
-            cx,
-            |this, window, cx| this.dialogue_nouvelle_piste(window, cx),
-        ));
+        .child(bouton_ajouter("p-new", t, cx));
 
     let corps: gpui_kit::AnyElement = match app.filtre_pistes {
         FiltrePistes::Dormants => liste_societes(app, t, dormants).into_any_element(),
@@ -661,4 +647,16 @@ fn liste_opposees(app: &ReelinApp, t: &Tokens) -> impl IntoElement {
         );
     }
     col
+}
+
+/// Le même bouton partout : une seule porte pour les nouveaux prospects (L-24).
+pub fn bouton_ajouter(id: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -> gpui_kit::AnyElement {
+    clic(
+        crate::app::bouton(id, t, BtnKind::Primary, "Ajouter des prospects"),
+        cx,
+        |this, window, cx| {
+            this.ajouter_prospects(super::ajouter::Moyen::Main, window, cx);
+        },
+    )
+    .into_any_element()
 }

@@ -1,3 +1,4 @@
+pub mod ajouter;
 pub mod connexion;
 pub mod dialogues;
 pub mod exports;

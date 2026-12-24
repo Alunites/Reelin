@@ -141,6 +141,25 @@ pub fn record_payment(
     b::save(s, inv, &what)
 }
 
+/// Le titre d'un devis et son objet en dessous (L-20) : ce qui distingue deux devis d'un dossier.
+pub fn titre_et_objet(q: &Quote, t: &Tokens) -> Div {
+    let ligne = || div().overflow_hidden().text_ellipsis().whitespace_nowrap();
+    let objet = q.objet.trim();
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(ligne().child(q.title.clone()))
+        .when(!objet.is_empty(), |d| {
+            d.child(
+                ligne()
+                    .text_size(TEXT_XS)
+                    .text_color(t.text_muted)
+                    .child(objet.to_owned()),
+            )
+        })
+}
+
 /// Deletes a draft quote or invoice, or a purchase (an issued invoice is never deleted).
 pub fn delete_doc(s: &mut Session, id: DocId) -> Result<(), String> {
     let sp = b::space(s).unwrap_or_default();
@@ -2055,6 +2074,7 @@ pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         let tt = x.totals();
         list = list.child(
             row_of(format!("bill-quote-{id}"), t, false)
+                .when(!x.objet.trim().is_empty(), |d| d.h(px(46.)))
                 .on_mouse_down(
                     gpui_kit::MouseButton::Right,
                     on_right(BillTarget::Quote(id), cx),
@@ -2063,13 +2083,7 @@ pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                     cols[0],
                     div().font_weight(W_MEDIUM).child(x.number.clone()),
                 ))
-                .child(cell(
-                    cols[1],
-                    div()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(x.title.clone()),
-                ))
+                .child(cell(cols[1], titre_et_objet(x, t)))
                 .child(cell(
                     cols[2],
                     div()

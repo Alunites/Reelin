@@ -1,4 +1,5 @@
-//! L'import d'un tableau de prospection ou d'un bloc collé (L-18) : le fichier est lu sur le
+//! L'import d'un tableau de prospection ou d'un bloc collé (L-18), une page d'« Ajouter des
+//! prospects » : le fichier est lu sur le
 //! poste, trié en groupes, relu, puis entre d'un coup ; un import se défait en entier.
 
 use crate::app::{Dialogue, ReelinApp, maintenant};
@@ -44,24 +45,6 @@ pub struct ImportUi {
 }
 
 impl ReelinApp {
-    pub fn dialogue_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let texte = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 10));
-        self.dialogue = Some(Dialogue::Import(Box::new(ImportUi {
-            texte,
-            fichier: String::new(),
-            feuilles: vec![],
-            feuille: 0,
-            lecture: None,
-            plan: None,
-            groupe: Groupe::Pretes,
-            colonnes: false,
-            colonne: None,
-            en_cours: false,
-            bilan: None,
-            erreur: None,
-        })));
-    }
-
     /// L'équipe : les membres de l'organisation, sinon ceux que citent les pistes.
     pub fn equipe(&self, cx: &gpui_kit::App) -> Vec<Membre> {
         let membres = self.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
@@ -118,8 +101,8 @@ impl ReelinApp {
 /// L'import ouvert et la base, ensemble (le plan se recalcule contre la base).
 fn avec(this: &mut ReelinApp, f: impl FnOnce(&mut ImportUi, &reelin_core::Base)) {
     let ReelinApp { dialogue, base, .. } = this;
-    if let Some(Dialogue::Import(ui)) = dialogue {
-        f(ui, base);
+    if let Some(Dialogue::Ajouter(ui)) = dialogue {
+        f(&mut ui.import, base);
     }
 }
 
@@ -132,6 +115,43 @@ fn avec_plan(this: &mut ReelinApp, f: impl FnOnce(&mut Plan, &reelin_core::Base)
 }
 
 impl ImportUi {
+    pub fn neuf(window: &mut Window, cx: &mut Context<ReelinApp>) -> Self {
+        ImportUi {
+            texte: cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 10)),
+            fichier: String::new(),
+            feuilles: vec![],
+            feuille: 0,
+            lecture: None,
+            plan: None,
+            groupe: Groupe::Pretes,
+            colonnes: false,
+            colonne: None,
+            en_cours: false,
+            bilan: None,
+            erreur: None,
+        }
+    }
+
+    /// Des personnes sont lues, ou l'import est fait.
+    pub fn a_relire(&self) -> bool {
+        self.bilan.is_some() || self.plan.as_ref().is_some_and(|p| !p.lignes.is_empty())
+    }
+
+    /// Prépare la relecture de personnes déjà lues (bloc collé, fiches contact).
+    pub fn relire_lignes(
+        &mut self,
+        fichier: &str,
+        lignes: Vec<imp::Ligne>,
+        base: &reelin_core::Base,
+        origine: Origine,
+    ) {
+        self.fichier = fichier.to_owned();
+        self.erreur = None;
+        let appris = base.correspondances.clone();
+        self.plan = Some(Plan::nouveau(base, fichier, lignes, appris, origine));
+        self.cadrer();
+    }
+
     /// Relit la feuille choisie avec les correspondances connues.
     fn relire(&mut self, base: &reelin_core::Base, appris: Correspondances) {
         self.lecture = self
@@ -226,16 +246,7 @@ fn lire_colle(this: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
             ui.erreur = Some("Aucune personne reconnue dans ce bloc.".into());
             return;
         }
-        ui.fichier = "Bloc collé".into();
-        ui.erreur = None;
-        ui.plan = Some(Plan::nouveau(
-            base,
-            &ui.fichier,
-            lignes,
-            base.correspondances.clone(),
-            Origine::Ia,
-        ));
-        ui.cadrer();
+        ui.relire_lignes("Bloc collé", lignes, base, Origine::Ia);
     });
 }
 
@@ -243,9 +254,10 @@ fn importer(this: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
     let equipe = this.equipe(cx);
     let jour = this.aujourdhui.clone();
     let ReelinApp { dialogue, base, .. } = this;
-    let Some(Dialogue::Import(ui)) = dialogue else {
+    let Some(Dialogue::Ajouter(ui)) = dialogue else {
         return;
     };
+    let ui = &mut ui.import;
     let Some(plan) = &ui.plan else { return };
     match imp::appliquer(base, plan, &equipe, &jour, maintenant()) {
         Ok(b) => ui.bilan = Some(b),
@@ -278,7 +290,7 @@ pub fn corps(
         (None, Some(p)) if !p.lignes.is_empty() => {
             ("Importer des contacts", relecture(app, ui, p, t, cx), 900.)
         }
-        _ => ("Importer des contacts", source(ui, t, cx), 560.),
+        _ => ("Importer des contacts", source(app, ui, t, cx), 560.),
     }
 }
 
@@ -288,11 +300,17 @@ fn erreur(t: &Tokens, e: &Option<String>) -> Option<Div> {
 }
 
 /// Première étape : un fichier, ou un bloc collé.
-fn source(ui: &ImportUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+fn source(app: &ReelinApp, ui: &ImportUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(14.))
+        .when(app.lieu == crate::entreprise::Lieu::Essai, |d| {
+            d.child(super::reglages_ia::bac_a_sable(
+                t,
+                "Bac à sable : n'y importez pas de vraies personnes, son mot de passe est connu.",
+            ))
+        })
         .child(
             div()
                 .flex()
@@ -698,10 +716,12 @@ fn lignes(groupe: Groupe, plan: &Plan, t: &Tokens, cx: &mut Context<ReelinApp>) 
                     let Some(t) = this.cleis.as_ref().map(|c| c.read(cx).tokens(cx).clone()) else {
                         return vec![];
                     };
-                    let Some(Dialogue::Import(ui)) = &this.dialogue else {
+                    let Some(Dialogue::Ajouter(ui)) = &this.dialogue else {
                         return vec![];
                     };
-                    let Some(plan) = &ui.plan else { return vec![] };
+                    let Some(plan) = &ui.import.plan else {
+                        return vec![];
+                    };
                     vus.filter_map(|k| ids.get(k))
                         .filter(|i| **i < plan.lignes.len())
                         .map(|i| ligne(&this.base, plan, *i, &t, cx).into_any_element())

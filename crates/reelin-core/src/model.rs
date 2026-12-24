@@ -263,6 +263,9 @@ pub struct Piste {
     /// Priorité reprise du fichier importé (« A », « 1 »…).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub priorite: String,
+    /// Comment la personne est arrivée : « Salon », « Recommandation »… (texte libre).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
     /// L'objectif pour lequel elle a été ouverte (`r.goal`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objectif: Option<String>,

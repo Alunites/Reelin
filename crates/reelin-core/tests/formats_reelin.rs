@@ -513,6 +513,7 @@ fn rapport() -> String {
                 message: "Bonjour".into(),
                 dossier: Some("d1".into()),
                 priorite: String::new(),
+                source: String::new(),
                 a_verifier: false,
                 objectif: None,
                 origine: None,

@@ -115,6 +115,72 @@ pub fn render(
     }
 }
 
+/// Ce qui empêche de chercher avec l'IA, et si la personne peut y remédier elle-même.
+pub fn empeche(
+    app: &ReelinApp,
+    cx: &mut Context<ReelinApp>,
+) -> Option<(&'static str, Option<&'static str>)> {
+    let reliee = app.prix_societes().is_some();
+    if reliee && app.base.droits.chercher(app.base.qui()) {
+        return None;
+    }
+    let admin = app.facturation_admin(cx);
+    let texte = match (reliee, admin) {
+        (false, true) => {
+            "Aucune IA n'est reliée. Il faut une clé Claude, posée une fois pour toute l'organisation."
+        }
+        (false, false) => {
+            "Aucune IA n'est reliée pour l'instant : un administrateur s'en occupe, dans Réglages › IA et droits."
+        }
+        _ => {
+            "Chercher avec l'IA est payant : un administrateur donne ce droit, dans Réglages › IA et droits."
+        }
+    };
+    let remede = if reliee {
+        "Régler les droits"
+    } else {
+        "Relier une IA"
+    };
+    Some((texte, admin.then_some(remede)))
+}
+
+/// Le même avis, dans un cadre, avec le bouton qui y remédie.
+pub fn avis_ia(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
+    let (texte, remede) = empeche(app, cx)?;
+    let reliee = app.prix_societes().is_some();
+    Some(
+        kit::bloc(t).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().flex_1().child(kit::faint(t, texte)))
+                .when(app.lieu == crate::entreprise::Lieu::Essai && !reliee, |d| {
+                    d.child(clic(
+                        crate::app::bouton(
+                            "tr-simuler",
+                            t,
+                            BtnKind::Default,
+                            "Essayer avec une IA simulée",
+                        ),
+                        cx,
+                        |this, _, cx| this.relier_simulation(cx),
+                    ))
+                })
+                .when_some(remede, |d, r| {
+                    d.child(clic(
+                        crate::app::bouton("tr-relier", t, BtnKind::Primary, r),
+                        cx,
+                        |this, window, cx| {
+                            this.dialogue = None;
+                            this.ouvrir_page_reglages(super::reglages::IA, window, cx)
+                        },
+                    ))
+                }),
+        ),
+    )
+}
+
 /// Les recherches faites, et de quoi en lancer une.
 fn accueil(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let q = app.base.qui();
@@ -126,51 +192,11 @@ fn accueil(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             d.child(clic(
                 crate::app::bouton("tr-libre", t, BtnKind::Primary, "Nouvelle recherche"),
                 cx,
-                |this, window, cx| this.dialogue_recherche(window, cx),
+                |this, window, cx| this.ajouter_prospects(super::ajouter::Moyen::Ia, window, cx),
             ))
         });
     let mut c = div().flex().flex_col().gap(px(12.));
-    if !reliee || !droit {
-        let admin = app.facturation_admin(cx);
-        let texte = match (reliee, admin) {
-            (false, true) => {
-                "Aucune IA n'est reliée. Il faut une clé Claude, posée une fois pour toute l'organisation."
-            }
-            (false, false) => {
-                "Aucune IA n'est reliée pour l'instant : un administrateur s'en occupe, dans Réglages › IA et droits."
-            }
-            _ => {
-                "Chercher avec l'IA est payant : un administrateur donne ce droit, dans Réglages › IA et droits."
-            }
-        };
-        c = c.child(
-            kit::bloc(t).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().flex_1().child(kit::faint(t, texte)))
-                    .when(admin, |d| {
-                        d.child(clic(
-                            crate::app::bouton(
-                                "tr-relier",
-                                t,
-                                BtnKind::Primary,
-                                if reliee {
-                                    "Régler les droits"
-                                } else {
-                                    "Relier une IA"
-                                },
-                            ),
-                            cx,
-                            |this, window, cx| {
-                                this.ouvrir_page_reglages(super::reglages::IA, window, cx)
-                            },
-                        ))
-                    }),
-            ),
-        );
-    }
+    c = c.children(avis_ia(app, t, cx));
     let mut v: Vec<&Recherche> = app
         .base
         .recherches

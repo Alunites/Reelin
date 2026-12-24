@@ -1,7 +1,7 @@
 //! Les objectifs de prospection (L-16) : « Mon tableau », ce que l'équipe voit, et la boîte qui
 //! fixe ou ajuste un objectif. Ni classement, ni horaires, ni retard signalé.
 
-use crate::app::{Dialogue, FiltrePistes, ReelinApp, date_fr, lire_date, maintenant};
+use crate::app::{Dialogue, FiltrePistes, ReelinApp, date_fr, maintenant};
 use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
@@ -26,6 +26,8 @@ enum Mode {
 
 pub struct ObjectifUi {
     mode: Mode,
+    /// L'objectif dont partent les critères d'une recherche.
+    depuis: Option<String>,
     pour: Vec<Personnel>,
     marque: Option<String>,
     cible: Option<Cible>,
@@ -42,8 +44,18 @@ impl ReelinApp {
         self.ouvrir_objectif(Mode::Nouveau, window, cx);
     }
 
-    pub fn dialogue_recherche(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ouvrir_objectif(Mode::Recherche, window, cx);
+    /// Les critères d'une recherche libre (« Ajouter des prospects »).
+    pub fn criteres_recherche(
+        &self,
+        marque: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ObjectifUi {
+        let o = Objectif {
+            marque,
+            ..Default::default()
+        };
+        self.cases_objectif(Mode::Recherche, o, window, cx)
     }
 
     fn ouvrir_objectif(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
@@ -54,31 +66,49 @@ impl ReelinApp {
             },
             _ => Objectif {
                 nombre: 30,
-                echeance: fin_de_semaine(&self.aujourdhui),
+                echeance: rules::dans(&self.aujourdhui, 7),
                 ..Default::default()
             },
         };
+        let ui = self.cases_objectif(mode, o, window, cx);
+        self.dialogue = Some(Dialogue::Objectif(Box::new(ui)));
+    }
+
+    fn cases_objectif(
+        &self,
+        mode: Mode,
+        o: Objectif,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ObjectifUi {
         let mut champ = |v: String, ph: &'static str| {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
         };
-        self.dialogue = Some(Dialogue::Objectif(Box::new(ObjectifUi {
+        ObjectifUi {
             pour: vec![self.moi()],
             marque: o
                 .marque
-                .clone()
                 .or_else(|| self.base.marques.keys().next().cloned()),
             cible: o.cible,
             nombre: champ(o.nombre.to_string(), "30"),
-            echeance: champ(date_fr(&o.echeance), "JJ/MM"),
+            echeance: champ(date_fr(&o.echeance), "JJ/MM/AAAA"),
             secteur: champ(o.secteur, "Tous"),
             zone: champ(o.zone, "Partout"),
-            mot: champ(String::new(), "Un mot, si besoin"),
+            mot: champ(
+                String::new(),
+                if mode == Mode::Recherche {
+                    "Des marques qui ouvrent un lieu, un secteur qui bouge…"
+                } else {
+                    "Un mot, si besoin"
+                },
+            ),
             erreur: None,
+            depuis: None,
             mode,
-        })));
+        }
     }
 
-    fn moi(&self) -> Personnel {
+    pub fn moi(&self) -> Personnel {
         Personnel {
             nom: self.base.moi.clone(),
             id: self.base.moi_id.clone(),
@@ -96,9 +126,7 @@ impl ReelinApp {
                 }
             }
             Err(e) => {
-                if let Some(Dialogue::Objectif(ui)) = &mut self.dialogue {
-                    ui.erreur = Some(e);
-                }
+                avec(self, |ui| ui.erreur = Some(e));
             }
         }
     }
@@ -108,8 +136,10 @@ impl ReelinApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Result<Option<(Criteres, Option<String>, String)>, String> {
-        let Some(Dialogue::Objectif(ui)) = &self.dialogue else {
-            return Ok(None);
+        let ui = match &self.dialogue {
+            Some(Dialogue::Objectif(ui)) => ui,
+            Some(Dialogue::Ajouter(ui)) => &ui.recherche,
+            _ => return Ok(None),
         };
         let lu = |e: &Entity<InputState>| e.read(cx).value().trim().to_owned();
         let quand = maintenant();
@@ -136,20 +166,13 @@ impl ReelinApp {
             } else {
                 titre
             };
-            return Ok(Some((Criteres::de(&o), None, titre)));
+            return Ok(Some((Criteres::de(&o), ui.depuis.clone(), titre)));
         }
         o.nombre = lu(&ui.nombre)
             .parse()
             .map_err(|_| "Le nombre est un chiffre.".to_owned())?;
-        o.echeance =
-            lire_date(&lu(&ui.echeance), self.annee).ok_or("La date s'écrit JJ/MM.".to_owned())?;
-        // « 15/01 » écrit en décembre : l'année suivante.
-        if o.echeance < self.aujourdhui
-            && lu(&ui.echeance).matches(['/', '.']).count() == 1
-            && let Some(d) = lire_date(&lu(&ui.echeance), self.annee + 1)
-        {
-            o.echeance = d;
-        }
+        o.echeance = crate::dates::lire(&lu(&ui.echeance), &self.aujourdhui)
+            .ok_or("La date s'écrit JJ/MM/AAAA.".to_owned())?;
         if let Mode::Ajuster(id) = ui.mode.clone() {
             let a_moi_de_dire = self
                 .base
@@ -210,23 +233,13 @@ impl ReelinApp {
     }
 }
 
-/// Vendredi, ou le vendredi suivant quand la semaine est presque finie.
-fn fin_de_semaine(aujourdhui: &str) -> String {
-    let j = rules::jours(aujourdhui).unwrap_or(0);
-    let lundi = rules::jours(&rules::lundi(aujourdhui)).unwrap_or(j);
-    let vendredi = if j - lundi >= 3 {
-        lundi + 11
-    } else {
-        lundi + 4
-    };
-    rules::jour_de(vendredi * 86_400_000)
-}
-
 // ------------------------------------------------------------------ la boîte
 
 fn avec(this: &mut ReelinApp, f: impl FnOnce(&mut ObjectifUi)) {
-    if let Some(Dialogue::Objectif(ui)) = &mut this.dialogue {
-        f(ui);
+    match &mut this.dialogue {
+        Some(Dialogue::Objectif(ui)) => f(ui),
+        Some(Dialogue::Ajouter(ui)) => f(&mut ui.recherche),
+        _ => {}
     }
 }
 
@@ -237,7 +250,6 @@ pub fn corps(
     cx: &mut Context<ReelinApp>,
 ) -> (&'static str, Div, f32) {
     let ajuster = matches!(ui.mode, Mode::Ajuster(_));
-    let recherche = ui.mode == Mode::Recherche;
     let mut c = div().flex().flex_col().gap(px(12.));
     let combien = kit::champ(
         t,
@@ -248,7 +260,7 @@ pub fn corps(
             .gap(px(8.))
             .child(div().w(px(70.)).child(Input::new(&ui.nombre)))
             .child(kit::faint(t, "prises de contact, d'ici le"))
-            .child(div().w(px(120.)).child(Input::new(&ui.echeance))),
+            .child(crate::dates::case(app, "objectif", &ui.echeance, t, cx)),
     );
     if let Mode::Ajuster(id) = &ui.mode {
         let o = app.base.objectifs.get(id);
@@ -266,37 +278,7 @@ pub fn corps(
                 ))
             });
     } else {
-        let mut marques = div().flex().flex_wrap().gap(px(4.));
-        for m in app.base.marques.values() {
-            let id = m.id.clone();
-            marques = marques.child(clic(
-                kit::pastille(
-                    format!("ob-m-{id}"),
-                    t,
-                    ui.marque.as_ref() == Some(&id),
-                    m.nom.clone(),
-                ),
-                cx,
-                move |this, _, _| avec(this, |ui| ui.marque = Some(id.clone())),
-            ));
-        }
-        let mut cibles = div().flex().flex_wrap().gap(px(4.));
-        for (i, x) in std::iter::once(None)
-            .chain(Cible::TOUTES.map(Some))
-            .enumerate()
         {
-            cibles = cibles.child(clic(
-                kit::pastille(
-                    format!("ob-c-{i}"),
-                    t,
-                    ui.cible == x,
-                    x.map_or("Toutes", Cible::libelle),
-                ),
-                cx,
-                move |this, _, _| avec(this, |ui| ui.cible = x),
-            ));
-        }
-        if !recherche {
             if app.base.droits.donner(app.base.qui()) {
                 let mut pour = div().flex().flex_wrap().gap(px(4.));
                 for (i, m) in app.equipe(cx).into_iter().enumerate() {
@@ -321,12 +303,7 @@ pub fn corps(
             }
             c = c.child(combien);
         }
-        c = c
-            .child(kit::champ(t, "Marque", marques))
-            .child(kit::champ(t, "Cible", cibles))
-            .child(kit::champ(t, "Secteur", Input::new(&ui.secteur)))
-            .child(kit::champ(t, "Zone", Input::new(&ui.zone)))
-            .child(kit::champ(t, "Précision", Input::new(&ui.mot)));
+        c = c.children(criteres(app, ui, t, cx));
     }
     c = c.when_some(ui.erreur.clone(), |d, e| {
         d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e))
@@ -335,65 +312,201 @@ pub fn corps(
     let peut = app.base.droits.chercher(app.base.qui()) && prix.is_some();
     let prix = prix.unwrap_or_default();
     let mut pied = div().flex().gap(px(8.)).pt(px(4.));
-    if let Mode::Ajuster(id) = &ui.mode {
-        let id = id.clone();
-        pied = pied.child(
-            clic(
-                crate::app::bouton("ob-clore", t, BtnKind::Ghost, "Terminer l'objectif"),
-                cx,
-                move |this, _, cx| {
-                    let r = this.base.clore_objectif(&id, maintenant());
-                    this.dialogue = None;
-                    this.apres(r, cx);
-                },
-            )
-            .tooltip(ui::tip("Il quitte le tableau ; les pistes restent")),
-        );
-    }
     pied = pied.child(div().flex_1()).child(clic(
         crate::app::bouton("dlg-annuler", t, BtnKind::Ghost, "Annuler"),
         cx,
         |this, _, _| this.dialogue = None,
     ));
-    if !recherche {
-        let texte = match (&ui.mode, app.ajuste_par_moi(&ui.mode)) {
-            (Mode::Ajuster(_), true) => "Enregistrer",
-            (Mode::Ajuster(_), false) => "Proposer",
-            _ => "Créer",
-        };
-        let genre = if ajuster || !peut {
-            BtnKind::Primary
-        } else {
-            BtnKind::Default
-        };
-        pied = pied.child(clic(
-            crate::app::bouton("ob-creer", t, genre, texte),
-            cx,
-            |this, _, cx| this.valider_objectif(false, cx),
-        ));
-    }
+    let texte = match (&ui.mode, app.ajuste_par_moi(&ui.mode)) {
+        (Mode::Ajuster(_), true) => "Enregistrer",
+        (Mode::Ajuster(_), false) => "Proposer",
+        _ => "Créer",
+    };
+    let genre = if ajuster || !peut {
+        BtnKind::Primary
+    } else {
+        BtnKind::Default
+    };
+    pied = pied.child(clic(
+        crate::app::bouton("ob-creer", t, genre, texte),
+        cx,
+        |this, _, cx| this.valider_objectif(false, cx),
+    ));
     let pour_moi = ui
         .pour
         .iter()
         .any(|p| app.base.qui().est(&p.nom, p.id.as_deref()));
-    if !ajuster && peut && (recherche || pour_moi) {
-        let texte = if recherche {
-            format!("Chercher · environ {prix}")
-        } else {
-            format!("Créer et chercher · environ {prix}")
-        };
+    if !ajuster && peut && pour_moi {
+        let texte = format!("Créer et chercher · environ {prix}");
         pied = pied.child(clic(
             crate::app::bouton("ob-chercher", t, BtnKind::Primary, &texte),
             cx,
             |this, _, cx| this.valider_objectif(true, cx),
         ));
     }
-    let titre = match ui.mode {
-        Mode::Nouveau => "Nouvel objectif",
-        Mode::Ajuster(_) => "Ajuster l'objectif",
-        Mode::Recherche => "Nouvelle recherche",
+    let titre = if ajuster {
+        "Ajuster l'objectif"
+    } else {
+        "Nouvel objectif"
     };
     (titre, c.child(pied), 560.)
+}
+
+/// Ce qu'on cherche : marque, cible, secteur, zone, précision.
+fn criteres(app: &ReelinApp, ui: &ObjectifUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> [Div; 5] {
+    let mut marques = div().flex().flex_wrap().gap(px(4.));
+    for m in app.base.marques.values() {
+        let id = m.id.clone();
+        marques = marques.child(clic(
+            kit::pastille(
+                format!("ob-m-{id}"),
+                t,
+                ui.marque.as_ref() == Some(&id),
+                m.nom.clone(),
+            ),
+            cx,
+            move |this, _, _| avec(this, |ui| ui.marque = Some(id.clone())),
+        ));
+    }
+    let mut cibles = div().flex().flex_wrap().gap(px(4.));
+    for (i, x) in std::iter::once(None)
+        .chain(Cible::TOUTES.map(Some))
+        .enumerate()
+    {
+        cibles = cibles.child(clic(
+            kit::pastille(
+                format!("ob-c-{i}"),
+                t,
+                ui.cible == x,
+                x.map_or("Toutes", Cible::libelle),
+            ),
+            cx,
+            move |this, _, _| avec(this, |ui| ui.cible = x),
+        ));
+    }
+    let mot = if ui.mode == Mode::Recherche {
+        "Vous cherchez"
+    } else {
+        "Précision"
+    };
+    [
+        kit::champ(t, "Marque", marques),
+        kit::champ(t, "Cible", cibles),
+        kit::champ(t, "Secteur", Input::new(&ui.secteur)),
+        kit::champ(t, "Zone", Input::new(&ui.zone)),
+        kit::champ(t, mot, Input::new(&ui.mot)),
+    ]
+}
+
+/// La recherche par IA, page d'« Ajouter des prospects » : d'un objectif, ou libre.
+pub fn recherche(app: &ReelinApp, ui: &ObjectifUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let q = app.base.qui();
+    let avis = super::trouver::avis_ia(app, t, cx);
+    let pret = avis.is_none();
+    let mut depuis = div().flex().flex_wrap().gap(px(4.)).child(clic(
+        kit::pastille("ob-libre".into(), t, ui.depuis.is_none(), "Recherche libre"),
+        cx,
+        |this, _, _| avec(this, |ui| ui.depuis = None),
+    ));
+    let mut aucun = true;
+    for o in app.base.objectifs_visibles(&app.aujourdhui) {
+        if !o.pour(q) {
+            continue;
+        }
+        aucun = false;
+        let o = o.clone();
+        let on = ui.depuis.as_ref() == Some(&o.id);
+        depuis = depuis.child(clic(
+            kit::pastille(
+                format!("ob-de-{}", o.id),
+                t,
+                on,
+                format!("{} · {} contacts", o.titre(), o.nombre),
+            ),
+            cx,
+            move |this, window, cx| {
+                avec(this, |ui| {
+                    ui.depuis = Some(o.id.clone());
+                    ui.marque = o.marque.clone();
+                    ui.cible = o.cible;
+                    for (case, v) in [
+                        (&ui.secteur, &o.secteur),
+                        (&ui.zone, &o.zone),
+                        (&ui.mot, &o.mot),
+                    ] {
+                        case.update(cx, |s, cx| s.set_value(v.clone(), window, cx));
+                    }
+                })
+            },
+        ));
+    }
+    let etapes = div().flex().gap(px(16.)).children(
+        ["Sociétés", "Contacts", "Pistes"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| kit::faint(t, format!("{} · {x}", i + 1))),
+    );
+    let prix = app.prix_societes().unwrap_or_default();
+    let action = if pret {
+        format!("Chercher des sociétés · environ {prix}")
+    } else {
+        "Chercher des sociétés".into()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .children(avis)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .when(!pret, |d| d.opacity(0.5))
+                .when(!aucun, |d| d.child(kit::champ(t, "Partir de", depuis)))
+                .children(criteres(app, ui, t, cx))
+                .child(
+                    div().id("ob-etapes").child(etapes).tooltip(ui::tip(
+                        "L'IA propose des sociétés avec leurs sources ; vous gardez ou écartez, puis elle cherche les bons contacts",
+                    )),
+                ),
+        )
+        .when_some(ui.erreur.clone(), |d, e| {
+            d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .when(pret, |d| {
+                    d.child(kit::faint(
+                        t,
+                        format!(
+                            "Reste cette semaine : {}",
+                            reelin_core::ia::dollars(app.base.reste_semaine(&app.aujourdhui))
+                        ),
+                    ))
+                })
+                .child(div().flex_1())
+                .child(clic(
+                    crate::app::bouton("dlg-annuler", t, BtnKind::Ghost, "Annuler"),
+                    cx,
+                    |this, _, _| this.dialogue = None,
+                ))
+                .child(
+                    clic(
+                        crate::app::bouton("ob-chercher", t, BtnKind::Primary, &action),
+                        cx,
+                        move |this, _, cx| {
+                            if pret {
+                                this.valider_objectif(true, cx)
+                            }
+                        },
+                    )
+                    .when(!pret, |b| b.opacity(0.5)),
+                ),
+        )
 }
 
 impl ReelinApp {
@@ -480,15 +593,11 @@ pub fn tableau(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div 
     let entete = kit::entete(t, "Mon tableau")
         .child(div().flex_1())
         .child(clic(
-            crate::app::bouton("mt-importer", t, BtnKind::Default, "Importer"),
-            cx,
-            |this, window, cx| this.dialogue_import(window, cx),
-        ))
-        .child(clic(
-            crate::app::bouton("mt-objectif", t, BtnKind::Primary, "Nouvel objectif"),
+            crate::app::bouton("mt-objectif", t, BtnKind::Default, "Nouvel objectif"),
             cx,
             |this, window, cx| this.dialogue_objectif(window, cx),
-        ));
+        ))
+        .child(super::prospection::bouton_ajouter("mt-ajouter", t, cx));
     page(
         "mon-tableau",
         entete,
@@ -592,38 +701,8 @@ fn carte(
                 )
                 .child(kit::faint(t, qui))
                 .child(div().flex_1())
-                .when(mien, |d| {
-                    let o = o.clone();
-                    d.children(app.bouton_chercher(
-                        format!("ob-trouver-{}", o.id),
-                        t,
-                        cx,
-                        move |this, cx| {
-                            this.nouvelle_recherche(
-                                Criteres::de(&o),
-                                Some(o.id.clone()),
-                                o.titre(),
-                                cx,
-                            )
-                        },
-                    ))
-                })
-                .when(mien || o.par(q), |d| {
-                    let id = o.id.clone();
-                    d.child(clic(
-                        ui::button(
-                            SharedString::from(format!("ob-ajuster-{id}")),
-                            t,
-                            BtnKind::Ghost,
-                            true,
-                        )
-                        .child("Ajuster"),
-                        cx,
-                        move |this, window, cx| {
-                            this.ouvrir_objectif(Mode::Ajuster(id.clone()), window, cx)
-                        },
-                    ))
-                }),
+                .when(mien, |d| d.child(bouton_trouver(app, o, t, cx)))
+                .when(mien || o.par(q), |d| d.child(menu(app, o, t, cx))),
         )
         .child(
             div()
@@ -652,6 +731,12 @@ fn carte(
                 )),
         )
         .child(barre(t, a.contacts, o.nombre));
+    if mien && a.contacts == 0 {
+        c = c.child(kit::faint(
+            t,
+            "Pour commencer : trouvez des contacts, ou ajoutez les vôtres. Chaque message envoyé compte.",
+        ));
+    }
     if !o.mot.is_empty() {
         c = c.child(kit::faint(t, format!("« {} »", o.mot)));
     }
@@ -701,6 +786,103 @@ fn carte(
         c = c.child(l);
     }
     c
+}
+
+/// Toujours là : avec une IA, il annonce son prix ; sans, il mène à ce qui manque.
+fn bouton_trouver(
+    app: &ReelinApp,
+    o: &Objectif,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> gpui_kit::AnyElement {
+    let id = format!("ob-trouver-{}", o.id);
+    let o = o.clone();
+    let lancer = move |this: &mut ReelinApp, cx: &mut Context<ReelinApp>| {
+        this.nouvelle_recherche(Criteres::de(&o), Some(o.id.clone()), o.titre(), cx)
+    };
+    app.bouton_chercher(id.clone(), t, cx, lancer)
+        .unwrap_or_else(|| {
+            clic(
+                ui::button(SharedString::from(id), t, BtnKind::Default, true)
+                    .child("Trouver des contacts"),
+                cx,
+                |this, window, cx| {
+                    this.ajouter_prospects(super::ajouter::Moyen::Ia, window, cx);
+                },
+            )
+            .into_any_element()
+        })
+}
+
+/// Le menu « … » d'un objectif.
+fn menu(app: &ReelinApp, o: &Objectif, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let id = o.id.clone();
+    let ouvert = app.menu_objectif.as_ref() == Some(&o.id);
+    let mut d = div().relative().child(clic(
+        ui::icon_button(SharedString::from(format!("ob-menu-{id}")), t, "more", true),
+        cx,
+        move |this, _, _| {
+            let vient_de_fermer = this
+                .menu_ferme
+                .take()
+                .is_some_and(|i| i.elapsed().as_millis() < 300);
+            this.menu_objectif = (!vient_de_fermer).then(|| id.clone());
+        },
+    ));
+    if ouvert {
+        let boite = ui::menu_box(t)
+            .relative()
+            .children(
+                [
+                    ("ajuster", "pen", "Ajuster", false),
+                    ("clore", "check", "Terminer", false),
+                    ("supprimer", "trash", "Supprimer", true),
+                ]
+                .map(|(quoi, icone, texte, danger)| {
+                    let id = o.id.clone();
+                    clic(
+                        ui::menu_item(
+                            SharedString::from(format!("ob-{quoi}-{id}")),
+                            t,
+                            Some(icone),
+                            texte,
+                            danger,
+                        ),
+                        cx,
+                        move |this, window, cx| {
+                            this.menu_objectif = None;
+                            let quand = maintenant();
+                            let r = match quoi {
+                                "ajuster" => {
+                                    let mode = Mode::Ajuster(id.clone());
+                                    return this.ouvrir_objectif(mode, window, cx);
+                                }
+                                "clore" => this.base.clore_objectif(&id, quand),
+                                _ => this.base.supprimer_objectif(&id),
+                            };
+                            if r.is_ok() {
+                                this.toast = Some(
+                                    if quoi == "clore" {
+                                        "Objectif terminé : il quitte le tableau, les pistes restent"
+                                    } else {
+                                        "Objectif supprimé"
+                                    }
+                                    .into(),
+                                );
+                            }
+                            this.apres(r, cx);
+                        },
+                    )
+                }),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu_objectif = None;
+                this.menu_ferme = Some(std::time::Instant::now());
+                cx.notify();
+            }));
+        d = d.child(ui::popup_below(boite, CONTROL_SM));
+    }
+    d
 }
 
 /// Mon objectif en bas de « Ma journée ».

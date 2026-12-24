@@ -184,6 +184,11 @@ Fait le 23/12, suite (décision locale L-19, codé sans maquette à la demande d
 - **Facture électronique** : règles dans `reelin_core::electronique` (contrôle, file d'envoi, statuts 200 à 213, lecture d'un Factur-X), échanges dans `reelin-socle/src/plateforme.rs` (trait `Plateforme`), écrans dans `screens/bill_electronique.rs`. Le bac à sable simule une plateforme (Approuvée, Refusée, Rejetée, Coupure) ; ailleurs aucune n'est reliée : le Factur-X se dépose à la main dans le logiciel comptable et les statuts se notent. Relier une plateforme : écrire son `Plateforme` et la rendre dans `plateforme::reliee`. Un envoi est noté parti **avant** l'appel ; après une coupure, Reelin cherche la facture par sa clé avant tout nouveau dépôt. Statut métier et statut de transmission restent séparés.
 - Reste à valider avec la vraie plateforme : le XML par un validateur officiel, les codes de mention PMD et AAB, les codes de statut (relevés dans des guides), l'e-reporting (rien n'est fait), la lecture d'UBL (refusée avec un message).
 
+Fait le 24/12 (go du propriétaire pour toute la liste, codé sans maquette) :
+- **Ajouter des prospects** (`screens/ajouter.rs`) : une seule fenêtre pour toutes les entrées (recherche par IA, à la main, profil LinkedIn collé, contacts connus, fiche .vcf, tableau). Une personne n'a qu'une piste ouverte. Bac à sable : IA simulée (`reelin_core::simulation`), sans clé, sans réseau, sans dépense.
+- **Dates** (`dates.rs`) : calendrier sous chaque case, saisie au clavier gardée ; échéances par défaut sur un jour ouvré.
+- **Objectifs** : bouton de recherche toujours là, menu « … ». Devis quitté vide effacé (`Quote::vide`), objet sous le titre dans les listes.
+
 Suite :
 1. À coder : accords-cadres (D-69), déplacement guidé, devise et régime de TVA, notes de frais, saisie au clavier avec suggestions dans le devis, langue du devis (prend `nom_en`, `texte_en`), rapprochement bancaire.
 2. Serveur : espace des coûts, robot.

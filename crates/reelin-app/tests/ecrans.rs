@@ -87,7 +87,8 @@ fn un_tableau_s_importe_et_s_annule(cx: &mut TestAppContext) {
     .unwrap();
     let avant = app.read_with(cx, |a, _| a.base.pistes.len());
     cliquer(h, "p-toutes", cx);
-    cliquer(h, "coller", cx);
+    cliquer(h, "p-new", cx);
+    cliquer(h, "aj-Tableau", cx);
     cx.executor().allow_parking();
     app.update(cx, |a, cx| {
         reelin_app::screens::importer::ouvrir_fichier(a, chemin.clone(), cx)
@@ -139,9 +140,139 @@ fn un_objectif_se_fixe_et_se_termine(cx: &mut TestAppContext) {
         assert!(neufs[0].a_soi() && neufs[0].nombre == 30);
         neufs[0].id.clone()
     });
-    cliquer(h, format!("ob-ajuster-{id}").leak(), cx);
-    cliquer(h, "ob-clore", cx);
-    app.read_with(cx, |a, _| assert!(a.base.objectifs[&id].clos.is_some()));
+    let (menu, clore, retirer): (&'static str, &'static str, &'static str) = (
+        format!("ob-menu-{id}").leak(),
+        format!("ob-clore-{id}").leak(),
+        format!("ob-supprimer-{id}").leak(),
+    );
+    cliquer(h, menu, cx);
+    cliquer(h, clore, cx);
+    app.update(cx, |a, cx| {
+        let mut o = a.base.objectifs[&id].clone();
+        assert!(o.clos.take().is_some());
+        a.base.objectifs.insert(id.clone(), o);
+        cx.notify();
+    });
+    cliquer(h, menu, cx);
+    cliquer(h, retirer, cx);
+    app.read_with(cx, |a, _| assert!(!a.base.objectifs.contains_key(&id)));
+}
+
+/// Une seule porte pour les prospects : un profil collé remplit les cases, un contact connu
+/// s'ajoute, la date se choisit dans le calendrier.
+#[gpui_kit::test]
+fn des_prospects_s_ajoutent(cx: &mut TestAppContext) {
+    use reelin_core::Statut;
+    let (h, app) = ouvrir("prospection", cx);
+    let avant = app.read_with(cx, |a, _| a.base.pistes.len());
+    cliquer(h, "mt-ajouter", cx);
+    cliquer(h, "aj-LinkedIn", cx);
+    cx.update_window(h, |_, w, cx| {
+        let st = app.read(cx).texte_profil().unwrap();
+        st.update(cx, |s, cx| s.focus(w, cx));
+        w.render_frame(cx);
+        w.input(
+            "Ondine Tessier\nDirectrice de la communication chez Maison Test\n",
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cliquer(h, "aj-e-EnDiscussion", cx);
+    cliquer(h, "cal-aj-date", cx);
+    app.read_with(cx, |a, _| assert!(a.calendrier.is_some()));
+    cliquer(h, "cal-next", cx);
+    let mois = app.read_with(cx, |a, _| {
+        let j = a.aujourdhui.clone();
+        let (an, m): (i32, u32) = (j[..4].parse().unwrap(), j[5..7].parse().unwrap());
+        // La date proposée est dans une semaine : le mois d'après la suit.
+        let d = reelin_core::rules::dans(&j, 7);
+        let m = if d[5..7] == j[5..7] { m } else { m + 1 };
+        let (an, m) = reelin_socle::screens::calendar::decaler((an, m), 1);
+        format!("{an}-{m:02}-15")
+    });
+    cliquer(h, format!("cal-{mois}").leak(), cx);
+    cliquer(h, "dlg-ok", cx);
+    app.read_with(cx, |a, _| {
+        assert!(a.dialogue.is_none(), "la piste est créée");
+        let l = &a.base.pistes[a.piste.as_ref().unwrap()];
+        assert_eq!(l.statut, Statut::EnDiscussion);
+        assert_eq!(
+            (l.source.as_str(), l.action.as_str()),
+            ("LinkedIn", "Rappeler")
+        );
+        assert_eq!(l.echeance.as_deref(), Some(mois.as_str()));
+        assert_eq!(a.base.nom_personne(&l.personne), "Ondine TESSIER");
+        assert_eq!(a.base.pistes.len(), avant + 1);
+    });
+    // Un contact sans piste ouverte.
+    let id = app.update(cx, |a, _| {
+        let p = reelin_core::Personne {
+            prenom: "Aa".into(),
+            nom: "Premier".into(),
+            ..Default::default()
+        };
+        a.base.enregistrer_personne(p, 1).unwrap()
+    });
+    cliquer(h, "fiche-retour", cx);
+    cliquer(h, "mt-ajouter", cx);
+    cliquer(h, "aj-Contacts", cx);
+    cliquer(h, format!("aj-c-{id}").leak(), cx);
+    cliquer(h, "dlg-ok", cx);
+    app.read_with(cx, |a, _| {
+        assert!(a.base.piste_ouverte(&id).is_some_and(|l| l.lot.is_some()));
+    });
+}
+
+/// Sans clé, l'IA simulée du bac à sable fait tout le parcours : sociétés, contacts, sans dépense.
+#[gpui_kit::test]
+fn la_recherche_s_essaie_sans_cle(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir("prospection", cx);
+    cliquer(h, "mt-ajouter", cx);
+    cliquer(h, "aj-Ia", cx);
+    cliquer(h, "tr-simuler", cx);
+    cliquer(h, "ob-chercher", cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    app.read_with(cx, |a, _| {
+        let r = a.base.recherches.values().next().expect("une recherche");
+        assert_eq!(r.propositions.len(), 4);
+        assert_eq!(a.base.ma_depense(&a.aujourdhui), 0);
+    });
+}
+
+/// Une fiche contact d'un téléphone : une personne remplit les cases.
+#[test]
+fn une_carte_de_visite_se_lit() {
+    let chemin = std::env::temp_dir().join(format!("reelin-carte-{}.vcf", std::process::id()));
+    std::fs::write(
+        &chemin,
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Mercier;Anton;;;\r\nFN:Anton Mercier\r\nORG:Domaine Test\r\nTITLE:Directeur\r\nTEL;TYPE=CELL:+33 6 39 98 00 01\r\nEMAIL:anton@example.com\r\nEND:VCARD\r\n",
+    )
+    .unwrap();
+    let v = reelin_app::import::lire_carte(&chemin).unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(
+        [
+            &v[0].prenom,
+            &v[0].nom,
+            &v[0].societe,
+            &v[0].poste,
+            &v[0].email
+        ]
+        .map(String::as_str),
+        [
+            "Anton",
+            "MERCIER",
+            "Domaine Test",
+            "Directeur",
+            "anton@example.com"
+        ]
+    );
+    std::fs::write(&chemin, "rien").unwrap();
+    assert!(reelin_app::import::lire_carte(&chemin).is_err());
+    let _ = std::fs::remove_file(chemin);
 }
 
 /// La fiche ouverte n'écrase pas ce qu'un collègue ou une IA vient d'y mettre, et le montre.
@@ -286,7 +417,7 @@ fn un_devis_demande_un_accord(cx: &mut TestAppContext) {
         a.billing_do(cx, |s| {
             let mut q = b::quote(s, id).unwrap().clone();
             q.remise = 3_000;
-            b::save(s, q, "essai")
+            b::save(s, q, &"essai".to_owned())
         });
         a.bill_accord(id, false, cx);
     });
@@ -416,7 +547,7 @@ fn annuler_fermer_et_messages(cx: &mut TestAppContext) {
         a.billing_do(cx, |s| {
             let mut q = b::quote(s, id).unwrap().clone();
             q.remise = avant + 500;
-            b::save(s, q, "essai")
+            b::save(s, q, &"essai".to_owned())
         })
     });
     let touche = |k: &str, cx: &mut TestAppContext| {
@@ -472,7 +603,7 @@ fn annuler_dans_les_contacts(cx: &mut TestAppContext) {
 /// Un gros import ne ralentit pas « Ma journée » : elle se montre par morceaux.
 #[gpui_kit::test]
 fn une_longue_journee_se_montre_par_morceaux(cx: &mut TestAppContext) {
-    use reelin_core::importation::{Ligne, ouvrir_piste};
+    use reelin_core::importation::{Depart, Ligne, ouvrir_piste};
     let (h, app) = ouvrir("journee", cx);
     app.update(cx, |a, cx| {
         let marque = a.base.marques.keys().next().unwrap().clone();
@@ -482,7 +613,7 @@ fn une_longue_journee_se_montre_par_morceaux(cx: &mut TestAppContext) {
                 ..Default::default()
             };
             let jour = a.aujourdhui.clone();
-            ouvrir_piste(&mut a.base, &l, marque.clone(), &jour, 1).unwrap();
+            ouvrir_piste(&mut a.base, &l, marque.clone(), &Depart::inviter(&jour), 1).unwrap();
         }
         cx.notify();
     });
@@ -896,4 +1027,35 @@ fn une_facture_emise_ne_change_plus(cx: &mut TestAppContext) {
         session(&app, cx, |s| b::invoice(s, id).unwrap().paid()),
         300
     );
+}
+
+/// Un devis ouvert puis quitté sans rien y écrire ne reste pas ; avec un objet, il reste.
+#[gpui_kit::test]
+fn un_devis_vide_s_efface(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::billing::View;
+    let (_, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let devis = |cx: &mut TestAppContext| session(&app, cx, |s| b::quotes(s).len());
+    let avant = devis(cx);
+    for (objet, reste) in [("", 0), ("Captation du colloque", 1)] {
+        let dossier = session(&app, cx, |s| b::projects(s)[0].page);
+        cleis.update(cx, |a, cx| a.bill_new_quote(Some(dossier), cx));
+        cx.run_until_parked();
+        assert_eq!(devis(cx), avant + 1);
+        cleis.update(cx, |a, _| {
+            let s = a.session().unwrap();
+            let View::Quote(id) = s.billing.ui.view else {
+                panic!("le devis s'ouvre")
+            };
+            let mut q = b::quote(s, id).unwrap().clone();
+            q.objet = objet.into();
+            b::save(s, q, "essai").unwrap();
+        });
+        cleis.update(cx, |a, cx| a.bill_go(View::Quotes, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(devis(cx), avant + reste, "objet « {objet} »");
+    }
 }

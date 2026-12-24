@@ -206,7 +206,7 @@ pub fn centre(
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(120.)).child(Input::new(&f.echeance)))
+                    .child(crate::dates::case(app, "piste", &f.echeance, t, cx))
                     .child(reports),
             ))
             .child(kit::champ(
@@ -214,6 +214,13 @@ pub fn centre(
                 "Responsable",
                 kit::faint(t, l.responsable.clone()),
             ))
+            .when(!l.source.is_empty(), |d| {
+                d.child(kit::champ(
+                    t,
+                    "Arrivée par",
+                    kit::faint(t, l.source.clone()),
+                ))
+            })
             .child(
                 div()
                     .id("envoi")
