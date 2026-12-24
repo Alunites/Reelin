@@ -1788,3 +1788,45 @@ fn un_doublon_rejoint_l_autre_dossier(cx: &mut TestAppContext) {
         assert!(a.billing_undo(false, cx));
     });
 }
+
+/// L'en-tête du devis se compose dans sa fenêtre ; une rubrique vide ne s'imprime pas.
+#[gpui_kit::test]
+fn la_fiche_projet_compose_l_en_tete(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::billing::Dialog;
+    let (h, app) = ouvrir_sur("dossiers", Some("devis"), cx);
+    let id = session(&app, cx, |s| match s.billing.ui.view {
+        reelin_socle::screens::billing::View::Quote(id) => id,
+        v => panic!("{v:?}"),
+    });
+    let avant = session(&app, cx, |s| b::quote(s, id).unwrap().introduction.clone());
+    cliquer(h, "bq-entete", cx);
+    assert!(session(&app, cx, |s| s.billing.ui.dialog
+        == Some(Dialog::Entete(id))));
+    cliquer(h, "bq-rubriques", cx);
+    let zone = session(&app, cx, |s| s.billing.ui.zone.clone().unwrap());
+    let texte = zone.read_with(cx, |z, _| z.value().to_string());
+    assert!(texte.contains("Livrables : ") && texte.contains("Langues : "));
+    cliquer(h, "bill-dlg-ok", cx);
+    let apres = session(&app, cx, |s| b::quote(s, id).unwrap().introduction.clone());
+    assert_eq!(apres, avant);
+}
+
+/// Le client en tête d'un dossier mène à tous ses dossiers.
+#[gpui_kit::test]
+fn le_client_mene_a_tous_ses_dossiers(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir_sur("dossiers", Some("dossier"), cx);
+    cliquer(h, "bp-client", cx);
+    session(&app, cx, |s| {
+        let (nom, pages) = s.billing.ui.choisis.clone().expect("une liste réduite");
+        for p in b::projects(s) {
+            assert_eq!(
+                pages.contains(&p.page),
+                b::contact_name(s, p.client) == nom,
+                "{}",
+                p.name
+            );
+        }
+    });
+}

@@ -854,15 +854,73 @@ pub fn corps_descriptif(s: &Session, id: DocId, i: usize, t: &Tokens) -> Option<
     )
 }
 
+/// L'en-tête du devis : un texte libre, que les rubriques de la fiche projet complètent.
+pub fn corps_entete(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
+    b::quote(s, id)?;
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(s.billing.ui.zone.as_ref().map(Textarea::new))
+            .child(
+                div().flex().child(
+                    button("bq-rubriques", t, BtnKind::Default, true)
+                        .child("Compléter les rubriques")
+                        .tooltip(tip(
+                            "Livrables, durée, dates, lieux, formats, langues, livraison. \
+                             Une rubrique vide n'est pas imprimée",
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let Some(z) = this.session().and_then(|s| s.billing.ui.zone.clone())
+                            else {
+                                return;
+                            };
+                            z.update(cx, |z, cx| {
+                                let v = reelin_core::fiche_projet::completer(&z.value());
+                                z.set_value(v, window, cx);
+                            });
+                        }))
+                        .test_support(),
+                ),
+            ),
+    )
+}
+
 impl SocleApp {
+    pub fn bill_entete_ok(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let Some(z) = self.session().and_then(|s| s.billing.ui.zone.take()) else {
+            return;
+        };
+        let v = reelin_core::fiche_projet::epurer(&z.read(cx).value());
+        self.bill_dialog(None, cx);
+        self.billing_do(cx, |s| match b::quote(s, id).cloned() {
+            Some(mut q) if q.introduction != v => {
+                q.introduction = v;
+                let quoi = format!("Devis {}", q.number);
+                b::save(s, q, &quoi)
+            }
+            _ => Ok(()),
+        });
+    }
+
     /// La zone de texte du dialogue « Descriptif », faite quand il s'ouvre.
     pub fn bill_zone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let texte = match s.billing.ui.dialog {
-            Some(Dialog::Descriptif(..) | Dialog::Relance(..)) if s.billing.ui.zone.is_some() => {
+            Some(Dialog::Descriptif(..) | Dialog::Relance(..) | Dialog::Entete(_))
+                if s.billing.ui.zone.is_some() =>
+            {
                 return;
             }
             Some(Dialog::Descriptif(id, i)) => texte_ligne(s, id, i).unwrap_or_default(),
+            Some(Dialog::Entete(id)) => {
+                let texte = b::quote(s, id).map_or("", |q| &q.introduction);
+                match texte.trim() {
+                    "" => reelin_core::fiche_projet::completer(""),
+                    t => t.to_owned(),
+                }
+            }
             Some(Dialog::Relance(id, n)) => super::bill_relance::texte(s, id, n)
                 .map(|x| x.1)
                 .unwrap_or_default(),

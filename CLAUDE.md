@@ -202,11 +202,13 @@ Fait le 24/12 (go du propriétaire pour toute la liste, codé sans maquette) :
 - **Journal des modifications** (S3, `reelin_core::journal`, sorte `r.journal`) : écrit dans `billing::write` et `erase`, seul passage de toutes les écritures (et `store::ecrire` pour réglages, profils, marques) ; une nouvelle sorte à suivre s'ajoute à `SUIVIES`. Lu depuis le menu d'un dossier et Réglages › Journal ; jamais de tri par personne. Toute sorte lue par `billing.rs` doit être dans `archive.rs` (un essai le vérifie).
 - **Budget d'un dossier** et état « À régulariser » (`Figures::a_regulariser`) : coûts engagés sans devis signé.
 - **Trésorerie prévisionnelle** (`reelin_core::tresorerie`, `screens/tresorerie.rs`) : six mois ; solde et charges fixes dans `r.costs` (espace des administrateurs).
+- **Doublon de dossier** (D-05, `screens/bill_fusion.rs`, `ProjectBill::fusion`) : les pièces changent de dossier d'un seul geste, le numéro retiré reste compté (`projects_et_doublons`).
+- **En-tête du devis** (`reelin_core::fiche_projet`) : une rubrique par ligne, le texte est la seule trace. **Frise** de Ma journée : `screens/semaine.rs`.
 - **Factures reçues** : `electronique::lire_facture` lit le CII (Factur-X) et l'UBL.
 - **Pilotage** (maquette « Pilotage2 ») : `reelin_core::pilotage` rend des mouvements (dossier, client, responsable, mois, couche, marge) que l'écran groupe ; par marque, client et responsable (ordre alphabétique : personne n'est classé) ; objectifs de CA et de marge saisis sur place (plus dans les Réglages) ; `pilotage_export.rs` écrit l'image et le PDF à partir de la même `pilotage::Page` que l'écran.
 
 Suite :
-1. À coder : rapprochement bancaire.
+1. Rapprochement bancaire : dans Sage tant que la comptabilité y est.
 2. Serveur : espace des coûts, robot.
 3. Rôles et droits (D-28) : actions par rôle, données par espace.
 4. Coûts et exports comptables : à revoir avec la comptabilité (L-14) ; tout y est réglable.

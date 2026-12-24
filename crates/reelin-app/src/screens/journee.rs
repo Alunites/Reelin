@@ -216,6 +216,9 @@ pub fn render(
         ))
     });
 
+    let semaine = (filtre == FiltreJour::Tout)
+        .then(|| super::semaine::frise(app, t, cx))
+        .flatten();
     let jour = date_courte(&app.aujourdhui, app.annee);
     let center = div()
         .flex_1()
@@ -254,6 +257,7 @@ pub fn render(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .children(semaine)
                 .child(liste)
                 .children(sans_suite),
         );

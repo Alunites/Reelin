@@ -810,7 +810,18 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                             .test_support(),
                     )
                     .child(icon("chevronR", 12., t.text_faint))
-                    .child(client.clone()),
+                    .child(
+                        div()
+                            .id("bp-client")
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(t.text))
+                            .child(client.clone())
+                            .tooltip(tip("Tous les dossiers de ce client"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.bill_dossiers_client(page, cx)
+                            }))
+                            .test_support(),
+                    ),
             )
             .child(
                 div()
@@ -2654,6 +2665,25 @@ fn files_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -
 }
 
 impl SocleApp {
+    /// La liste réduite aux dossiers du client de celui-ci.
+    pub fn bill_dossiers_client(&mut self, page: PageId, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let v = b::projects(s);
+        let Some(c) = v.iter().find(|p| p.page == page).and_then(|p| p.client) else {
+            return;
+        };
+        let pages = v
+            .iter()
+            .filter(|p| p.client == Some(c))
+            .map(|p| p.page)
+            .collect();
+        let nom = b::contact_name(s, Some(c));
+        self.bill_go(View::Projects(Pick::All), cx);
+        if let Some(s) = self.session() {
+            s.billing.ui.choisis = Some((nom, pages));
+        }
+    }
+
     pub fn bill_carried(&mut self, page: PageId, k: Carried, cx: &mut Context<Self>) {
         self.billing_do(cx, |s| {
             let sp = b::space(s).unwrap_or_default();

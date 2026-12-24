@@ -275,6 +275,34 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<crate::Qu
     out
 }
 
+/// La semaine qui vient : aujourd'hui et les jours travaillés suivants, `n` en tout.
+pub fn jours_a_venir(aujourdhui: i64, n: usize) -> Vec<i64> {
+    std::iter::once(aujourdhui)
+        .chain((aujourdhui + 1..).filter(|j| ouvre(*j)))
+        .take(n)
+        .collect()
+}
+
+/// Ce qui est prévu un de ces jours-là, aujourd'hui excepté (`actions_du_jour` le dit) : le rang
+/// du jour, et l'action. Une échéance un jour chômé se voit au jour travaillé qui suit.
+pub fn a_venir(b: &Base, semaine: &[i64], responsable: Option<crate::Qui>) -> Vec<(usize, Action)> {
+    let (Some(&premier), Some(&dernier)) = (semaine.first(), semaine.last()) else {
+        return vec![];
+    };
+    // Le même tri qu'aujourd'hui, comme si l'on était au dernier jour.
+    let fin = jour_de(dernier * 86_400_000);
+    actions_du_jour(b, &fin, responsable)
+        .into_iter()
+        .filter_map(|a| {
+            let retard = match &a {
+                Action::Piste { retard, .. } | Action::Dossier { retard, .. } => *retard,
+            };
+            let jour = dernier - retard;
+            (jour > premier).then(|| (semaine.partition_point(|j| *j < jour), a))
+        })
+        .collect()
+}
+
 fn datee(e: &Option<String>) -> bool {
     e.as_deref().is_some_and(|e| jours(e).is_some())
 }
@@ -342,6 +370,36 @@ pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_semaine_qui_vient_saute_les_jours_chomes() {
+        // Jeudi 24 décembre 2026 : Noël et le week-end passent.
+        let j = |d: &str| jours(d).unwrap();
+        let s = jours_a_venir(j("2026-12-24"), 3);
+        assert_eq!(s, [j("2026-12-24"), j("2026-12-28"), j("2026-12-29")]);
+        let mut b = Base::default();
+        for (id, e) in [
+            ("a", "2026-12-24"),
+            ("b", "2026-12-26"),
+            ("c", "2026-12-29"),
+            ("d", "2026-12-30"),
+        ] {
+            let d = crate::Dossier {
+                id: id.into(),
+                echeance: Some(e.into()),
+                ..Default::default()
+            };
+            b.dossiers.insert(id.into(), d);
+        }
+        let v: Vec<_> = a_venir(&b, &s, None)
+            .into_iter()
+            .map(|(i, a)| match a {
+                Action::Dossier { dossier, .. } => (i, dossier),
+                Action::Piste { piste, .. } => (i, piste),
+            })
+            .collect();
+        assert_eq!(v, [(1, "b".to_owned()), (2, "c".to_owned())]);
+    }
 
     fn base() -> (Base, String, String, String) {
         let mut b = Base::default();

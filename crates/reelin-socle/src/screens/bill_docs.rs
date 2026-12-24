@@ -4023,14 +4023,28 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                     div().child(q.objet.clone()).into_any_element()
                 }))
                 .child(if edit {
-                    field_box(
-                        s,
-                        k("introduction"),
-                        &q.introduction,
-                        "Introduction, printed under the subject",
-                        t,
-                        false,
-                    )
+                    let vide = q.introduction.trim().is_empty();
+                    div()
+                        .id("bq-entete")
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(RADIUS_MD)
+                        .border_1()
+                        .border_color(t.line)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.surface_hover))
+                        .whitespace_normal()
+                        .text_color(if vide { t.text_faint } else { t.text })
+                        .child(if vide {
+                            "En-tête : livrables, durée, dates, lieux…".to_owned()
+                        } else {
+                            q.introduction.clone()
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bill_dialog(Some(Dialog::Entete(id)), cx)
+                        }))
+                        .test_support()
+                        .into_any_element()
                 } else {
                     div()
                         .text_color(t.text_muted)

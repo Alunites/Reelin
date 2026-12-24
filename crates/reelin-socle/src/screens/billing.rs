@@ -252,6 +252,8 @@ pub enum Dialog {
     Frais,
     /// Reelin : le descriptif d'une ligne, sur plusieurs lignes.
     Descriptif(DocId, usize),
+    /// Reelin : l'en-tête d'un devis, avec sa fiche projet.
+    Entete(DocId),
     /// Reelin : relancer une facture impayée (F8).
     Relance(DocId, reelin_core::relance::Niveau),
     /// Reelin (D-05) : un doublon, et le dossier gardé.
@@ -1024,7 +1026,6 @@ fn commit_quote(
                 q.changer_devise(&d, c);
             }
             "objet" => q.objet = v.trim().to_owned(),
-            "introduction" => q.introduction = v.trim().to_owned(),
             "remise" => {
                 q.remise = if v.trim().is_empty() || v.trim() == "—" {
                     0
@@ -3279,6 +3280,13 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             true,
         ),
+        Dialog::Entete(id) => (
+            "En-tête du devis".to_owned(),
+            super::bill_devis::corps_entete(s, id, t, cx)?,
+            "Enregistrer",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Relance(id, n) => (
             format!("Relancer {}", b::invoice(s, id)?.number),
             super::bill_relance::corps(s, id, n, t, cx)?,
@@ -3378,9 +3386,10 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                             .occlude()
                             .w(px(match d {
                                 Dialog::Frais => 740.,
-                                Dialog::Relance(..) | Dialog::Journal(_) | Dialog::Fusion(..) => {
-                                    560.
-                                }
+                                Dialog::Entete(_)
+                                | Dialog::Relance(..)
+                                | Dialog::Journal(_)
+                                | Dialog::Fusion(..) => 560.,
                                 _ => 440.,
                             }))
                             .child(div().font_weight(W_STRONG).mb(px(12.)).child(title))
@@ -3474,6 +3483,7 @@ impl SocleApp {
             }
             Dialog::Fusion(d, g) => return self.bill_fusionner(d, g, cx),
             Dialog::Journal(_) => return self.bill_dialog(None, cx),
+            Dialog::Entete(id) => return self.bill_entete_ok(id, cx),
             Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
             Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),
