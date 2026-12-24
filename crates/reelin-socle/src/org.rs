@@ -3345,14 +3345,16 @@ fn apply_state(s: &mut Session, st: State, changes: &Changes) {
             changed = true;
         }
     }
-    if s.vault
-        .org_apply(&changes.rows, &changes.purged)
-        .unwrap_or(0)
-        > 0
-    {
-        changed = true;
+    match s.vault.org_apply(&changes.rows, &changes.purged) {
+        Ok(n) => {
+            changed |= n > 0;
+            let _ = s.vault.set_org_cursor(&key, changes.seq);
+        }
+        // Le repère n'avance pas : ces fiches seront redemandées au prochain tour.
+        Err(e) => {
+            s.toast = Some(format!("Changements du serveur non rangés, nouvel essai : {e}").into());
+        }
     }
-    let _ = s.vault.set_org_cursor(&key, changes.seq);
     // A pull cut short (D-157): the spaces still to come whole first, resumed where it stopped.
     if !changes.full_rest.is_empty() {
         let mut full = changes.full_rest.clone();
