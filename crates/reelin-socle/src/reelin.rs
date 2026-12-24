@@ -599,3 +599,162 @@ mod tests_affichage {
         );
     }
 }
+
+/// Ce qu'une reprise d'archive a fait.
+#[derive(Debug, Default)]
+pub struct Repris {
+    pub fiches: usize,
+    pub fichiers: usize,
+    /// Ce qui n'a pas pu être écrit, et pourquoi.
+    pub refuses: Vec<String>,
+}
+
+impl SocleApp {
+    /// Écrit ce qu'une archive ajoute à l'entreprise ouverte : contacts, dossiers (lignes de la
+    /// table des projets), justificatifs, puis facturation. Les identifiants d'origine sont
+    /// gardés, les liens entre fiches restent donc vrais. Les fiches de Reelin (`r.…` de la
+    /// prospection) sont l'affaire de l'app.
+    pub fn reelin_reprendre(
+        &mut self,
+        r: &reelin_core::archive::Reprise,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Repris, String> {
+        let mut fait = Repris::default();
+        let demo = self.demo;
+        let fact = match self.session().and_then(|s| crate::billing::space(s)) {
+            Some(sp) => Some(sp),
+            None if demo => None,
+            None => self.billing_create_space(cx),
+        }
+        .ok_or("L'espace de facturation n'a pas pu être créé.")?;
+        let admins = match self.session().and_then(|s| crate::billing::admin_space(s)) {
+            Some(sp) => Some(sp),
+            None if r.fiches.iter().any(|l| l.sorte == "r.costs") => self.org_new_admin_space(cx),
+            None => None,
+        };
+        let prospection = self
+            .reelin_prospection(cx)
+            .ok_or("Le dossier Prospection n'a pas pu être créé.")?;
+        let partage = self.reelin_dossier_partage().unwrap_or(prospection);
+
+        let mut contacts = vec![];
+        for l in r.fiches.iter().filter(|l| l.sorte == "contact") {
+            match serde_json::from_value::<Contact>(l.contenu.clone()) {
+                Ok(mut c) => {
+                    c.space = if l.espace == DOSSIER_PROSPECTION {
+                        prospection
+                    } else {
+                        partage
+                    };
+                    contacts.push(c);
+                }
+                Err(_) => fait.refuses.push(format!("Contact {}", l.id)),
+            }
+        }
+        fait.fiches += contacts.len();
+        self.reelin_put_contacts(contacts)
+            .map_err(|e| e.to_string())?;
+
+        let dossiers: Vec<_> = r.fiches.iter().filter(|l| l.sorte == "projet").collect();
+        if !dossiers.is_empty() {
+            if !self.reelin_table_projets(window, cx) {
+                return Err("La table des dossiers n'a pas pu être créée.".into());
+            }
+            let table = self
+                .reelin_table_id()
+                .ok_or("La table des dossiers est introuvable.")?;
+            for l in dossiers {
+                if self.reprendre_dossier(table, l, cx).is_some() {
+                    fait.fiches += 1;
+                } else {
+                    fait.refuses.push(format!("Dossier {}", l.contenu["no"]));
+                }
+            }
+        }
+
+        let s = self.session().ok_or("Reelin est verrouillé.")?;
+        for f in &r.fichiers {
+            let ecrit = f.octets().map_err(|e| e.to_string()).and_then(|o| {
+                let id = serde_json::from_value::<PageId>(serde_json::json!(f.cle))
+                    .map_err(|e| e.to_string())?;
+                crate::screens::bill_docs::ranger_fichier_sous(s, fact, id, &o)
+            });
+            match ecrit {
+                Ok(()) => fait.fichiers += 1,
+                Err(e) => fait.refuses.push(format!("{} : {e}", f.nom)),
+            }
+        }
+        for l in &r.fiches {
+            let espace = match (l.sorte.as_str(), admins) {
+                ("r.costs", Some(a)) => a,
+                ("r.costs", None) => {
+                    fait.refuses.push("Coûts internes".into());
+                    continue;
+                }
+                _ => fact,
+            };
+            match crate::billing::reprendre(s, &l.sorte, l.contenu.clone(), espace) {
+                Some(Ok(())) => fait.fiches += 1,
+                Some(Err(e)) => fait.refuses.push(format!("{} {} : {e}", l.sorte, l.id)),
+                None => {}
+            }
+        }
+        self.billing_saved(cx);
+        Ok(fait)
+    }
+
+    fn reprendre_dossier(
+        &mut self,
+        table: PageId,
+        l: &reelin_core::archive::Ligne,
+        cx: &mut Context<Self>,
+    ) -> Option<()> {
+        use cleis_core::library::FieldKind;
+        let id = serde_json::from_value::<PageId>(serde_json::json!(l.id)).ok()?;
+        let c = &l.contenu;
+        let mut cases = vec![];
+        if let Some(n) = c["no"].as_str().filter(|n| !n.is_empty()) {
+            cases.push((
+                "no".to_owned(),
+                match n.parse::<f64>() {
+                    Ok(x) => Cell::Number(x),
+                    Err(_) => Cell::Text(n.to_owned()),
+                },
+            ));
+        }
+        if let Ok(client) = serde_json::from_value::<ContactId>(c["client"].clone()) {
+            cases.push(("client".to_owned(), Cell::Contact(client)));
+        }
+        if let Some(d) = c["due"].as_i64() {
+            cases.push(("due".to_owned(), Cell::Date(d)));
+        }
+        if c["done"] == true {
+            let s = self.session()?;
+            let fini = s
+                .pages
+                .nodes
+                .get(&table)?
+                .fields
+                .iter()
+                .find(|f| f.id == "status")
+                .and_then(|f| match &f.kind {
+                    FieldKind::Choice { options } => options.iter().find(|o| {
+                        matches!(
+                            cleis_core::text::fold(&o.label).as_str(),
+                            "done" | "termine" | "fait"
+                        )
+                    }),
+                    _ => None,
+                })
+                .map(|o| o.id.clone());
+            if let Some(o) = fini {
+                cases.push(("status".to_owned(), Cell::Choice(o)));
+            }
+        }
+        let page = self.new_row_sous(id, table, cases, cx)?;
+        let titre = c["name"].as_str().unwrap_or_default().to_owned();
+        self.page_change(page, |d| d.set_title(&titre), cx);
+        Some(())
+    }
+}

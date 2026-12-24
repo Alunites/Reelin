@@ -196,6 +196,8 @@ Fait le 24/12 (go du propriétaire pour toute la liste, codé sans maquette) :
 - **Polices des marques** dans le PDF et l'aperçu (`reelin_docs::Font::de_marque`, `Trait`), nom de la marque dans le Factur-X (BT-28).
 - **Notes de frais** (`reelin_core::frais`, `screens/bill_frais.rs`) : un achat (`bpurchase`) avec ses lignes par taux ; le dossier porte le TTC moins la TVA récupérable ; écart avec la provision du devis à refacturer.
 - **Profils et droits** (`reelin_core::droits`, fiche `r.profiles`) : l'app donne au socle les droits de la personne (`droits_pour_socle`), `billing::peut` et `exiger` répondent, et `billing::permis` les contrôle à un seul endroit, l'écriture des fiches. Un geste qui tire un numéro au serveur demande le droit avant (`bill_refuse`). Un administrateur peut essayer un profil (`essai_profil`) ; `facturation_admin` est alors faux.
+- **Sauvegarde** (Réglages, administrateurs) : `archive.rs` écrit toute l'entreprise dans un `.reelin` chiffré et relu aussitôt ; la reprise (`reelin_core::archive::reprise`) n'ajoute que les fiches absentes, sous leurs identifiants d'origine, et refuse un numéro déjà pris. Jamais les clés des IA.
+- **Factures reçues** : `electronique::lire_facture` lit le CII (Factur-X) et l'UBL.
 - **Pilotage** (maquette « Pilotage2 ») : `reelin_core::pilotage` rend des mouvements (dossier, client, responsable, mois, couche, marge) que l'écran groupe ; par marque, client et responsable (ordre alphabétique : personne n'est classé) ; objectifs de CA et de marge saisis sur place (plus dans les Réglages) ; `pilotage_export.rs` écrit l'image et le PDF à partir de la même `pilotage::Page` que l'écran.
 
 Suite :

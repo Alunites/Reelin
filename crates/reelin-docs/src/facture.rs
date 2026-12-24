@@ -663,11 +663,13 @@ fn xmp(title: &str, number: &str) -> String {
 const XML_MAX: u64 = 16 << 20;
 
 /// The Factur-X XML carried by a received PDF (its embedded `factur-x.xml`), or the file itself
-/// when it is the XML.
+/// when it is the XML (CII, or UBL).
 pub fn factur_x_of(bytes: &[u8]) -> Option<String> {
     use std::io::Read;
     let text = String::from_utf8_lossy(bytes);
-    if text.contains("CrossIndustryInvoice") && !bytes.starts_with(b"%PDF") {
+    if !bytes.starts_with(b"%PDF")
+        && (text.contains("CrossIndustryInvoice") || text.contains(reelin_core::electronique::UBL))
+    {
         return Some(text.into_owned());
     }
     // Every stream of the PDF, inflated: the one that is the CII XML.

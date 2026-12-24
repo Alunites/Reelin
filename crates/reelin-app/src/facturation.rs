@@ -169,6 +169,7 @@ pub fn reglages(
         }
         if admin {
             pages.push(("shield", crate::screens::reglages::DROITS));
+            pages.push(("download", crate::screens::reglages::SAUVEGARDE));
         }
         let extra = reelin_socle::screens::settings::ReelinExtra {
             // Maquette « Réglages » du 22/12.

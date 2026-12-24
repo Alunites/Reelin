@@ -281,6 +281,49 @@ fn lire<R: Rec>(v: serde_json::Value) -> Result<(R, Champs), String> {
     Ok((r, plus))
 }
 
+/// Écrit une fiche venue d'une archive dans `space`. Rend `None` pour une sorte qui n'est pas de
+/// la facturation.
+pub fn reprendre(
+    s: &mut Session,
+    sorte: &str,
+    mut v: serde_json::Value,
+    space: SpaceId,
+) -> Option<Result<(), String>> {
+    fn une<R: Rec>(s: &mut Session, v: serde_json::Value) -> Result<(), String> {
+        let (r, plus) = lire::<R>(v).map_err(|_| "fiche d'une version plus récente".to_owned())?;
+        if !plus.is_empty() {
+            s.billing.surplus.insert((R::KIND, nom(&r)), plus);
+        }
+        write(s, r)
+    }
+    v["space"] = serde_json::to_value(space).ok()?;
+    macro_rules! sortes {
+        ($($t:ty),*) => {
+            match sorte {
+                $(<$t as Rec>::KIND => une::<$t>(s, v),)*
+                _ => return None,
+            }
+        };
+    }
+    Some(sortes!(
+        Settings,
+        Rates,
+        Quote,
+        Invoice,
+        Purchase,
+        ProjectBill,
+        crate::catalogue::Catalogue,
+        CoutInterne,
+        TempsValide,
+        ModeleDevis,
+        Conditions,
+        Envoi,
+        Recue,
+        Commande,
+        Emission
+    ))
+}
+
 fn vide(x: &serde_json::Value) -> bool {
     use serde_json::Value as V;
     match x {

@@ -18,6 +18,8 @@ pub const REGLES: &str = "Consignes et règles";
 pub const IA: &str = "IA et droits";
 /// Ce que chaque profil peut faire, et le profil de chacun.
 pub const DROITS: &str = "Profils et droits";
+/// Toute l'entreprise dans un fichier protégé, et sa reprise.
+pub const SAUVEGARDE: &str = "Sauvegarde";
 pub const PROFIL: &str = "Mon profil";
 pub const MARQUES: &str = "Marques";
 pub const HABILLAGE: &str = "Habillage des marques";
@@ -49,6 +51,8 @@ pub fn render(
         Some(super::reglages_ia::administration(app, t, cx).into_any_element())
     } else if page == DROITS {
         Some(super::profils::page(app, t, cx).into_any_element())
+    } else if page == SAUVEGARDE {
+        Some(super::sauvegarde::page(app, t, window, cx).into_any_element())
     } else if page == AJOUTER {
         Some(ajouter(app, t, window, cx).into_any_element())
     } else if page == HABILLAGE {

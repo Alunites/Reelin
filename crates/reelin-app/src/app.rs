@@ -280,6 +280,8 @@ pub struct ReelinApp {
     /// Le profil qu'un administrateur essaie, et celui ouvert dans les Réglages.
     pub essai_profil: Option<String>,
     pub profil_ui: Option<crate::screens::profils::ProfilUi>,
+    /// La page Sauvegarde ouverte : mots de passe tapés, archive lue.
+    pub sauvegarde_ui: Option<crate::screens::sauvegarde::SauvegardeUi>,
     /// Démonstration : coffre neuf et jetable.
     pub demo: bool,
     /// L'entreprise ouverte : bac à sable ou vrai coffre (D-55).
@@ -537,6 +539,7 @@ impl ReelinApp {
             habillage_cache: Default::default(),
             essai_profil: None,
             profil_ui: None,
+            sauvegarde_ui: None,
             _subs: subs,
         };
         if let Some(c) = app.cleis.clone()

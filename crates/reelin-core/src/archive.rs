@@ -255,6 +255,75 @@ pub fn verifier(a: &Archive) -> Verification {
     v
 }
 
+/// Les fiches qui tiennent un secret ou une adresse interne : elles ne se reprennent pas.
+const JAMAIS: &[&str] = &["r.key", "bspace", "bshared"];
+
+/// Ce qu'une archive ajouterait à une entreprise.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reprise {
+    pub fiches: Vec<Ligne>,
+    pub fichiers: Vec<Fichier>,
+    /// Fiches déjà là, laissées telles quelles.
+    pub deja: usize,
+    /// Numéros de devis, de facture ou de dossier déjà pris ici par une autre fiche.
+    pub numeros_pris: Vec<String>,
+}
+
+/// Le numéro d'une fiche numérotée, avec sa série.
+fn numero(l: &Ligne) -> Option<(&'static str, String)> {
+    let (serie, champ) = match l.sorte.as_str() {
+        "bquote" => ("Devis", "number"),
+        "binvoice" => ("Facture", "number"),
+        "r.order" => ("Commande", "numero"),
+        "projet" => ("Dossier", "no"),
+        _ => return None,
+    };
+    let n = l.contenu[champ].as_str()?.trim();
+    (!n.is_empty() && n != "0").then(|| (serie, n.to_owned()))
+}
+
+/// Compare une archive à l'entreprise ouverte : seules les fiches absentes sont à ajouter, rien
+/// de ce qui existe ne change. Refaire la même reprise n'ajoute donc rien. Un réglage jamais
+/// touché ici (`modifie` à zéro), mais réglé dans l'archive, est à reprendre.
+pub fn reprise(a: &Archive, ici: &Archive) -> Reprise {
+    let touchee = |l: &Ligne| l.contenu["modifie"].as_i64() != Some(0);
+    let la: BTreeMap<(&str, &str), bool> = ici
+        .fiches
+        .iter()
+        .map(|l| ((l.sorte.as_str(), l.id.as_str()), touchee(l)))
+        .collect();
+    let pris: BTreeMap<_, _> = ici
+        .fiches
+        .iter()
+        .filter_map(|l| Some((numero(l)?, l.id.as_str())))
+        .collect();
+    let mut r = Reprise::default();
+    for l in &a.fiches {
+        if JAMAIS.contains(&l.sorte.as_str()) {
+            continue;
+        }
+        if la
+            .get(&(l.sorte.as_str(), l.id.as_str()))
+            .is_some_and(|t| *t || !touchee(l))
+        {
+            r.deja += 1;
+            continue;
+        }
+        if let Some(n) = numero(l)
+            && pris.get(&n).is_some_and(|id| *id != l.id)
+        {
+            r.numeros_pris.push(format!("{} {}", n.0, n.1));
+        }
+        r.fiches.push(l.clone());
+    }
+    // Les seuls fichiers que citent les fiches ajoutées.
+    let cites: String = r.fiches.iter().map(|l| l.contenu.to_string()).collect();
+    r.fichiers = (a.fichiers.iter().filter(|f| cites.contains(&f.cle)))
+        .cloned()
+        .collect();
+    r
+}
+
 /// Les différences entre deux archives (fiches et fichiers), pour vérifier une restitution :
 /// vide si tout est revenu à l'identique.
 pub fn ecarts(avant: &Archive, apres: &Archive) -> Vec<String> {
@@ -291,6 +360,27 @@ pub fn ecarts(avant: &Archive, apres: &Archive) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reprise_sans_rien_ecraser() {
+        let mut a = exemple();
+        a.ajouter("r.key", "c1", "reelin", json!({"id": "c1"}));
+        a.ajouter("r.settings", "reglages", "reelin", json!({"modifie": 9}));
+        a.ajouter("bquote", "q9", "fact", json!({"number": "D-2027-001"}));
+        let mut ici = Archive::nouvelle("Ailleurs", 2);
+        ici.ajouter("r.settings", "reglages", "reelin", json!({"modifie": 0}));
+        ici.ajouter("r.brand", "m1", "reelin", json!({"modifie": 5}));
+        ici.ajouter("bquote", "autre", "f", json!({"number": "D-2027-001"}));
+        let r = reprise(&a, &ici);
+        assert_eq!(r.deja, 1, "la marque est déjà là");
+        assert_eq!(r.numeros_pris, ["Devis D-2027-001"]);
+        assert!(r.fiches.iter().any(|l| l.sorte == "r.settings"));
+        assert!(r.fiches.iter().all(|l| l.sorte != "r.key"));
+        // Reprise faite, plus rien à reprendre.
+        assert!(reprise(&a, &a).numeros_pris.is_empty());
+        ici = a.clone();
+        assert!(reprise(&a, &ici).fiches.is_empty());
+    }
 
     fn exemple() -> Archive {
         let mut a = Archive::nouvelle("Exemple Studio", 1);

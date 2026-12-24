@@ -371,6 +371,17 @@ pub fn ranger_fichier(
     bytes: &[u8],
 ) -> Result<(String, String), String> {
     let file = PageId::new();
+    ranger_fichier_sous(s, sp, file, bytes)?;
+    Ok((file.to_string(), name.to_owned()))
+}
+
+/// Le même, sous un identifiant déjà connu (archive reprise).
+pub fn ranger_fichier_sous(
+    s: &Session,
+    sp: cleis_core::SpaceId,
+    file: PageId,
+    bytes: &[u8],
+) -> Result<(), String> {
     let key = s.vault.blob_key(sp).map_err(|e| e.to_string())?;
     for (n, chunk) in bytes.chunks(cleis_core::library::CHUNK).enumerate() {
         let sealed = key.seal(file, n as u32, chunk).map_err(|e| e.to_string())?;
@@ -378,7 +389,7 @@ pub fn ranger_fichier(
             .put_sealed_blob(sp, file, n as u32, &sealed)
             .map_err(|e| e.to_string())?;
     }
-    Ok((file.to_string(), name.to_owned()))
+    Ok(())
 }
 
 impl SocleApp {
@@ -1192,7 +1203,7 @@ impl SocleApp {
         self.billing_do(cx, |s| {
             let Some(sp) = b::space(s) else { return Ok(()) };
             let mut p = crate::bill_pdf::factur_x_of(&bytes)
-                .and_then(|x| reelin_core::electronique::lire_cii(&x).ok())
+                .and_then(|x| reelin_core::electronique::lire_facture(&x).ok())
                 .map(|l| l.achat(doc_id()))
                 .unwrap_or_else(|| Purchase {
                     id: doc_id(),

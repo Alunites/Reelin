@@ -90,6 +90,7 @@ pub fn ouvrir(
         "entreprises" => app.ouvrir_page_reglages(reglages::ORGANISATIONS, window, cx),
         "habillage" => app.ouvrir_page_reglages(reglages::HABILLAGE, window, cx),
         "droits" => app.ouvrir_page_reglages(reglages::DROITS, window, cx),
+        "sauvegarde" => app.ouvrir_page_reglages(reglages::SAUVEGARDE, window, cx),
         "mon-profil" => app.ouvrir_page_reglages(reglages::PROFIL, window, cx),
         "exercice" => app.ouvrir_page_reglages(reglages::EXERCICE, window, cx),
         "reglages-facturation" => app.ouvrir_page_reglages("Billing", window, cx),

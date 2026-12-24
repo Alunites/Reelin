@@ -221,10 +221,20 @@ impl SocleApp {
         values: Vec<(String, Cell)>,
         cx: &mut Context<Self>,
     ) -> Option<PageId> {
+        self.new_row_sous(PageId::new(), table, values, cx)
+    }
+
+    /// Une ligne sous un identifiant déjà connu (archive reprise).
+    pub fn new_row_sous(
+        &mut self,
+        id: PageId,
+        table: PageId,
+        values: Vec<(String, Cell)>,
+        cx: &mut Context<Self>,
+    ) -> Option<PageId> {
         let s = self.session()?;
         let tn = s.pages.nodes.get(&table)?;
         let space = tn.space;
-        let id = PageId::new();
         let doc = templates::new_row(&tn.doc, id, "");
         let last = rows_of(&s.pages, table)
             .last()

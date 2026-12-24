@@ -698,7 +698,116 @@ fn jour(xml: &str) -> Option<i64> {
     )
 }
 
-/// Lit une facture reçue. Un fichier illisible ou incomplet est refusé avec la raison.
+/// Le nom des factures UBL, l'autre langue des factures européennes.
+pub const UBL: &str = "urn:oasis:names:specification:ubl";
+
+/// Lit une facture reçue, en CII (celle du Factur-X) ou en UBL. Un fichier illisible ou incomplet
+/// est refusé avec la raison.
+pub fn lire_facture(xml: &str) -> Result<Lue, String> {
+    if xml.contains("CrossIndustryInvoice") {
+        lire_cii(xml)
+    } else {
+        lire_ubl(xml)
+    }
+}
+
+/// Une date `2027-01-31`.
+fn jour_iso(d: &str) -> Option<i64> {
+    let d = d.get(..10)?;
+    let mut p = d.split('-');
+    crate::jours::days_from_ymd(
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+    )
+}
+
+fn lire_ubl(xml: &str) -> Result<Lue, String> {
+    let x = sans_prefixes(xml);
+    // Les extensions du début peuvent porter leurs propres numéros.
+    let x = x
+        .split_once("</UBLExtensions>")
+        .map_or(x.as_str(), |(_, r)| r);
+    let avoir = xml.contains(":CreditNote-2");
+    let ligne = if avoir {
+        "CreditNoteLine"
+    } else {
+        "InvoiceLine"
+    };
+    // L'en-tête s'arrête à la première ligne : chaque ligne a aussi un ID.
+    let tete = x.split_once(&format!("<{ligne}")).map_or(x, |(t, _)| t);
+    let numero = texte(tete, "ID");
+    if numero.is_empty() {
+        return Err("Cette facture n'a pas de numéro lisible".into());
+    }
+    let tiers = |role: &str| {
+        let b = bloc(bloc(x, role), "Party");
+        let legal = bloc(b, "PartyLegalEntity");
+        let nom = texte(legal, "RegistrationName");
+        (
+            if nom.is_empty() {
+                texte(bloc(b, "PartyName"), "Name")
+            } else {
+                nom
+            },
+            chiffres(&texte(legal, "CompanyID"))
+                .chars()
+                .take(9)
+                .collect::<String>(),
+            texte(bloc(b, "PartyTaxScheme"), "CompanyID"),
+        )
+    };
+    let (vendeur, vendeur_siren, vendeur_tva) = tiers("AccountingSupplierParty");
+    let (acheteur, acheteur_siren, _) = tiers("AccountingCustomerParty");
+    let somme = bloc(x, "LegalMonetaryTotal");
+    let montant = |nom: &str| centimes(&texte(somme, nom));
+    let ht = montant("TaxExclusiveAmount").ok_or("Le montant hors taxes est illisible")?;
+    let ttc = montant("TaxInclusiveAmount").ok_or("Le montant TTC est illisible")?;
+    let mut lignes = vec![];
+    let mut reste = x;
+    while let Some((l, suite)) = balise(reste, ligne) {
+        lignes.push((
+            texte(bloc(l, "Item"), "Name"),
+            centimes(&texte(l, "LineExtensionAmount")).unwrap_or(0),
+        ));
+        reste = suite;
+    }
+    let premier = |noms: [&str; 2]| {
+        noms.into_iter()
+            .map(|n| texte(tete, n))
+            .find(|t| !t.is_empty())
+            .unwrap_or_default()
+    };
+    let commande = texte(bloc(tete, "OrderReference"), "ID");
+    Ok(Lue {
+        numero,
+        type_code: match premier(["InvoiceTypeCode", "CreditNoteTypeCode"]) {
+            t if t.is_empty() && avoir => "381".into(),
+            t => t,
+        },
+        date: jour_iso(&texte(tete, "IssueDate")),
+        echeance: jour_iso(&premier(["DueDate", "PaymentDueDate"])),
+        vendeur,
+        vendeur_siren,
+        vendeur_tva,
+        acheteur,
+        acheteur_siren,
+        commande: if commande.is_empty() {
+            texte(tete, "BuyerReference")
+        } else {
+            commande
+        },
+        devise: texte(tete, "DocumentCurrencyCode"),
+        ht,
+        // La somme des taxes peut être donnée deux fois, dans deux monnaies : l'écart, lui, est sûr.
+        tva: ttc - ht,
+        ttc,
+        lignes,
+        franchise: x.contains("293 B"),
+    })
+}
+
+/// Une facture en CII, seule ou tirée d'un Factur-X.
 pub fn lire_cii(xml: &str) -> Result<Lue, String> {
     let x = sans_prefixes(xml);
     let doc = bloc(&x, "ExchangedDocument");
@@ -1050,6 +1159,41 @@ mod tests {
         let mut x = inv;
         x.steps.clear();
         assert!(bloque(&x, &s));
+    }
+
+    #[test]
+    fn une_facture_ubl_se_lit() {
+        let ubl = r#"<?xml version="1.0"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cbc="urn:b" xmlns:cac="urn:a">
+<cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID><cbc:ID>FX-88</cbc:ID>
+<cbc:IssueDate>2027-01-12</cbc:IssueDate><cbc:DueDate>2027-02-11</cbc:DueDate>
+<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode><cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
+<cac:OrderReference><cbc:ID>BC-2027-0002</cbc:ID></cac:OrderReference>
+<cac:AccountingSupplierParty><cac:Party><cac:PartyName><cbc:Name>Exemple</cbc:Name></cac:PartyName>
+<cac:PartyTaxScheme><cbc:CompanyID>FR00900990042</cbc:CompanyID></cac:PartyTaxScheme>
+<cac:PartyLegalEntity><cbc:RegistrationName>Exemple &amp; Fils</cbc:RegistrationName><cbc:CompanyID schemeID="0002">900 990 042</cbc:CompanyID></cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty>
+<cac:TaxTotal><cbc:TaxAmount currencyID="EUR">24.69</cbc:TaxAmount></cac:TaxTotal>
+<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount currencyID="EUR">123.45</cbc:TaxExclusiveAmount><cbc:TaxInclusiveAmount currencyID="EUR">148.14</cbc:TaxInclusiveAmount></cac:LegalMonetaryTotal>
+<cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:LineExtensionAmount currencyID="EUR">123.45</cbc:LineExtensionAmount><cac:Item><cbc:Name>Location</cbc:Name></cac:Item></cac:InvoiceLine>
+</Invoice>"#;
+        let l = lire_facture(ubl).unwrap();
+        assert_eq!((l.numero.as_str(), l.type_code.as_str()), ("FX-88", "380"));
+        assert_eq!((l.ht, l.tva, l.ttc), (12_345, 2_469, 14_814));
+        assert_eq!(l.echeance.unwrap() - l.date.unwrap(), 30);
+        assert_eq!(
+            (l.vendeur.as_str(), l.vendeur_siren.as_str()),
+            ("Exemple & Fils", "900990042")
+        );
+        assert_eq!(l.commande, "BC-2027-0002");
+        assert_eq!(l.lignes, vec![("Location".to_string(), 12_345)]);
+        // Un avoir : autre racine, autres noms.
+        let avoir = ubl
+            .replace("Invoice-2", "CreditNote-2")
+            .replace("InvoiceLine", "CreditNoteLine")
+            .replace("<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>", "");
+        let a = lire_facture(&avoir).unwrap();
+        assert!(a.avoir() && a.lignes.len() == 1);
+        assert!(lire_facture("<Invoice/>").is_err());
     }
 
     #[test]

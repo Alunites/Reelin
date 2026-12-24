@@ -834,12 +834,7 @@ impl SocleApp {
 /// Lit un fichier de facture reçue.
 fn lire(octets: &[u8]) -> Result<el::Lue, String> {
     match crate::bill_pdf::factur_x_of(octets) {
-        Some(x) => el::lire_cii(&x),
-        None if String::from_utf8_lossy(&octets[..octets.len().min(4096)])
-            .contains("urn:oasis:names:specification:ubl") =>
-        {
-            Err("format UBL, pas encore lu ; demandez un Factur-X".into())
-        }
+        Some(x) => el::lire_facture(&x),
         None => Err("ce n'est pas une facture électronique ; ajoutez-la dans les achats".into()),
     }
 }

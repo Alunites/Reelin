@@ -13,6 +13,7 @@ pub mod profils;
 pub mod prospection;
 pub mod reglages;
 pub mod reglages_ia;
+pub mod sauvegarde;
 pub mod suites;
 pub mod trouver;
 

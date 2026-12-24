@@ -1510,3 +1510,77 @@ fn un_profil_ferme_ce_qu_il_ne_donne_pas(cx: &mut TestAppContext) {
     cliquer(h, "pr-revenir", cx);
     app.read_with(cx, |a, cx| assert!(a.droit(Droit::Devis, cx)));
 }
+
+/// Une entreprise sauvegardée, abîmée, puis reprise : tout revient, rien ne se double.
+#[gpui_kit::test]
+fn une_sauvegarde_rend_ce_qui_manque(cx: &mut TestAppContext) {
+    use reelin_app::archive;
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("dossiers", cx);
+    let page = |cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            app.update(cx, |a, cx| {
+                a.ouvrir_page_reglages(reelin_app::screens::reglages::SAUVEGARDE, w, cx)
+            });
+            w.render_frame(cx);
+        })
+        .unwrap();
+    };
+    let prendre = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, cx| {
+            let c = a.cleis.as_ref().unwrap().read(cx);
+            let reelin_socle::app::Phase::Main(s) = &c.phase else {
+                panic!("fermé")
+            };
+            archive::exporter(s, &a.base, "Bac à sable", 1)
+        })
+    };
+    page(cx);
+    let avant = prendre(cx);
+    // Un devis et une piste disparaissent.
+    let piste = app.update(cx, |a, cx| {
+        a.cleis.as_ref().unwrap().update(cx, |c, _| {
+            let s = c.session().unwrap();
+            let q = b::quotes(s)
+                .into_iter()
+                .find(|q| q.invoices.is_empty())
+                .unwrap()
+                .clone();
+            b::remove::<reelin_core::facturation::Quote>(
+                s,
+                &q.id.to_string(),
+                serde_json::from_value(serde_json::to_value(q.space).unwrap()).unwrap(),
+                "essai",
+            )
+            .unwrap();
+        });
+        let id = a.base.pistes.keys().next().unwrap().clone();
+        a.base.pistes.remove(&id);
+        id
+    });
+    app.update(cx, |a, cx| a.montrer_archive(&avant, cx));
+    cliquer(h, "sv-ajouter", cx);
+    app.read_with(cx, |a, _| assert!(a.base.pistes.contains_key(&piste)));
+    let apres = prendre(cx);
+    assert_eq!(avant.fiches.len(), apres.fiches.len());
+    let ecarts: Vec<_> = reelin_core::archive::ecarts(&avant, &apres)
+        .into_iter()
+        .filter(|e| !e.starts_with("différente bquote"))
+        .collect();
+    assert_eq!(ecarts, Vec::<String>::new());
+    // Reprise une seconde fois : rien à ajouter.
+    page(cx);
+    app.update(cx, |a, cx| a.montrer_archive(&avant, cx));
+    app.read_with(cx, |a, cx| {
+        let c = a.cleis.as_ref().unwrap().read(cx);
+        let reelin_socle::app::Phase::Main(s) = &c.phase else {
+            panic!("fermé")
+        };
+        let ici = archive::toutes_les_fiches(s, &a.base, "", 1);
+        assert!(
+            reelin_core::archive::reprise(&avant, &ici)
+                .fiches
+                .is_empty()
+        );
+    });
+}

@@ -3,10 +3,11 @@
 //! rangés dans une `reelin_core::archive::Archive`, puis chiffrés par un mot de passe choisi à
 //! l'export (Argon2id et AES-256-GCM de Seamline). Le fichier n'est jamais écrit en clair.
 //!
-//! L'import (vers une autre entreprise ou un bac à sable) suivra avec sa maquette ; le moteur sait
-//! déjà vérifier une archive et comparer deux archives (restitution).
+//! La reprise ajoute à l'entreprise ouverte les fiches d'une archive qui n'y sont pas, sans
+//! toucher à celles qui y sont (`reelin_core::archive::reprise`). La page des Réglages est dans
+//! `screens/sauvegarde.rs`.
 
-use reelin_core::archive::{Archive, Fichier, verifier};
+use reelin_core::archive::{Archive, Fichier, Reprise, verifier};
 use reelin_core::facturation::Purchase;
 use reelin_core::{Base, Fiche};
 use reelin_socle::app::Session;
@@ -47,6 +48,24 @@ pub fn justificatif(s: &Session, p: &Purchase) -> Option<(String, Vec<u8>)> {
 
 /// Toute l'entreprise ouverte, en clair (à chiffrer avant de l'écrire).
 pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> Archive {
+    let mut a = toutes_les_fiches(s, base, entreprise, maintenant);
+    let bi = &s.billing;
+    let joints = (bi.purchases.iter().map(|p| (p.space, &p.file)))
+        .chain(bi.recues.iter().map(|r| (r.space, &r.fichier)))
+        .chain(bi.invoices.iter().map(|i| (i.space, &i.pdf)));
+    for (espace, fichier) in joints {
+        if let Some((cle, nom)) = fichier
+            && let Some(octets) = reelin_socle::screens::bill_docs::lire_fichier(s, espace.c(), cle)
+        {
+            a.fichiers.retain(|x| x.cle != *cle);
+            a.fichiers.push(Fichier::de(cle, nom, &octets));
+        }
+    }
+    a
+}
+
+/// Les fiches, sans les justificatifs.
+pub fn toutes_les_fiches(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> Archive {
     let mut a = Archive::nouvelle(entreprise, maintenant);
     reelin(&mut a, std::iter::once(&base.reglages));
     reelin(&mut a, base.marques.values());
@@ -70,7 +89,11 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     // Les clés des IA (`r.key`) restent dans le coffre : une archive se transmet.
     for c in &s.contacts {
         if let Ok(v) = serde_json::to_value(c) {
-            a.ajouter("contact", &c.id.to_string(), &c.space.to_string(), v);
+            let dossier = (s.spaces.iter())
+                .find(|sp| sp.id == c.space)
+                .map(|sp| sp.name.as_str())
+                .unwrap_or_default();
+            a.ajouter("contact", &c.id.to_string(), dossier, v);
         }
     }
     let bi = &s.billing;
@@ -105,18 +128,20 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
             }),
         );
     }
-    let joints = (bi.purchases.iter().map(|p| (p.space, &p.file)))
-        .chain(bi.recues.iter().map(|r| (r.space, &r.fichier)))
-        .chain(bi.invoices.iter().map(|i| (i.space, &i.pdf)));
-    for (espace, fichier) in joints {
-        if let Some((cle, nom)) = fichier
-            && let Some(octets) = reelin_socle::screens::bill_docs::lire_fichier(s, espace.c(), cle)
-        {
-            a.fichiers.retain(|x| x.cle != *cle);
-            a.fichiers.push(Fichier::de(cle, nom, &octets));
+    a
+}
+
+/// Les fiches de Reelin d'une reprise, chargées et notées à écrire. Rend leur nombre.
+pub fn reprendre_base(base: &mut Base, r: &Reprise) -> usize {
+    let mut n = 0;
+    for l in &r.fiches {
+        if let Some(sorte) = Base::SORTES.into_iter().find(|s| *s == l.sorte) {
+            base.charger(sorte, l.contenu.clone());
+            base.a_ecrire.push((sorte, l.id.clone(), l.contenu.clone()));
+            n += 1;
         }
     }
-    a
+    n
 }
 
 /// L'archive chiffrée par le mot de passe (en-tête, sel, réglages Argon2id, puis le JSON scellé).
