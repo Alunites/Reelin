@@ -25,6 +25,9 @@ fn laisser_partir(s: &Session, q: &mut Quote) -> Result<(), String> {
     if q.status != QuoteStatus::Draft {
         return Ok(());
     }
+    if q.etrangere() && q.cours <= 0 {
+        return Err(format!("Tapez le cours de l'euro en {}", q.devise()));
+    }
     let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
     let v = marges::a_accorder(q, &c, &r);
     if v.is_empty() {
@@ -61,6 +64,7 @@ fn changer_etat(s: &Session, q: &mut Quote, st: QuoteStatus) {
 /// L'option choisie pour une ligne d'activité : son prix, et son nom à la suite de l'activité.
 pub fn choisir_option(s: &mut Session, id: DocId, rang: usize, option: &str) -> Result<(), String> {
     let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let habit = super::bill_devis::habiller(s, id);
     let changer = |lines: &mut Vec<Line>| {
         let Some(l) = lines.get_mut(rang) else { return };
         let LineKind::Activity(a) = &l.kind else {
@@ -72,6 +76,12 @@ pub fn choisir_option(s: &mut Session, id: DocId, rang: usize, option: &str) -> 
         l.description = nom_avec_option(&a.name, &o.nom);
         l.variante = o.nom.clone();
         l.price = o.prix;
+        l.vat = b::settings(s).charged_rate();
+        let mut v = vec![l.clone()];
+        habit(&mut v);
+        if let Some(n) = v.pop() {
+            *l = n;
+        }
     };
     if let Some(mut q) = b::quote(s, id).cloned() {
         changer(&mut q.lines);
@@ -93,6 +103,29 @@ fn nom_avec_option(activite: &str, option: &str) -> String {
         format!("{activite} · {option}")
     }
 }
+
+/// Une activité du catalogue prête à entrer dans un devis, aux prix du jour, en euros.
+pub fn ligne_activite(s: &Session, id: &str, option: &str) -> Option<Line> {
+    let (c, r) = (crate::catalogue::catalogue(s), b::rates(s));
+    let a = r.activity(id)?;
+    let f = c.fiche(id);
+    let option = f.and_then(|f| f.option(option));
+    let nom = option.map(|o| o.nom.clone()).unwrap_or_default();
+    Some(Line {
+        id: uid(),
+        kind: LineKind::Activity(a.id.clone()),
+        description: nom_avec_option(&a.name, &nom),
+        variante: nom,
+        unit: a.unit,
+        qty: 1000,
+        price: option.map_or(a.price(), |o| o.prix),
+        vat: b::settings(s).charged_rate(),
+        provision: f.is_some_and(|f| f.provision),
+        ..Default::default()
+    })
+}
+
+const TVA_CHANGEE: &str = "La TVA de ce client a changé : choisissez-le à nouveau sur la facture";
 
 /// Dans le choix d'une ligne, une activité et son option : `<activité>␟<option>`.
 const OPTION: char = '\u{1f}';
@@ -254,6 +287,9 @@ pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Opti
             .as_ref()
             .map(|q| q.vat_on_debits)
             .unwrap_or(st.vat_on_debits),
+        devise: quote.as_ref().map(|q| q.devise.clone()).unwrap_or_default(),
+        cours: quote.as_ref().map(|q| q.cours).unwrap_or_default(),
+        langue: quote.as_ref().map(|q| q.langue.clone()).unwrap_or_default(),
         steps: vec![],
         pdf: None,
         payments: vec![],
@@ -398,13 +434,13 @@ impl SocleApp {
         let client = project
             .and_then(|pg| b::projects(s).into_iter().find(|p| p.page == pg))
             .and_then(|p| p.client);
-        let q = Quote {
+        let neuf = lines.is_empty();
+        let mut q = Quote {
             id: doc_id(),
             space: sp.r(),
             number,
             title: b::project_name(s, project),
             project: project.r(),
-            client: b::party_of(s, client),
             date: today,
             valid_days: st.quote_valid_days,
             lines,
@@ -416,6 +452,11 @@ impl SocleApp {
             created: cleis_core::now(),
             ..Default::default()
         };
+        if neuf {
+            super::bill_devis::poser_client(s, &mut q, client);
+        } else {
+            q.client = b::party_of(s, client);
+        }
         let id = q.id;
         let what = crate::trf!("Quote {}", q.number);
         let r = b::save(s, q, &what);
@@ -432,8 +473,16 @@ impl SocleApp {
             return;
         };
         let mut lines = q.lines.clone();
+        let mut deplacement = q.deplacement.clone();
         for l in &mut lines {
-            l.id = uid();
+            let id = uid();
+            // Le déplacement guidé suit ses lignes.
+            if let Some(d) = &mut deplacement {
+                for x in d.lignes.iter_mut().filter(|x| **x == l.id) {
+                    x.clone_from(&id);
+                }
+            }
+            l.id = id;
         }
         self.bill_new_quote_with(q.project.c(), lines, cx, move |app, new, cx| {
             app.billing_do(cx, |s| {
@@ -449,6 +498,16 @@ impl SocleApp {
                 n.notes = q.notes.clone();
                 n.operation = q.operation;
                 n.deposit = q.deposit;
+                n.devise = q.devise.clone();
+                n.cours = q.cours;
+                n.langue = q.langue.clone();
+                n.deplacement = deplacement;
+                // Les accords-cadres du jour, pas ceux du devis d'origine.
+                reelin_core::catalogue::suivre_accords(
+                    &mut n,
+                    &crate::catalogue::catalogue(s),
+                    &b::rates(s),
+                );
                 b::write(s, n)
             });
             app.bill_go(View::Quote(new), cx);
@@ -530,6 +589,9 @@ impl SocleApp {
                         due: today + i64::from(st.payment_days),
                         operation: q.operation,
                         vat_on_debits: q.vat_on_debits,
+                        devise: q.devise.clone(),
+                        cours: q.cours,
+                        langue: q.langue.clone(),
                         created: cleis_core::now(),
                         ..Default::default()
                     };
@@ -592,6 +654,9 @@ impl SocleApp {
             }
             if inv.lines.iter().all(|l| l.amount() == 0) {
                 return Err(tr("The invoice has no amount").to_owned());
+            }
+            if super::bill_devis::tva_changee(s, &inv.client) {
+                return Err(TVA_CHANGEE.to_owned());
             }
             let st = b::settings(s);
             let deja = b::emission(s, id).cloned();
@@ -722,19 +787,7 @@ impl SocleApp {
                 return b::ecrire_emission(s, e);
             }
             // The client as it is now, kept with the invoice.
-            if let Some(c) = inv.client.contact {
-                let keep = (
-                    inv.client.person.clone(),
-                    inv.client.person_email.clone(),
-                    inv.client.purchase_order.clone(),
-                );
-                inv.client = b::party_of(s, Some(c.c()));
-                (
-                    inv.client.person,
-                    inv.client.person_email,
-                    inv.client.purchase_order,
-                ) = keep;
-            }
+            inv.client = super::bill_devis::client_du_jour(s, &inv.client);
             let st = b::settings(s);
             let numero = e.numero.unwrap_or(n);
             let mut inv = reelin_core::numerotation::numeroter(&inv, &st, &e, numero, now)
@@ -805,22 +858,13 @@ impl SocleApp {
             if inv.lines.iter().all(|l| l.amount() == 0) {
                 return Err(tr("The invoice has no amount").to_owned());
             }
+            if super::bill_devis::tva_changee(s, &inv.client) {
+                return Err(TVA_CHANGEE.to_owned());
+            }
             let st = b::settings(s);
             let today = super::commun::today();
             // The client as it is now, kept with the invoice.
-            if let Some(c) = inv.client.contact {
-                let keep = (
-                    inv.client.person.clone(),
-                    inv.client.person_email.clone(),
-                    inv.client.purchase_order.clone(),
-                );
-                inv.client = b::party_of(s, Some(c.c()));
-                (
-                    inv.client.person,
-                    inv.client.person_email,
-                    inv.client.purchase_order,
-                ) = keep;
-            }
+            inv.client = super::bill_devis::client_du_jour(s, &inv.client);
             inv.number = b::next_invoice_number(s, today, inv.is_credit());
             inv.date = today;
             inv.due = today + i64::from(st.payment_days);
@@ -879,6 +923,9 @@ impl SocleApp {
                 lines: credit_lines(&inv),
                 operation: inv.operation,
                 vat_on_debits: inv.vat_on_debits,
+                devise: inv.devise.clone(),
+                cours: inv.cours,
+                langue: inv.langue.clone(),
                 created: cleis_core::now(),
                 ..Default::default()
             };
@@ -1281,6 +1328,14 @@ impl SocleApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let m = &ev.keystroke.modifiers;
+        let touche = ev.keystroke.key.as_str();
+        if m.secondary(cx) && !m.alt && !m.shift && touche == "d" {
+            self.bill_line_dup(id, i, cx);
+            return true;
+        }
+        if !m.modified() {
+            return self.bill_saisie_touche(id, key, (i, n), touche, window, cx);
+        }
         if !(m.alt || m.control) || m.shift {
             return false;
         }
@@ -1410,9 +1465,23 @@ impl SocleApp {
             .unwrap_or_default();
         // D-65 : la section d'une activité est son dossier du catalogue.
         let section = cat.section_de(&what);
+        let Some(s) = self.session() else { return };
+        let habit = super::bill_devis::habiller(s, id);
+        let activite = ligne_activite(s, &what, &option);
+        let cle = if b::quote(s, id).is_some() { "q" } else { "i" };
+        // Une ligne à taper prend le clavier.
+        if matches!(what.as_str(), "section" | "sous-section" | "note" | "text") {
+            let n = b::quote(s, id)
+                .map(|q| q.lines.len())
+                .or_else(|| b::invoice(s, id).map(|i| i.lines.len()))
+                .unwrap_or(0);
+            s.billing.ui.focus_box = Some(format!("{cle}.{id}.l.{n}.desc"));
+        }
         let mut empty_rebill = false;
         self.bill_lines(id, cx, |l, st, r| {
             let vat = st.charged_rate();
+            let avant: std::collections::BTreeSet<String> =
+                l.iter().map(|l| l.id.clone()).collect();
             match what.as_str() {
                 "section" => l.push(Line {
                     id: uid(),
@@ -1457,21 +1526,7 @@ impl SocleApp {
                     }
                 }
                 a => {
-                    if let Some(a) = r.activity(a) {
-                        let option = cat.fiche(&a.id).and_then(|f| f.option(&option));
-                        let nom = option.map(|o| o.nom.clone()).unwrap_or_default();
-                        let line = Line {
-                            id: uid(),
-                            kind: LineKind::Activity(a.id.clone()),
-                            description: nom_avec_option(&a.name, &nom),
-                            variante: nom,
-                            unit: a.unit,
-                            qty: 1000,
-                            price: option.map_or(a.price(), |o| o.prix),
-                            discount: 0,
-                            vat,
-                            ..Default::default()
-                        };
+                    if let (Some(a), Some(line)) = (r.activity(a), activite) {
                         // Sous la section de son dossier du catalogue (D-65) ; une activité
                         // d'avant, sans dossier, garde sa section de la facturation.
                         let section = section.clone().or_else(|| {
@@ -1484,6 +1539,15 @@ impl SocleApp {
                         );
                     }
                 }
+            }
+            // Prix, TVA et langue de la pièce, sur les seules lignes ajoutées.
+            let rangs: Vec<usize> = (0..l.len())
+                .filter(|&i| !avant.contains(&l[i].id))
+                .collect();
+            let mut neuves: Vec<Line> = rangs.iter().map(|&i| l[i].clone()).collect();
+            habit(&mut neuves);
+            for (i, n) in rangs.into_iter().zip(neuves) {
+                l[i] = n;
             }
         });
         if empty_rebill {
@@ -1624,17 +1688,28 @@ pub fn lire_fichier(s: &Session, sp: cleis_core::SpaceId, id: &str) -> Option<Ve
 /// The pages of a quote or an invoice, as its PDF draws them (the preview, 18/12/2026).
 pub fn pages_of(s: &Session, id: DocId) -> Option<Apercu> {
     match rendu(s, id, true)? {
-        Rendu::Pages(p, i) => Some((p, i)),
+        Rendu::Pages(p) => Some(p),
         Rendu::Pdf(..) => None,
     }
 }
 
-/// The pages and the pictures they draw.
-pub type Apercu = (Vec<Vec<reelin_docs::Op>>, Vec<reelin_docs::Picture>);
+/// Les pages d'un document et les fichiers de police de sa marque.
+pub type Apercu = (
+    reelin_docs::facture::Pages,
+    [Option<std::sync::Arc<[u8]>>; 2],
+);
 
 enum Rendu {
     Pdf(String, Vec<u8>),
-    Pages(Vec<Vec<reelin_docs::Op>>, Vec<reelin_docs::Picture>),
+    Pages(Apercu),
+}
+
+/// L'habillage du dossier d'une pièce, sinon celui d'Alunites.
+fn habit_de(s: &Session, project: Option<reelin_core::ids::PageId>) -> Option<&Habillage> {
+    let ui = &s.billing.ui;
+    project
+        .and_then(|p| ui.habillages.get(&p.0.to_string()))
+        .or(ui.habillage_defaut.as_ref())
 }
 
 /// Reelin : l'habillage d'un document de `project`, en français ou en anglais.
@@ -1643,10 +1718,7 @@ fn en_tete<'a>(
     st: &Settings,
     project: Option<reelin_core::ids::PageId>,
 ) -> Option<crate::bill_pdf::EnTete<'a>> {
-    let ui = &s.billing.ui;
-    let h = project
-        .and_then(|p| ui.habillages.get(&p.0.to_string()))
-        .or(ui.habillage_defaut.as_ref())?;
+    let h = habit_de(s, project)?;
     let fr = st.doc_language != "en";
     let dossier = match (h.dossier.is_empty(), h.responsable.is_empty(), fr) {
         (true, _, _) => String::new(),
@@ -1696,6 +1768,7 @@ fn en_tete<'a>(
         .join(" · ");
     Some(crate::bill_pdf::EnTete {
         logo: h.logo.clone(),
+        polices: [h.polices[0].as_deref(), h.polices[1].as_deref()],
         mention: &h.mention,
         couleur: h.couleur,
         dossier,
@@ -1853,8 +1926,62 @@ fn mentions_essai(essai: bool) -> Vec<String> {
         .collect()
 }
 
+/// Les lignes telles qu'elles s'impriment : une provision le dit (D-67).
+fn a_imprimer(lignes: &[Line]) -> Vec<Line> {
+    lignes
+        .iter()
+        .cloned()
+        .map(|mut l| {
+            if l.provision {
+                l.description = format!("{} ({})", l.description, tr("provisional"));
+            }
+            l
+        })
+        .collect()
+}
+
+/// Les mentions qui tiennent au client et à la devise (D-64, D-67).
+fn mentions_piece(
+    m: &mut Vec<String>,
+    st: &Settings,
+    (p, op): (&Party, Operation),
+    lignes: &[Line],
+    (devise, cours, tva_eur): (&str, i64, i64),
+) {
+    let en = st.doc_language == "en";
+    if st.regime != Regime::Franchise {
+        let x = if en {
+            p.regime.mention_anglaise(op, &p.mention_tva)
+        } else {
+            p.regime.mention(op, &p.mention_tva)
+        };
+        m.extend((!x.is_empty()).then_some(x));
+    }
+    if devise != "EUR" && cours > 0 {
+        let c = reelin_core::devises::cours_fr(cours);
+        m.push(crate::trf!("Exchange rate: 1 € = {} {}", c, devise));
+        if tva_eur != 0 {
+            m.push(crate::trf!(
+                "VAT in euros: {}",
+                crate::format::money_cents(tva_eur, "EUR")
+            ));
+        }
+    }
+    if lignes.iter().any(|l| l.provision) {
+        m.push(tr("Provisions are adjusted on receipts if the difference is significant").into());
+    }
+}
+
 fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
     let mut st = b::settings(s);
+    st.currency = super::bill_devis::devise_de(s, id);
+    let langue = b::quote(s, id)
+        .map(|q| q.langue.clone())
+        .or_else(|| b::invoice(s, id).map(|i| i.langue.clone()))
+        .unwrap_or_default();
+    if !langue.is_empty() {
+        st.doc_language = langue;
+    }
     // Written in the documents' language, whatever the interface's (11/12/2026).
     let _lang = crate::i18n::scoped(&st.doc_language);
     st.payment_terms = b::doc_default(&st.payment_terms);
@@ -1864,16 +1991,30 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
     if st.regime == Regime::Franchise {
         m.push(tr("VAT not applicable, art. 293 B of the CGI").to_owned());
     }
+    let projet = b::quote(s, id)
+        .map(|q| q.project)
+        .or_else(|| b::invoice(s, id).map(|i| i.project))
+        .flatten();
     let rendre = |p: Piece, numero: &str, jointe: Option<reelin_docs::facture::Jointe>| {
         if pages {
-            let (p, i) = p.imprimer(crate::bill_pdf::pages);
-            Rendu::Pages(p, i)
+            let polices = habit_de(s, projet)
+                .map(|h| h.polices.clone())
+                .unwrap_or_default();
+            Rendu::Pages((p.imprimer(crate::bill_pdf::pages), polices))
         } else {
             Rendu::Pdf(format!("{numero}.pdf"), p.pdf(jointe))
         }
     };
     if let Some(q) = b::quote(s, id) {
         m.push(b::operation_mention(q.operation));
+        mentions_piece(
+            &mut m,
+            &st,
+            (&q.client, q.operation),
+            &q.lines,
+            (q.devise(), q.cours, q.totaux_eur().vat_total()),
+        );
+        let lignes = a_imprimer(&q.lines);
         if q.deposit > 0 {
             m.push(crate::trf!("Deposit on signature: {} %", q.deposit));
         }
@@ -1891,7 +2032,7 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
             societe: &st,
             tiers: &q.client,
             tiers_titre: tr("Client"),
-            lignes: &q.lines,
+            lignes: &lignes,
             notes: &q.notes,
             mentions: m,
             en_tete: en_tete(s, &st, q.project),
@@ -1903,6 +2044,14 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
     }
     let i = b::invoice(s, id)?;
     m.push(b::operation_mention(i.operation));
+    mentions_piece(
+        &mut m,
+        &st,
+        (&i.client, i.operation),
+        &i.lines,
+        (i.devise(), i.cours, i.totaux_eur().vat_total()),
+    );
+    let lignes = a_imprimer(&i.lines);
     if i.vat_on_debits {
         m.push(tr("Option for paying VAT on debits").to_owned());
     }
@@ -1946,7 +2095,7 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         societe: &st,
         tiers: &i.client,
         tiers_titre: tr("Client"),
-        lignes: &i.lines,
+        lignes: &lignes,
         notes: &i.notes,
         mentions: m,
         en_tete: en_tete(s, &st, i.project),
@@ -1954,7 +2103,16 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
         objet: "",
         introduction: "",
     };
-    Some(rendre(p, numero, i.issued().then_some((i, &st, corrige))))
+    Some(rendre(
+        p,
+        numero,
+        i.issued().then_some((
+            i,
+            &st,
+            corrige,
+            habit_de(s, i.project).map_or("", |h| &h.marque),
+        )),
+    ))
 }
 
 /// La facture qu'un avoir corrige.
@@ -2033,7 +2191,6 @@ pub fn pdf_commande(
 // ------------------------------------------------------------------ quotes (70c)
 
 pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
-    let cur = b::settings(s).currency;
     let q = query(s, "quotes", cx);
     let liste = s.billing.ui.liste;
     let mut qs: Vec<&Quote> = b::quotes(s)
@@ -2095,12 +2252,15 @@ pub fn quotes(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                     div().text_color(t.text_muted).child(b::short_day(x.date)),
                 ))
                 .child(cell(cols[4], super::bill_projects::quote_chip(t, x.status)))
-                .child(cell(cols[5], b::whole(tt.excl, &cur)))
+                .child(cell(
+                    cols[5],
+                    b::whole(tt.excl, &super::bill_devis::devise_de(s, id)),
+                ))
                 .child(cell(
                     cols[6],
                     div()
                         .text_color(t.text_muted)
-                        .child(b::whole(tt.incl, &cur)),
+                        .child(b::whole(tt.incl, &super::bill_devis::devise_de(s, id))),
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.bill_go(View::Quote(id), cx)))
                 .test_support(),
@@ -2166,7 +2326,7 @@ fn lines_table(
     t: &Tokens,
     cx: &mut Context<SocleApp>,
 ) -> Div {
-    let cur = b::settings(s).currency;
+    let cur = super::bill_devis::devise_de(s, id);
     let cols = [FILL, col(80.), num(70.), num(110.), num(90.), num(130.)];
     let mut d = div().flex().flex_col().child(head_row(
         t,
@@ -2202,7 +2362,7 @@ fn lines_table(
             }
         }
     }
-    let cat = crate::catalogue::catalogue(s);
+    let (cat, tarifs) = (crate::catalogue::catalogue(s), b::rates(s));
     let choisie = s
         .billing
         .ui
@@ -2299,6 +2459,17 @@ fn lines_table(
                     },
                 )
             });
+        let ouvrir_zone = {
+            let app = cx.entity().downgrade();
+            std::rc::Rc::new(
+                move |_: &gpui_kit::MouseDownEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                    app.update(cx, |this, cx| {
+                        this.bill_dialog(Some(Dialog::Descriptif(id, i)), cx)
+                    })
+                    .ok();
+                },
+            )
+        };
         let descriptif = |s: &Session, decalage: f32| -> Option<AnyElement> {
             let montre = !l.texte.is_empty() || s.billing.ui.descriptifs.contains(&l.id);
             if !montre {
@@ -2312,7 +2483,15 @@ fn lines_table(
                     .text_size(TEXT_SM)
                     .text_color(t.text_muted)
                     .whitespace_normal()
-                    .child(if edit {
+                    // Une case d'une ligne perdrait les retours : le texte s'ouvre en grand.
+                    .when(edit && l.texte.contains('\n'), |d| {
+                        d.cursor_pointer()
+                            .on_mouse_down(gpui_kit::MouseButton::Left, {
+                                let f = ouvrir_zone.clone();
+                                move |e: &_, w: &mut _, c: &mut _| f(e, w, c)
+                            })
+                    })
+                    .child(if edit && !l.texte.contains('\n') {
                         bare_box(s, k("texte"), &l.texte, "Descriptif", t)
                     } else {
                         l.texte.clone().into_any_element()
@@ -2516,10 +2695,43 @@ fn lines_table(
                     _ => None,
                 };
                 let activite = matches!(l.kind, LineKind::Activity(_));
-                let prix_fixe = activite && !fiche.is_some_and(|f| f.encadree());
+                let prix_fixe = l.accord || activite && !fiche.is_some_and(|f| f.encadree());
                 let options = edit && fiche.is_some_and(|f| !f.options.is_empty());
                 // D-66 : le code de l'activité, à côté de son nom.
                 let code = fiche.map(|f| f.code.clone()).filter(|c| !c.is_empty());
+                let etiquette = |idk: &str, txt: &'static str, aide: String| {
+                    div()
+                        .id(SharedString::from(format!("{idk}-{i}")))
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(RADIUS_SM)
+                        .bg(t.set_bg)
+                        .text_size(TEXT_XS)
+                        .text_color(t.set_text)
+                        .child(txt)
+                        .tooltip(tip(aide))
+                };
+                let accord = l.accord.then(|| {
+                    let prix = match &l.kind {
+                        LineKind::Activity(a) => tarifs.activity(a).map_or(0, |a| a.price()),
+                        _ => 0,
+                    };
+                    etiquette(
+                        "bl-accord",
+                        "Accord-cadre",
+                        format!(
+                            "Prix convenu avec ce client · catalogue : {}",
+                            b::exact(prix, "EUR")
+                        ),
+                    )
+                });
+                let provision = l.provision.then(|| {
+                    etiquette(
+                        "bl-provision",
+                        "Provision",
+                        "Ajustée sur justificatifs".to_owned(),
+                    )
+                });
                 let total: AnyElement = if l.offert {
                     div()
                         .font_weight(W_MEDIUM)
@@ -2540,6 +2752,7 @@ fn lines_table(
                                 cols[0],
                                 div()
                                     .w_full()
+                                    .relative()
                                     .pl(retrait)
                                     .flex()
                                     .items_center()
@@ -2559,6 +2772,21 @@ fn lines_table(
                                     } else {
                                         l.description.clone().into_any_element()
                                     }))
+                                    .children(accord)
+                                    .children(provision)
+                                    .children(
+                                        edit.then(|| {
+                                            super::bill_devis::menu_suggestions(
+                                                s,
+                                                id,
+                                                i,
+                                                &k("desc"),
+                                                t,
+                                                cx,
+                                            )
+                                        })
+                                        .flatten(),
+                                    )
                                     .when_some(code, |d, c| {
                                         d.child(
                                             div()
@@ -2649,6 +2877,19 @@ fn lines_table(
                 .child(ajout("sec", "heading", "Section", "section"))
                 .child(ajout("ssec", "heading", "Sub-section", "sous-section"))
                 .child(ajout("txt", "text", "Text line", "text"))
+                .when(key == "q", |d| {
+                    d.child(
+                        button("bl-dep", t, BtnKind::Ghost, true)
+                            .child(icon("car", 14., t.text_muted))
+                            .child("Déplacement")
+                            .tooltip(tip("Trajet, repas et logement, calculés sur l'équipe"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.bill_deplacement(id, cx)
+                            }))
+                            .test_support(),
+                    )
+                })
                 .when(open, |d| d.child(add_menu(s, id, t, cx))),
         );
     }
@@ -2828,7 +3069,7 @@ fn panneau_section(
     cx: &mut Context<SocleApp>,
 ) -> Div {
     let l = &lines[i];
-    let cur = b::settings(s).currency;
+    let cur = super::bill_devis::devise_de(s, id);
     let k = |f: &str| format!("q.{id}.l.{i}.{f}");
     let bascule = |idk: &'static str,
                    txt: &'static str,
@@ -3038,12 +3279,12 @@ fn panneau_section(
 /// `remise` : la remise commerciale du devis, et la clé de sa case quand elle se modifie.
 fn totals_block(
     s: &Session,
+    cur: &str,
     lines: &[Line],
     deposit: Option<u32>,
     remise: (u32, Option<String>),
     t: &Tokens,
 ) -> Div {
-    let cur = b::settings(s).currency;
     let tt = totals_remise(lines, remise.0);
     let row = |l: String, v: String| {
         div()
@@ -3056,7 +3297,7 @@ fn totals_block(
     };
     let mut d = div().w(px(300.)).flex().flex_col().gap(px(6.)).child(row(
         tr("Total excl. VAT").to_owned(),
-        crate::format::money_cents(tt.excl + tt.remise, &cur),
+        crate::format::money_cents(tt.excl + tt.remise, cur),
     ));
     // Reelin (maquette « DevisEditeur2 ») : la remise commerciale, modifiable dans le devis.
     match &remise.1 {
@@ -3083,7 +3324,7 @@ fn totals_block(
                     )))
                     .child(div().flex_1())
                     .child(div().text_color(t.text).child(if tt.remise != 0 {
-                        format!("− {}", crate::format::money_cents(tt.remise, &cur))
+                        format!("− {}", crate::format::money_cents(tt.remise, cur))
                     } else {
                         String::new()
                     })),
@@ -3092,7 +3333,7 @@ fn totals_block(
         None if tt.remise != 0 => {
             d = d.child(row(
                 format!("{} {}", tr("Discount on the quote"), b::pct_text(remise.0)),
-                format!("− {}", crate::format::money_cents(tt.remise, &cur)),
+                format!("− {}", crate::format::money_cents(tt.remise, cur)),
             ));
         }
         None => {}
@@ -3100,13 +3341,13 @@ fn totals_block(
     if tt.remise != 0 {
         d = d.child(row(
             tr("Total excl. VAT after discount").to_owned(),
-            crate::format::money_cents(tt.excl, &cur),
+            crate::format::money_cents(tt.excl, cur),
         ));
     }
     for (r, _, v) in &tt.vat {
         d = d.child(row(
             format!("{} {}", tr("VAT"), b::pct_text(*r)),
-            crate::format::money_cents(*v, &cur),
+            crate::format::money_cents(*v, cur),
         ));
     }
     d = d.child(
@@ -3117,7 +3358,7 @@ fn totals_block(
             .font_weight(W_STRONG)
             .text_size(TEXT_LG)
             .child(tr("Total incl. VAT"))
-            .child(crate::format::money_cents(tt.incl, &cur))
+            .child(crate::format::money_cents(tt.incl, cur))
             .test_support(),
     );
     if tt.options != 0 {
@@ -3130,7 +3371,7 @@ fn totals_block(
                 .child(tr("Options not included"))
                 .child(format!(
                     "{} {}",
-                    crate::format::money_cents(tt.options, &cur),
+                    crate::format::money_cents(tt.options, cur),
                     tr("excl. VAT")
                 )),
         );
@@ -3145,7 +3386,7 @@ fn totals_block(
                 .child(crate::trf!("Deposit on signature {} %", p))
                 .child(crate::format::money_cents(
                     tt.incl * i64::from(p) / 100,
-                    &cur,
+                    cur,
                 )),
         );
     }
@@ -3223,7 +3464,7 @@ fn objectif_devis(s: &Session, q: &Quote, t: &Tokens) -> Div {
                 ))),
         );
     }
-    let vendu = q.totals().excl;
+    let vendu = q.totaux_eur().excl;
     let vise: i64 = objectifs.iter().map(|o| o.cout).sum();
     let marge = vendu - vise;
     let pct = if vendu > 0 { marge * 100 / vendu } else { 0 };
@@ -3755,6 +3996,10 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                         .into_any_element()
                 }),
         )
+        .children(
+            edit.then(|| super::bill_devis::bandeau_deplacement(q, t, cx))
+                .flatten(),
+        )
         .child(lines_table(s, id, &q.lines, "q", edit, t, cx))
         .when(
             edit && q.lines.is_empty() && !b::modeles(s).is_empty(),
@@ -3771,6 +4016,7 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
         )
         .child(div().flex().justify_end().child(totals_block(
             s,
+            &super::bill_devis::devise_de(s, id),
             &q.lines,
             Some(q.deposit),
             (q.remise, edit.then(|| k("remise"))),
@@ -3807,6 +4053,8 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                     d.child(objectif_devis(s, q, t))
                         .child(div().h(px(1.)).bg(t.line))
                 })
+                .child(super::bill_devis::carte_devis(s, q, edit, t, cx))
+                .child(div().h(px(1.)).bg(t.line))
                 .child(mentions(
                     id,
                     q.operation,
@@ -4129,7 +4377,6 @@ fn quote_more(q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
 // ------------------------------------------------------------------ invoices (70d)
 
 pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
-    let cur = b::settings(s).currency;
     let today = super::commun::today();
     let q = query(s, "invoices", cx);
     let liste = s.billing.ui.liste;
@@ -4200,7 +4447,10 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                                 )),
                         ),
                 ))
-                .child(cell(cols[2], b::whole(i.totals().incl, &cur)))
+                .child(cell(
+                    cols[2],
+                    b::whole(i.totals().incl, &super::bill_devis::devise_de(s, id)),
+                ))
                 .child(cell(
                     cols[3],
                     div()
@@ -4282,7 +4532,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
 fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let avoirs = b::avoirs(s);
     let st = b::settings(s);
-    let cur = st.currency.clone();
+    let cur = super::bill_devis::devise_de(s, i.id);
     let today = super::commun::today();
     let id = i.id;
     let more_open = s.billing.ui.menu == Some(Menu::More(id));
@@ -4444,7 +4694,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                     .child(
                         mentions(id, i.operation, i.vat_on_debits, true, div(), t, cx).w(px(320.)),
                     )
-                    .child(totals_block(s, &i.lines, None, (0, None), t)),
+                    .child(totals_block(s, &cur, &i.lines, None, (0, None), t)),
             );
         return body;
     }
@@ -4653,12 +4903,14 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
     // The lines as issued, and the payments.
     body = body
         .child(lines_table(s, id, &i.lines, "i", false, t, cx))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .child(totals_block(s, &i.lines, None, (0, None), t)),
-        );
+        .child(div().flex().justify_end().child(totals_block(
+            s,
+            &cur,
+            &i.lines,
+            None,
+            (0, None),
+            t,
+        )));
     if !i.payments.is_empty() {
         let mut pays = card(t).child(card_head("binv-pays", t, "euro", "Payments", None));
         for (n, p) in i.payments.iter().enumerate() {

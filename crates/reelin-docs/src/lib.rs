@@ -25,20 +25,82 @@ pub enum Face {
     Mono,
 }
 
+/// Ce qu'une police doit savoir écrire pour servir à un devis.
+const LETTRES: &str =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:;()/%+-'€éèêàâçùûîôÉÈÀÇ·";
+
 /// A font, the glyphs used and the characters they stand for.
-pub struct Font {
-    pub data: &'static [u8],
-    pub face: ttf_parser::Face<'static>,
+pub struct Font<'a> {
+    pub data: &'a [u8],
+    pub face: ttf_parser::Face<'a>,
     pub used: BTreeMap<u16, char>,
 }
 
-impl Font {
-    pub fn new(data: &'static [u8]) -> Self {
-        Self {
+/// Une police de marque, telle que l'écran la retrouve : sa famille, sa graisse, et la ligne de
+/// base d'un texte dans une boîte de 1,2 fois sa taille.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trait {
+    pub famille: String,
+    pub poids: u16,
+    pub base: f32,
+}
+
+impl<'a> Font<'a> {
+    pub fn new(data: &'static [u8]) -> Font<'static> {
+        Font {
             data,
             face: ttf_parser::Face::parse(data, 0).expect("embedded font"),
             used: BTreeMap::new(),
         }
+    }
+    /// La police d'une marque ; `None` : illisible, licence qui interdit de l'intégrer, ou
+    /// lettres d'un document français absentes (le document garde alors Geist).
+    pub fn de_marque(data: &'a [u8]) -> Option<Self> {
+        let face = ttf_parser::Face::parse(data, 0).ok()?;
+        if matches!(
+            face.permissions(),
+            Some(ttf_parser::Permissions::Restricted)
+        ) {
+            return None;
+        }
+        let f = Self {
+            data,
+            face,
+            used: BTreeMap::new(),
+        };
+        LETTRES.chars().all(|c| f.glyph(c).is_some()).then_some(f)
+    }
+    /// Contours en CFF (OpenType) et non en TrueType.
+    fn cff(&self) -> bool {
+        self.face.tables().glyf.is_none()
+    }
+    fn nom(&self, id: u16) -> Option<String> {
+        self.face
+            .names()
+            .into_iter()
+            .filter(|n| n.name_id == id)
+            .find_map(|n| n.to_string())
+    }
+    fn nom_pdf(&self) -> String {
+        let n: String = self
+            .nom(ttf_parser::name_id::POST_SCRIPT_NAME)
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        if n.is_empty() { "Marque".into() } else { n }
+    }
+    fn trait_ecran(&self) -> Option<Trait> {
+        let famille = self
+            .nom(ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
+            .or_else(|| self.nom(ttf_parser::name_id::FAMILY))?;
+        let haut = f32::from(self.face.ascender()) * self.per_unit();
+        let bas = f32::from(self.face.descender()).abs() * self.per_unit();
+        Some(Trait {
+            famille,
+            poids: self.face.weight().to_number(),
+            base: (1.2 - haut - bas) / 2. + haut,
+        })
     }
     pub fn per_unit(&self) -> f32 {
         1. / f32::from(self.face.units_per_em())
@@ -236,16 +298,16 @@ pub enum Op {
     Path { ops: String, fill: bool },
 }
 
-pub struct Layout {
-    pub fonts: [Font; 3],
+pub struct Layout<'a> {
+    pub fonts: [Font<'a>; 3],
     pub pages: Vec<Vec<Op>>,
     pub y: f32,
     /// The pictures the pages draw (`Op::Image`).
     pub images: Vec<Picture>,
 }
 
-impl Layout {
-    pub fn font(&self, f: Face) -> &Font {
+impl<'a> Layout<'a> {
+    pub fn font(&self, f: Face) -> &Font<'a> {
         &self.fonts[f as usize]
     }
     pub fn page(&mut self) -> &mut Vec<Op> {
@@ -382,17 +444,17 @@ pub const SRGB: &[u8] = include_bytes!("../assets/icc/sRGB-v2-magic.icc");
 
 /// A document laid out by hand (D-245: quotes and invoices): text and lines at given places,
 /// Geist embedded, A4.
-pub struct Sheet {
-    pub l: Layout,
+pub struct Sheet<'a> {
+    pub l: Layout<'a>,
 }
 
-impl Default for Sheet {
+impl Default for Sheet<'_> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Sheet {
+impl<'a> Sheet<'a> {
     pub const W: f32 = PAGE_W;
     pub const H: f32 = PAGE_H;
     pub fn new() -> Self {
@@ -404,6 +466,24 @@ impl Sheet {
                 images: vec![],
             },
         }
+    }
+    /// Les polices de la marque : le texte, puis les titres et les totaux.
+    pub fn polices(&mut self, texte: Option<&'a [u8]>, titres: Option<&'a [u8]>) {
+        for (i, p) in [texte, titres].into_iter().enumerate() {
+            if let Some(f) = p.and_then(Font::de_marque) {
+                self.l.fonts[i] = f;
+            }
+        }
+    }
+    /// Celles de la marque, pour l'écran ; `None` : Geist.
+    pub fn traits(&self) -> [Option<Trait>; 2] {
+        let de = |i: usize, geist: &'static [u8]| {
+            let f = &self.l.fonts[i];
+            (!std::ptr::eq(f.data, geist))
+                .then(|| f.trait_ecran())
+                .flatten()
+        };
+        [de(0, REGULAR), de(1, BOLD)]
     }
     pub fn new_page(&mut self) {
         self.l.pages.push(vec![]);
@@ -676,7 +756,7 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
     );
     for (i, f) in l.fonts.iter().enumerate() {
         let base = 3 + 5 * i;
-        let name = ["Geist-Regular", "Geist-SemiBold", "GeistMono-Regular"][i];
+        let name = f.nom_pdf();
         let upm = f32::from(f.face.units_per_em());
         let k = 1000. / upm;
         let bb = f.face.global_bounding_box();
@@ -695,14 +775,16 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
         w.obj(
             base + 1,
             &format!(
-                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R /CIDToGIDMap /Identity /DW 500 /W [{widths}] >>",
-                base + 2
+                "<< /Type /Font /Subtype /{} /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R{} /DW 500 /W [{widths}] >>",
+                if f.cff() { "CIDFontType0" } else { "CIDFontType2" },
+                base + 2,
+                if f.cff() { "" } else { " /CIDToGIDMap /Identity" },
             ),
         );
         w.obj(
             base + 2,
             &format!(
-                "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{:.0} {:.0} {:.0} {:.0}] /ItalicAngle 0 /Ascent {:.0} /Descent {:.0} /CapHeight {:.0} /StemV 80 /FontFile2 {} 0 R >>",
+                "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{:.0} {:.0} {:.0} {:.0}] /ItalicAngle 0 /Ascent {:.0} /Descent {:.0} /CapHeight {:.0} /StemV 80 /FontFile{} {} 0 R >>",
                 f32::from(bb.x_min) * k,
                 f32::from(bb.y_min) * k,
                 f32::from(bb.x_max) * k,
@@ -710,13 +792,18 @@ pub fn write_pdf_with(mut l: Layout, attach: Option<Attachment>) -> Vec<u8> {
                 f32::from(f.face.ascender()) * k,
                 f32::from(f.face.descender()) * k,
                 f32::from(f.face.capital_height().unwrap_or(f.face.ascender())) * k,
+                if f.cff() { 3 } else { 2 },
                 base + 3
             ),
         );
         let packed = deflate(f.data);
         w.stream(
             base + 3,
-            &format!("/Filter /FlateDecode /Length1 {}", f.data.len()),
+            &if f.cff() {
+                "/Filter /FlateDecode /Subtype /OpenType".to_owned()
+            } else {
+                format!("/Filter /FlateDecode /Length1 {}", f.data.len())
+            },
             &packed,
         );
         let mut cmap = String::from(
@@ -820,4 +907,44 @@ pub fn pdf_string(s: &str) -> String {
     }
     o.push(')');
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feuille(texte: Option<&[u8]>, titres: Option<&[u8]>) -> ([bool; 2], Vec<u8>) {
+        let mut d = Sheet::new();
+        d.polices(texte, titres);
+        d.text(
+            false,
+            12.,
+            0.1,
+            60.,
+            80.,
+            "Réalisation d'un film, 1 200,00 €",
+        );
+        d.text(true, 16., 0.1, 60., 120., "Déplacement à Lyon");
+        (d.traits().map(|t| t.is_some()), d.finish(None))
+    }
+
+    /// La police d'une marque entre dans le PDF ; un fichier illisible laisse Geist.
+    #[test]
+    fn les_polices_d_une_marque_entrent_dans_le_pdf() {
+        let contient = |pdf: &[u8], nom: &str| pdf.windows(nom.len()).any(|w| w == nom.as_bytes());
+        let (marque, pdf) = feuille(Some(MONO), Some(b"pas une police"));
+        assert_eq!(marque, [true, false]);
+        assert!(contient(&pdf, "/BaseFont /GeistMono-Regular"));
+        assert!(contient(&pdf, "/BaseFont /Geist-SemiBold"));
+        assert!(!contient(&pdf, "/BaseFont /Geist-Regular"));
+        assert_eq!(feuille(None, None).0, [false, false]);
+        // Essai à l'œil : REELIN_POLICES=texte.ttf,titres.otf,sortie.pdf
+        if let Ok(v) = std::env::var("REELIN_POLICES") {
+            let v: Vec<&str> = v.split(',').collect();
+            let (a, b) = (std::fs::read(v[0]).unwrap(), std::fs::read(v[1]).unwrap());
+            let (marque, pdf) = feuille(Some(&a), Some(&b));
+            assert_eq!(marque, [true, true]);
+            std::fs::write(v[2], pdf).unwrap();
+        }
+    }
 }

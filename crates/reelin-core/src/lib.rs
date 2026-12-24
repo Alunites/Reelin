@@ -10,6 +10,8 @@ pub mod catalogue_echange;
 pub mod commandes;
 pub mod couts;
 pub mod demo;
+pub mod deplacement;
+pub mod devises;
 pub mod electronique;
 pub mod export;
 pub mod facturation;

@@ -170,7 +170,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             continue;
         }
         // Les lignes d'un avoir sont déjà négatives (`credit_lines`).
-        let v = i.totals().excl;
+        let v = i.totaux_eur().excl;
         if let Some(m) = ex.mois_de(i.date) {
             c.facture[m] += v;
             ajouter_marque(i.project, m, v);
@@ -178,7 +178,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
         if let Some(m) = n1.mois_de(i.date) {
             c.facture_n1[m] += v;
         }
-        let du = avoirs.reste(i);
+        let du = i.eur(avoirs.reste(i));
         c.a_encaisser += du;
         if avoirs.retard(i, aujourdhui).is_some() {
             c.en_retard += du;
@@ -210,7 +210,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, p: u8) -> Chiffres {
             .map(|d| i64::from(d.probabilite.min(100)))
             .unwrap_or(50);
         let m = ex.mois_de(q.date + 30).unwrap_or(ce_mois).max(ce_mois);
-        c.probable[m] += q.totals().excl * prob / 100;
+        c.probable[m] += q.totaux_eur().excl * prob / 100;
     }
     for pu in e.achats.iter().copied() {
         if pu.status == crate::facturation::PurchaseStatus::Approved {

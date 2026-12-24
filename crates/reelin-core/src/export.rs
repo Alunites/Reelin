@@ -464,7 +464,7 @@ pub fn tableau(m: &Modele, d: &Donnees) -> Tableau {
                 if !garde(etat, q.project, Some(q.date)) {
                     continue;
                 }
-                let tot = q.totals();
+                let tot = q.totaux_eur();
                 ligne(&|c| match c {
                     "numero" => Cellule::texte(&q.number),
                     "date" => Cellule::Date(q.date),
@@ -490,7 +490,7 @@ pub fn tableau(m: &Modele, d: &Donnees) -> Tableau {
                 if !garde(etat, i.project, Some(i.date)) {
                     continue;
                 }
-                let tot = i.totals();
+                let tot = i.totaux_eur();
                 ligne(&|c| match c {
                     "numero" => Cellule::texte(&i.number),
                     "type" => Cellule::texte(match i.kind {
@@ -511,8 +511,8 @@ pub fn tableau(m: &Modele, d: &Donnees) -> Tableau {
                     "ht" => Cellule::Montant(tot.excl),
                     "tva" => Cellule::Montant(tot.vat_total()),
                     "ttc" => Cellule::Montant(tot.incl),
-                    "paye" => Cellule::Montant(i.paid()),
-                    "reste" => Cellule::Montant(avoirs.reste(i)),
+                    "paye" => Cellule::Montant(i.eur(i.paid())),
+                    "reste" => Cellule::Montant(i.eur(avoirs.reste(i))),
                     "paye_le" => Cellule::date(i.payments.iter().map(|p| p.day).max()),
                     _ => Cellule::Vide,
                 });

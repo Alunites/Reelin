@@ -351,8 +351,8 @@ pub fn render(
                 .id("hab-polices-aide")
                 .text_size(TEXT_SM)
                 .text_color(t.text_faint)
-                .child("Rangées et vérifiées ; les PDF les utiliseront dans une prochaine version")
-                .tooltip(ui::tip("Le PDF est aujourd'hui écrit en Geist, pour toutes les marques")),
+                .child("Texte, puis titres et totaux. Sans elles : Geist")
+                .tooltip(ui::tip("Une police sans accents, sans « € », ou dont la licence interdit de l'intégrer n'est pas employée")),
         )
         .child(
             div()
@@ -387,6 +387,7 @@ pub fn render(
         reelin_socle::app::Phase::Main(s) => Some(reelin_socle::billing::settings(s)),
         _ => None,
     });
+    reelin_socle::screens::bill_apercu::declarer(&doc.polices, cx);
     let apercu = settings.map(|st| exemple(&st, &doc, 430.));
     div()
         .flex()
@@ -567,6 +568,7 @@ fn exemple(
         pct: &pct,
         en_tete: Some(reelin_docs::facture::EnTete {
             logo: h.logo.clone(),
+            polices: [h.polices[0].as_deref(), h.polices[1].as_deref()],
             mention: &h.mention,
             couleur: h.couleur,
             dossier: "Dossier 6010 · Responsable : Sam".into(),
@@ -599,10 +601,6 @@ fn exemple(
         objet: "",
         introduction: "",
     };
-    let (pages, images) = reelin_docs::facture::pages(&p);
-    reelin_socle::screens::bill_apercu::page(
-        pages.first().map(|v| v.as_slice()).unwrap_or(&[]),
-        &images,
-        largeur,
-    )
+    let pages = reelin_docs::facture::pages(&p);
+    reelin_socle::screens::bill_apercu::page(&pages, 0, largeur)
 }

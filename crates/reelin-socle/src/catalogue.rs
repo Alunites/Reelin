@@ -227,6 +227,53 @@ pub fn changer_options(
     enregistrer(s, c, "Options d'une activité")
 }
 
+/// Une case d'un accord-cadre (D-69) : `prix`, `du`, `au`.
+pub fn commit_accord(
+    s: &mut Session,
+    id: &str,
+    rang: usize,
+    champ: &str,
+    v: &str,
+) -> Result<(), String> {
+    let v = v.trim();
+    let mut c = catalogue(s);
+    let Some(a) = c.fiche_mut(id).accords.get_mut(rang) else {
+        return Ok(());
+    };
+    let jour = || {
+        if v.is_empty() {
+            Ok(None)
+        } else {
+            crate::screens::billing::lire_jour(v)
+                .map(Some)
+                .ok_or_else(|| format!("Date illisible : {v}"))
+        }
+    };
+    match champ {
+        "prix" => a.prix = montant(v)?.unwrap_or(0),
+        "du" => a.du = jour()?,
+        "au" => a.au = jour()?,
+        _ => return Ok(()),
+    }
+    if let (Some(du), Some(au)) = (a.du, a.au)
+        && au < du
+    {
+        return Err("La fin de l'accord est avant son début".into());
+    }
+    enregistrer(s, c, "Accord-cadre")
+}
+
+/// Change les accords-cadres d'une activité.
+pub fn changer_accords(
+    s: &mut Session,
+    id: &str,
+    f: impl FnOnce(&mut Vec<PrixAccord>),
+) -> Result<(), String> {
+    let mut c = catalogue(s);
+    f(&mut c.fiche_mut(id).accords);
+    enregistrer(s, c, "Accord-cadre")
+}
+
 /// Un nom d'option libre : « Option 1 », « Option 2 »…
 pub fn nom_option(options: &[OptionPrix]) -> String {
     (1..)

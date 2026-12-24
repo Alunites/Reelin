@@ -429,8 +429,13 @@ impl ReelinApp {
         } else {
             self.base.reglages.habillage.cgv.clone()
         };
+        let polices = [&h.police, &h.police_titres].map(|id| {
+            let f = self.base.fichiers.get(id.as_deref()?)?;
+            Some(Arc::from(f.octets()?.into_boxed_slice()))
+        });
         reelin_socle::screens::billing::Habillage {
             logo,
+            polices,
             mention: h.mention.clone(),
             couleur: rgb(if h.couleur.is_empty() {
                 couleur_marque

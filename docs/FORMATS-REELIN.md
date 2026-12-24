@@ -39,6 +39,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.order` | `reelin_core::commandes::Commande` | Facturation | Commande fournisseur (BC-AAAA-NNNN), étapes, rapprochement |
 | `r.emission` | `reelin_core::numerotation::Emission` | Facturation | Émission d'une facture commencée : compteur, plancher, jour, clé de reprise, numéro reçu, orphelins |
 | `r.template` | `reelin_core::modeles::ModeleDevis` | Facturation | Modèle de devis : lignes, objet, introduction, notes, remise, acompte et paiement ; aucun client |
+| `r.terms` | `reelin_core::devises::Conditions` | Facturation | Conditions d'un client (sous l'identifiant du contact) : pays, régime de TVA, mention, devise, langue des documents |
 | `r.transmission` | `reelin_core::electronique::Envoi` | Facturation | Transmission d'une facture (une par facture, sous son identifiant) : plateforme (vide : suivi noté à la main), étape, flux, empreinte du fichier, essais, historique des statuts (codes 200 à 213) |
 | `r.received` | `reelin_core::electronique::Recue` | Facturation | Facture reçue : ce que dit son XML, fichier d'origine scellé, tri, achat qu'elle est devenue, historique. Identifiant tiré du flux (ou du fichier) : relevée par deux postes, elle reste une |
 
@@ -57,6 +58,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **24/12/2026, lot du devis** : nouvelle sorte `r.terms`. Sur `bquote` et `binvoice` : `devise`, `cours` (dix-millièmes d'unité pour 1 €), `langue` ; sur leur client : `pays`, `regime`, `mention_tva` ; sur `bquote` : `deplacement` ; sur une ligne : `accord`, `provision`. Sur `r.catalog`, une activité : `accords` (client, prix, du, au) et `provision`. Tous écrits seulement quand ils servent.
 - **23/12/2026, modèles et facture électronique** : nouvelles sortes `r.template`, `r.transmission` et `r.received`. `escompte` sur `bset` (mention d'escompte), écrit seulement quand il est rempli. Aucune autre fiche ne change.
 - **23/12/2026, nuit** : marges, temps et exports. Nouvelles sortes `r.time` et `r.export`. `r.costs` ne garde plus qu'un coût moyen d'une journée (aucune donnée de salaire) ; les anciennes fiches de coûts par personne ne sont plus lues. Sur `r.catalog` : `part_defaut`, `remise_max`, `part` d'un dossier, `plancher`, `plafond` et `options` d'une activité. Sur le devis : `estimation` (objectif de coût, figé à l'envoi, corrections datées) et `accord` ; sur une ligne : `variante`. Tous écrits seulement quand ils servent.
 - **24/12/2026, suite** : `exclue` sur `r.company` (`marques`, vide pour toutes ; `raison`, `par`, `quand`), `motif` sur `r.lead` et sur `bquote` (pourquoi l'affaire s'arrête, texte libre), écrits seulement quand ils servent. `updated` d'un contact est en **secondes** (comme Cleis) ; les dates `modifie`, `cree`, `quand` des fiches `r.…` sont en millisecondes. Reelin lit encore un contact daté en millisecondes (versions d'avant) et le réécrit en secondes.

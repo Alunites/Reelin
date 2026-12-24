@@ -14,7 +14,7 @@ use reelin_core::ia::{
     Branchement, Cle, ContactTrouve, Criteres, Depense, Proposition, Recherche, SocieteTrouvee,
     Sort, Tache,
 };
-use reelin_core::ids::{MemberId, PageId, SpaceId};
+use reelin_core::ids::{ContactId, MemberId, PageId, SpaceId};
 use reelin_core::importation::{Champ, Complement, Correspondances, Lot, Traduit};
 use reelin_core::marges::{Accord, Correction, Estimation};
 use reelin_core::prospection::{
@@ -122,6 +122,14 @@ fn facturation(r: &mut String) {
                         prix: 7,
                         cout: Some(8),
                     }],
+                    accords: vec![reelin_core::catalogue::PrixAccord {
+                        client: Some(ContactId(u(5))),
+                        nom: "Client Exemple".into(),
+                        prix: 9,
+                        du: Some(20_000),
+                        au: Some(20_365),
+                    }],
+                    provision: true,
                 },
                 FicheCat::default(),
             ],
@@ -178,6 +186,31 @@ fn facturation(r: &mut String) {
             quand: 18,
             donne: true,
             ecarts: ["devis:2000".to_string()].into(),
+        },
+    );
+    relue(
+        r,
+        "r.terms",
+        &reelin_core::devises::Conditions {
+            id: u(5).to_string(),
+            space,
+            pays: "GB".into(),
+            regime: reelin_core::devises::RegimeTva::Hors,
+            mention: "m".into(),
+            devise: "GBP".into(),
+            langue: "en".into(),
+            updated: 3,
+        },
+    );
+    relue(
+        r,
+        "deplacement",
+        &reelin_core::deplacement::Deplacement {
+            destination: "Lyon".into(),
+            km: 900,
+            veille: true,
+            lignes: vec!["l".into()],
+            ..Default::default()
         },
     );
     relue(

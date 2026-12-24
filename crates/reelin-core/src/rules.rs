@@ -604,7 +604,7 @@ mod tests {
             "pas encore contactée"
         );
         b.changer_statut(&l, Statut::Connectee, 3).unwrap();
-        assert_eq!(sans_suite(&b, None).0, [l.clone()]);
+        assert_eq!(sans_suite(&b, None).0, std::slice::from_ref(&l));
         let ouvrir = |b: &mut Base, etape| {
             b.ouvrir_dossier(
                 Dossier {
@@ -618,7 +618,7 @@ mod tests {
         };
         let ao = ouvrir(&mut b, Etape::AppelOffres);
         let prod = ouvrir(&mut b, Etape::Production);
-        assert_eq!(sans_suite(&b, None).1, [ao.clone()]);
+        assert_eq!(sans_suite(&b, None).1, std::slice::from_ref(&ao));
         assert!(b.suivre_etapes(std::slice::from_ref(&ao), std::slice::from_ref(&prod), 5));
         assert_eq!(b.dossiers[&ao].etape, Etape::Production);
         assert_eq!(b.dossiers[&prod].etape, Etape::Paye);

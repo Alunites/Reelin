@@ -121,7 +121,7 @@ pub fn de<'a>(
             } else {
                 format!("{} · {}", q.motif, q.title)
             },
-            montant: Some(q.totals().excl),
+            montant: Some(q.totaux_eur().excl),
             lien: Some(Lien::Devis(q.id)),
         });
     }
@@ -150,7 +150,7 @@ pub fn de<'a>(
                 .collect::<Vec<_>>()
                 .join(" "),
             detail: i.title.clone(),
-            montant: Some(i.totals().excl),
+            montant: Some(i.totaux_eur().excl),
             lien: Some(Lien::Facture(i.id)),
         });
     }

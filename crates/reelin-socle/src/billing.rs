@@ -8,6 +8,7 @@ use cleis_core::{ContactId, MemberId, PageId, SpaceId};
 use cleis_store::SpaceInfo;
 use gpui_kit::Context;
 use reelin_core::couts::CoutInterne;
+use reelin_core::devises::Conditions;
 use reelin_core::electronique::{Envoi, Recue};
 use reelin_core::facturation::*;
 use reelin_core::modeles::ModeleDevis;
@@ -41,6 +42,8 @@ pub struct Billing {
     pub emissions: Vec<Emission>,
     /// Reelin : les modèles de devis.
     pub modeles: Vec<ModeleDevis>,
+    /// Reelin : pays, TVA, devise et langue de chaque client (D-64).
+    pub conditions: Vec<Conditions>,
     /// Reelin : la transmission électronique des factures, et les factures reçues.
     pub envois: Vec<Envoi>,
     pub recues: Vec<Recue>,
@@ -141,6 +144,7 @@ rec!(crate::catalogue::Catalogue, "r.catalog", catalogue, |_r| {
 rec!(CoutInterne, "r.costs", couts, |_r| "main".into());
 rec!(TempsValide, "r.time", temps, |r| r.cle());
 rec!(ModeleDevis, "r.template", modeles, |r| r.id.clone());
+rec!(Conditions, "r.terms", conditions, |r| r.id.clone());
 rec!(Envoi, "r.transmission", envois, |r| r.id.clone());
 rec!(Recue, "r.received", recues, |r| r.id.clone());
 
@@ -318,6 +322,7 @@ pub fn reload(s: &mut Session) {
     load::<Emission>(s);
     load::<Commande>(s);
     load::<ModeleDevis>(s);
+    load::<Conditions>(s);
     load::<Envoi>(s);
     load::<Recue>(s);
 }
@@ -686,6 +691,19 @@ pub fn status_of(_s: &Session, p: &Project, f: &Figures) -> ProjectStatus {
 
 // ------------------------------------------------------------------ the company's contacts
 
+/// Les conditions d'un client (celles d'un client français par défaut).
+pub fn conditions(s: &Session, c: Option<ContactId>) -> Conditions {
+    let id = c.map(|c| c.to_string()).unwrap_or_default();
+    in_space::<Conditions>(s, space(s))
+        .find(|x| x.id == id)
+        .cloned()
+        .unwrap_or_else(|| Conditions {
+            id,
+            space: space(s).unwrap_or_default().r(),
+            ..Default::default()
+        })
+}
+
 /// The contact as an invoice prints it (70g), kept when the document is issued.
 pub fn party_of(s: &Session, c: Option<ContactId>) -> Party {
     let Some(c) = c.and_then(|id| s.contacts.iter().find(|x| x.id == id)) else {
@@ -705,7 +723,7 @@ pub fn party_of(s: &Session, c: Option<ContactId>) -> Party {
     } else {
         b.billing_address.clone()
     };
-    Party {
+    let mut p = Party {
         contact: Some(c.id.r()),
         name: c.display_name(),
         legal_name: b.legal_name,
@@ -717,7 +735,10 @@ pub fn party_of(s: &Session, c: Option<ContactId>) -> Party {
         person: String::new(),
         person_email: String::new(),
         purchase_order: String::new(),
-    }
+        ..Default::default()
+    };
+    conditions(s, Some(c.id)).sur(&mut p);
+    p
 }
 
 /// The clients: contacts of the projects, quotes and invoices, and companies with their SIREN.
@@ -861,6 +882,7 @@ fn etat(s: &Session, w: &Was) -> Option<String> {
         "r.time" => de::<TempsValide>(s, w),
         "r.order" => de::<Commande>(s, w),
         "r.template" => de::<ModeleDevis>(s, w),
+        "r.terms" => de::<Conditions>(s, w),
         "r.received" => de::<Recue>(s, w),
         "contact" => s
             .contacts
@@ -988,6 +1010,7 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "r.emission" => Ok(was::<Emission>(s, &w.id, w.space)),
         "r.order" => put_back::<Commande>(s, w),
         "r.template" => put_back::<ModeleDevis>(s, w),
+        "r.terms" => put_back::<Conditions>(s, w),
         "r.received" => put_back::<Recue>(s, w),
         // Ce que la plateforme a reçu ne se reprend pas ; un statut noté à la main, si.
         "r.transmission" => {

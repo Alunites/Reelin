@@ -732,7 +732,8 @@ fn parcours(p: &reelin_core::parcours::Parcours, t: &Tokens) -> Div {
     if total > 0 {
         droite = droite.child(kit::label(t, "Pourquoi une affaire s'arrête"));
         for (nom, n) in p.motifs.iter().take(6) {
-            droite = droite.child(barre(nom.clone().into(), n * 100 / total, n.to_string()));
+            let part = (n * 100).checked_div(total).unwrap_or(0);
+            droite = droite.child(barre(nom.clone().into(), part, n.to_string()));
         }
     }
     div().flex().gap(px(12.)).child(gauche).child(droite)

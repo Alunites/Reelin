@@ -142,6 +142,7 @@ fn objectif_calcule(l: &Line, section: Option<&str>, c: &Catalogue, r: &Rates) -
 
 /// L'objectif de coût de chaque ligne comptée du devis.
 pub fn objectifs(q: &Quote, c: &Catalogue, r: &Rates) -> Vec<Objectif> {
+    let q = &*q.en_euros();
     lignes_comptees(&q.lines)
         .map(|(rang, l)| {
             let section = section_de(&q.lines, rang)
@@ -256,6 +257,7 @@ pub struct Ecart {
 
 /// Les écarts d'un devis avec les règles du catalogue.
 pub fn ecarts(q: &Quote, c: &Catalogue, r: &Rates) -> Vec<Ecart> {
+    let q = &*q.en_euros();
     let max = c.remise_max();
     let mut out = vec![];
     let mut trop = |cle: String, ou: String, bp: u32| {
@@ -300,7 +302,8 @@ pub fn ecarts(q: &Quote, c: &Catalogue, r: &Rates) -> Vec<Ecart> {
         let LineKind::Activity(id) = &l.kind else {
             continue;
         };
-        let Some(f) = c.fiche(id).filter(|f| f.encadree()) else {
+        // Un prix d'accord-cadre est déjà convenu.
+        let Some(f) = c.fiche(id).filter(|f| f.encadree() && !l.accord) else {
             continue;
         };
         if r.activity(id).is_some_and(|a| a.unit != l.unit) {

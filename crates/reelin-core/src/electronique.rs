@@ -393,6 +393,7 @@ pub fn circuit(inv: &Invoice) -> Circuit {
         let pays = &tva[..2];
         pays.bytes().all(|b| b.is_ascii_uppercase()) && pays != "FR"
     };
+    let etranger = etranger || !c.pays.is_empty();
     let particulier = c.siren.trim().is_empty() && tva.is_empty() && c.legal_name.trim().is_empty();
     if etranger || particulier {
         Circuit::Declaration
@@ -503,7 +504,9 @@ pub fn controler(
         "Un taux de TVA n'existe pas en France",
     );
     point(
-        s.regime != Regime::Franchise && t.vat.iter().any(|(r, _, _)| *r == 0),
+        s.regime != Regime::Franchise
+            && inv.client.regime == crate::devises::RegimeTva::France
+            && t.vat.iter().any(|(r, _, _)| *r == 0),
         true,
         "TVA à 0 % : la facture ne dit pas pourquoi",
     );
@@ -513,9 +516,21 @@ pub fn controler(
         "TVA facturée alors que l'entreprise est en franchise",
     );
     point(
-        !s.currency.eq_ignore_ascii_case("EUR"),
+        inv.client.regime != crate::devises::RegimeTva::France && t.vat_total() != 0,
         true,
-        "Facture dans une autre devise que l'euro : pas encore prévu",
+        "TVA facturée à un client qui n'est pas à la TVA française",
+    );
+    point(
+        inv.client.regime == crate::devises::RegimeTva::Autre
+            && inv.client.mention_tva.trim().is_empty(),
+        true,
+        "La mention de l'exonération manque (fiche du client)",
+    );
+    point(
+        inv.client.regime == crate::devises::RegimeTva::Union
+            && inv.client.vat_number.trim().is_empty(),
+        true,
+        "Autoliquidation : le numéro de TVA du client manque",
     );
     point(
         !inv.is_credit() && inv.due < inv.date,
@@ -1041,7 +1056,7 @@ mod tests {
     fn une_facture_recue_se_lit_et_se_rattache() {
         let (mut inv, s) = (facture(), reglages());
         inv.client.purchase_order = "BC-2027-0002".into();
-        let xml = cii_xml(&inv, &s, None);
+        let xml = cii_xml(&inv, &s, None, "");
         let l = lire_cii(&xml).unwrap();
         assert_eq!((l.ht, l.tva, l.ttc), (100_000, 20_000, 120_000));
         assert_eq!((l.date, l.echeance), (Some(20_830), Some(20_860)));

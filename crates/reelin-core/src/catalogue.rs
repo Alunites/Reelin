@@ -5,10 +5,11 @@
 //! texte du devis, marques, archivage, historique des prix) est rangé à côté, dans une fiche par
 //! espace de facturation : sorte `r.catalog`, clé `main`, annulable par Ctrl+Z comme le reste.
 
+use crate::devises::vers_devise;
 use crate::facturation::{
     Activity, Invoice, Line, LineKind, Purchase, Quote, QuoteStatus, Rates, Unit,
 };
-use crate::ids::SpaceId;
+use crate::ids::{ContactId, SpaceId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -72,6 +73,39 @@ pub struct Fiche {
     /// chacune avec son prix.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<OptionPrix>,
+    /// D-69 : les prix convenus avec des clients (accords-cadres).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accords: Vec<PrixAccord>,
+    /// D-67 : vendue comme une provision, ajustée sur justificatifs.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub provision: bool,
+}
+
+/// Le prix d'une activité pour un client, entre deux dates (vides : sans limite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrixAccord {
+    pub client: Option<ContactId>,
+    /// Son nom au moment de l'accord, si sa fiche disparaît.
+    pub nom: String,
+    pub prix: i64,
+    pub du: Option<i64>,
+    pub au: Option<i64>,
+}
+
+impl PrixAccord {
+    pub fn vaut(&self, jour: i64) -> bool {
+        self.du.is_none_or(|d| d <= jour) && self.au.is_none_or(|a| jour <= a)
+    }
+    pub fn etat(&self, jour: i64) -> &'static str {
+        if self.vaut(jour) {
+            "En cours"
+        } else if self.du.is_some_and(|d| d > jour) {
+            "À venir"
+        } else {
+            "Terminé"
+        }
+    }
 }
 
 /// Une option d'une activité : elle remplace son prix, et son coût s'il est connu.
@@ -87,10 +121,158 @@ impl Fiche {
     pub fn encadree(&self) -> bool {
         self.plancher.is_some() || self.plafond.is_some()
     }
+    /// Le prix convenu avec ce client ce jour-là ; de deux accords, le plus récent.
+    pub fn accord(&self, client: Option<ContactId>, jour: i64) -> Option<&PrixAccord> {
+        client?;
+        self.accords
+            .iter()
+            .filter(|a| a.client == client && a.vaut(jour))
+            .max_by_key(|a| a.du)
+    }
     pub fn option(&self, nom: &str) -> Option<&OptionPrix> {
         self.options
             .iter()
             .find(|o| !nom.is_empty() && o.nom == nom)
+    }
+}
+
+/// D-69 : les lignes d'activité au prix de l'accord-cadre du client, s'il y en a un à la date du
+/// devis ; une ligne d'un accord qui ne vaut plus reprend le prix du catalogue. Rend le nombre de
+/// prix changés. Une activité à options garde ses prix par option.
+pub fn suivre_accords(q: &mut Quote, c: &Catalogue, r: &Rates) -> usize {
+    let cours = if q.etrangere() { q.cours } else { 0 };
+    let (client, jour) = (q.client.contact, q.date);
+    let mut n = 0;
+    for l in &mut q.lines {
+        let LineKind::Activity(id) = &l.kind else {
+            continue;
+        };
+        let (Some(f), Some(a)) = (c.fiche(id), r.activity(id)) else {
+            continue;
+        };
+        if !l.variante.is_empty() || a.unit != l.unit {
+            continue;
+        }
+        let accord = f.accord(client, jour);
+        if accord.is_none() && !l.accord {
+            continue;
+        }
+        let prix = vers_devise(accord.map_or(a.price(), |x| x.prix), cours);
+        n += usize::from(prix != l.price);
+        (l.price, l.accord) = (prix, accord.is_some());
+    }
+    n
+}
+
+/// Ce que propose la saisie d'une ligne du devis (D-52).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Suggestion {
+    /// Une activité du catalogue et son option ; déjà vendue à ce client.
+    Activite {
+        id: String,
+        option: String,
+        deja: bool,
+    },
+    /// Une ligne libre déjà vendue à ce client.
+    Ligne(Box<Line>),
+}
+
+/// Les suggestions pour un texte tapé, sans accents ni majuscules : ce que ce client a déjà
+/// acheté d'abord (`passe`, du plus récent au plus ancien), puis les noms qui commencent par le
+/// texte, puis ceux qui le contiennent.
+pub fn suggerer(
+    texte: &str,
+    c: &Catalogue,
+    r: &Rates,
+    passe: &[Line],
+    combien: usize,
+) -> Vec<Suggestion> {
+    let q = crate::texte::fold(texte.trim());
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut v: Vec<(u8, Suggestion)> = vec![];
+    for a in &r.activities {
+        let f = c.fiche(&a.id);
+        if f.is_some_and(|f| f.archivee) {
+            continue;
+        }
+        let deja = passe
+            .iter()
+            .any(|l| matches!(&l.kind, LineKind::Activity(x) if *x == a.id));
+        let code = f.is_some_and(|f| crate::texte::fold(&f.code).starts_with(&q));
+        let options = f.map(|f| f.options.as_slice()).unwrap_or_default();
+        let noms: Vec<(String, String)> = if options.is_empty() {
+            vec![(a.name.clone(), String::new())]
+        } else {
+            options
+                .iter()
+                .map(|o| (format!("{} {}", a.name, o.nom), o.nom.clone()))
+                .collect()
+        };
+        for (nom, option) in noms {
+            let nom = crate::texte::fold(&nom);
+            if !code && !nom.contains(&q) {
+                continue;
+            }
+            let rang = match (deja, code || nom.starts_with(&q)) {
+                (true, _) => 0,
+                (_, true) => 2,
+                _ => 3,
+            };
+            let id = a.id.clone();
+            v.push((rang, Suggestion::Activite { id, option, deja }));
+        }
+    }
+    let mut vues = std::collections::BTreeSet::new();
+    for l in passe.iter().filter(|l| l.kind == LineKind::Text) {
+        let nom = crate::texte::fold(l.description.trim());
+        if nom.contains(&q) && nom != q && vues.insert(nom) {
+            v.push((1, Suggestion::Ligne(Box::new(l.clone()))));
+        }
+    }
+    v.sort_by_key(|(r, _)| *r);
+    v.into_iter().map(|(_, s)| s).take(combien).collect()
+}
+
+/// Les lignes d'activité dans la langue du document : le nom et le texte du catalogue, là où
+/// l'autre langue n'a pas été réécrite à la main.
+pub fn traduire(lignes: &mut [Line], c: &Catalogue, r: &Rates, anglais: bool) {
+    for l in lignes {
+        let LineKind::Activity(id) = &l.kind else {
+            continue;
+        };
+        let (Some(f), Some(a)) = (c.fiche(id), r.activity(id)) else {
+            continue;
+        };
+        let suite = |nom: &str| {
+            if l.variante.is_empty() {
+                nom.to_owned()
+            } else {
+                format!("{nom} · {}", l.variante)
+            }
+        };
+        let en = if f.nom_en.trim().is_empty() {
+            &a.name
+        } else {
+            &f.nom_en
+        };
+        let texte_en = if f.texte_en.trim().is_empty() {
+            &f.texte
+        } else {
+            &f.texte_en
+        };
+        let (de, vers) = if anglais {
+            ((&a.name, &f.texte), (en, texte_en))
+        } else {
+            ((en, texte_en), (&a.name, &f.texte))
+        };
+        if l.description == suite(de.0) {
+            l.description = suite(vers.0);
+        }
+        if l.texte == *de.1 {
+            l.texte = vers.1.clone();
+        }
     }
 }
 
@@ -1058,5 +1240,92 @@ mod tests_garde_fous {
         let proches = ressemblantes(&r, &c, "nouvelle", &un.name);
         assert!(proches.iter().any(|a| a.id == un.id));
         assert!(ressemblantes(&r, &c, "nouvelle", "Zz").is_empty());
+    }
+
+    #[test]
+    fn accord_cadre_et_langue() {
+        let client = Some(ContactId(uuid::Uuid::from_u128(1)));
+        let r = Rates {
+            activities: vec![Activity {
+                id: "a".into(),
+                name: "Montage".into(),
+                unit: Unit::Day,
+                day: Some(60_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut c = Catalogue::default();
+        let f = c.fiche_mut("a");
+        f.nom_en = "Editing".into();
+        f.accords = vec![PrixAccord {
+            client,
+            prix: 52_000,
+            du: Some(100),
+            au: Some(200),
+            ..Default::default()
+        }];
+        let mut q = Quote {
+            date: 150,
+            lines: vec![Line {
+                kind: LineKind::Activity("a".into()),
+                description: "Montage".into(),
+                unit: Unit::Day,
+                price: 60_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(suivre_accords(&mut q, &c, &r), 0, "autre client");
+        q.client.contact = client;
+        assert_eq!(suivre_accords(&mut q, &c, &r), 1);
+        assert_eq!((q.lines[0].price, q.lines[0].accord), (52_000, true));
+        assert_eq!(suivre_accords(&mut q, &c, &r), 0);
+        q.date = 201;
+        suivre_accords(&mut q, &c, &r);
+        assert_eq!((q.lines[0].price, q.lines[0].accord), (60_000, false));
+        assert_eq!(c.fiche("a").unwrap().accords[0].etat(201), "Terminé");
+        traduire(&mut q.lines, &c, &r, true);
+        assert_eq!(q.lines[0].description, "Editing");
+        traduire(&mut q.lines, &c, &r, false);
+        assert_eq!(q.lines[0].description, "Montage");
+    }
+
+    #[test]
+    fn suggestions_d_une_ligne() {
+        let act = |id: &str, name: &str| Activity {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let r = Rates {
+            activities: vec![
+                act("a", "Prémontage"),
+                act("b", "Montage"),
+                act("c", "Étalonnage et montage son"),
+            ],
+            ..Default::default()
+        };
+        let passe = [
+            Line {
+                kind: LineKind::Text,
+                description: "Montage express".into(),
+                ..Default::default()
+            },
+            Line {
+                kind: LineKind::Activity("c".into()),
+                ..Default::default()
+            },
+        ];
+        let v = suggerer("MONT", &Catalogue::default(), &r, &passe, 8);
+        let noms: Vec<String> = v
+            .iter()
+            .map(|s| match s {
+                Suggestion::Activite { id, .. } => id.clone(),
+                Suggestion::Ligne(l) => l.description.clone(),
+            })
+            .collect();
+        assert_eq!(noms, ["c", "Montage express", "b", "a"]);
+        assert!(suggerer(" ", &Catalogue::default(), &r, &passe, 8).is_empty());
     }
 }

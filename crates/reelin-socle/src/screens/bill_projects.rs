@@ -1577,11 +1577,10 @@ fn overview(
                         .whitespace_nowrap()
                         .child(invoice_label(i)),
                 )
-                .child(
-                    div()
-                        .text_color(t.text_muted)
-                        .child(crate::trf!("{} incl. VAT", b::whole(i.totals().incl, &cur))),
-                )
+                .child(div().text_color(t.text_muted).child(crate::trf!(
+                    "{} incl. VAT",
+                    b::whole(i.totals().incl, &super::bill_devis::devise_de(s, id))
+                )))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(s) = this.session() {
                         s.billing.ui.invoice = Some(id);
@@ -1593,11 +1592,11 @@ fn overview(
     }
     // The balance still to invoice, planned.
     if let Some(q) = quote.filter(|q| q.status == QuoteStatus::Signed) {
-        let left = q.totals().incl
+        let left = q.totaux_eur().incl
             - invs
                 .iter()
                 .filter(|i| avoirs.compte(i))
-                .map(|i| i.totals().incl)
+                .map(|i| i.totaux_eur().incl)
                 .sum::<i64>();
         if left > 0 && !invs.iter().any(|i| matches!(i.kind, InvoiceKind::Balance)) {
             inv_card = inv_card.child(
@@ -1616,13 +1615,13 @@ fn overview(
             );
         }
     }
-    let quoted_incl = quote.map(|q| q.totals().incl).unwrap_or(0);
+    let quoted_incl = quote.map(|q| q.totaux_eur().incl).unwrap_or(0);
     let invoiced_incl: i64 = invs
         .iter()
         .filter(|i| avoirs.compte(i))
-        .map(|i| i.totals().incl)
+        .map(|i| i.totaux_eur().incl)
         .sum();
-    let paid: i64 = invs.iter().map(|i| i.paid()).sum();
+    let paid: i64 = invs.iter().map(|i| i.eur(i.paid())).sum();
     let pc = |v: i64| {
         if quoted_incl > 0 {
             v * 100 / quoted_incl
@@ -1688,7 +1687,6 @@ pub fn invoice_label(i: &Invoice) -> String {
 }
 
 fn quotes_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
-    let cur = b::settings(s).currency;
     let cols = [col(140.), FILL, col(110.), col(110.), num(120.)];
     let mut list = div().flex().flex_col().child(head_row(
         t,
@@ -1716,7 +1714,10 @@ fn quotes_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
                     div().text_color(t.text_muted).child(b::short_day(q.date)),
                 ))
                 .child(cell(cols[3], quote_chip(t, q.status)))
-                .child(cell(cols[4], b::whole(q.totals().excl, &cur)))
+                .child(cell(
+                    cols[4],
+                    b::whole(q.totals().excl, &super::bill_devis::devise_de(s, q.id)),
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| this.bill_go(View::Quote(id), cx)))
                 .test_support(),
         );
@@ -2330,7 +2331,6 @@ fn orders_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) 
 
 fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let avoirs = b::avoirs(s);
-    let cur = b::settings(s).currency;
     let today = super::commun::today();
     let cols = [col(140.), FILL, col(100.), num(120.), col(140.)];
     let mut list = div().flex().flex_col().child(head_row(
@@ -2362,7 +2362,10 @@ fn invoices_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                     cols[2],
                     div().text_color(t.text_muted).child(b::short_day(i.date)),
                 ))
-                .child(cell(cols[3], b::whole(i.totals().incl, &cur)))
+                .child(cell(
+                    cols[3],
+                    b::whole(i.totals().incl, &super::bill_devis::devise_de(s, i.id)),
+                ))
                 .child(cell(cols[4], state_chip(t, i, &avoirs, today)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(s) = this.session() {

@@ -536,6 +536,9 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<SocleA
             &bl.vat_rate.map(b::pct_text).unwrap_or_default(),
             "—",
         ))
+        .when(b::space(s).is_some(), |d| {
+            d.child(super::bill_devis::conditions_contact(s, id, t, cx))
+        })
         .child(row("Invoices to", "invoice_email", &bl.invoice_email, "—"))
         .child(div().h(px(1.)).my(px(8.)).bg(t.line))
         .child(
@@ -560,7 +563,7 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<SocleA
         let invoiced: i64 = inv
             .iter()
             .filter(|i| avoirs.compte(i))
-            .map(|i| i.totals().excl)
+            .map(|i| i.totaux_eur().excl)
             .sum();
         let today = super::commun::today();
         let late = inv

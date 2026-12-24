@@ -2,7 +2,8 @@
 //! (sorte `r.template`, rangée avec la facturation). Un modèle ne retient ni client, ni dossier,
 //! ni numéro, ni accord ; un devis fait d'un modèle prend les prix du catalogue du jour.
 
-use crate::catalogue::Catalogue;
+use crate::catalogue::{Catalogue, suivre_accords, traduire};
+use crate::devises::{convertir, taux_de};
 use crate::facturation::{Line, LineKind, Operation, Quote, Rates, Totals, totals_remise};
 use crate::ids::{SpaceId, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -35,11 +36,14 @@ impl ModeleDevis {
             id,
             space: q.space,
             nom,
+            // Un modèle est en euros, sans prix d'accord-cadre.
             lines: q
+                .en_euros()
                 .lines
                 .iter()
-                .filter(|l| !matches!(l.kind, LineKind::Purchase(_)))
+                .filter(|l| !matches!(l.kind, LineKind::Purchase(Some(_))))
                 .cloned()
+                .map(|l| Line { accord: false, ..l })
                 .collect(),
             objet: q.objet.clone(),
             introduction: q.introduction.clone(),
@@ -65,6 +69,7 @@ impl ModeleDevis {
         mut ident: impl FnMut() -> String,
     ) -> usize {
         let mut changes = 0;
+        let tva = taux_de(&q.client, tva);
         q.lines = self
             .lines
             .iter()
@@ -91,6 +96,11 @@ impl ModeleDevis {
                 l
             })
             .collect();
+        if q.etrangere() {
+            convertir(&mut q.lines, 0, q.cours);
+        }
+        suivre_accords(q, cat, r);
+        traduire(&mut q.lines, cat, r, q.langue == "en");
         q.objet = self.objet.clone();
         q.introduction = self.introduction.clone();
         q.notes = self.notes.clone();

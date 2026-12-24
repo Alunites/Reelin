@@ -41,9 +41,28 @@ pub fn image_de(p: &reelin_docs::Picture) -> std::sync::Arc<gpui_kit::Image> {
     })
 }
 
-/// Une page du document, `largeur` pixels de large ; `images` : celles que dessinent ses
-/// opérations.
-pub fn page(ops: &[Op], images: &[reelin_docs::Picture], largeur: f32) -> Div {
+/// Donne à l'écran les polices d'une marque, une fois chacune.
+pub fn declarer(polices: &[Option<std::sync::Arc<[u8]>>], cx: &gpui_kit::App) {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    thread_local! {
+        static VUES: RefCell<HashSet<u64>> = RefCell::default();
+    }
+    for p in polices.iter().flatten() {
+        let mut h = DefaultHasher::new();
+        p.hash(&mut h);
+        if VUES.with(|v| v.borrow_mut().insert(h.finish())) {
+            // Refusée par le système : l'écran montre sa police de secours, le PDF reste juste.
+            let _ = cx.text_system().add_fonts(vec![p.to_vec().into()]);
+        }
+    }
+}
+
+/// La page `i` du document, `largeur` pixels de large.
+pub fn page(doc: &reelin_docs::facture::Pages, i: usize, largeur: f32) -> Div {
+    let ops = doc.pages.get(i).map_or(&[][..], |v| v);
+    let images = &doc.images;
     let k = largeur / PAGE_W;
     let gris = |g: f32| hsla(0., 0., g.clamp(0., 1.), 1.);
     let mut d = div()
@@ -75,7 +94,8 @@ pub fn page(ops: &[Op], images: &[reelin_docs::Picture], largeur: f32) -> Div {
                     None => gris(*grey),
                 };
                 let taille = size * k;
-                let haut = (PAGE_H - y) * k - taille * ASCENT;
+                let marque = doc.polices.get(*face as usize).and_then(|p| p.as_ref());
+                let haut = (PAGE_H - y) * k - taille * marque.map_or(ASCENT, |m| m.base);
                 d = d.child(
                     div()
                         .absolute()
@@ -92,6 +112,10 @@ pub fn page(ops: &[Op], images: &[reelin_docs::Picture], largeur: f32) -> Div {
                         })
                         .when(matches!(face, Face::Bold), |d| {
                             d.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        })
+                        .when_some(marque, |d, m| {
+                            d.font_family(m.famille.clone())
+                                .font_weight(gpui_kit::FontWeight(f32::from(m.poids)))
                         })
                         .child(text.clone()),
                 );
@@ -185,8 +209,9 @@ pub fn panneau(
     t: &Tokens,
     cx: &mut Context<SocleApp>,
 ) -> Div {
-    let (pages, images) = crate::screens::bill_docs::pages_of(s, id).unwrap_or_default();
-    let n = pages.len().max(1);
+    let (doc, polices) = crate::screens::bill_docs::pages_of(s, id).unwrap_or_default();
+    declarer(&polices, cx);
+    let n = doc.pages.len().max(1);
     let i = s.billing.ui.apercu_page.min(n - 1);
     let haut = div()
         .w(px(largeur))
@@ -245,10 +270,7 @@ pub fn panneau(
                     })),
             )
         });
-    let feuille = pages
-        .get(i)
-        .map(|ops| page(ops, &images, largeur))
-        .unwrap_or_else(|| page(&[], &[], largeur));
+    let feuille = page(&doc, i, largeur);
     div()
         .flex()
         .flex_col()

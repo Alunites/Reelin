@@ -3,6 +3,7 @@ pub mod bill_apercu;
 pub mod bill_cat_echange;
 pub mod bill_catalogue;
 pub mod bill_couts;
+pub mod bill_devis;
 pub mod bill_docs;
 pub mod bill_electronique;
 pub mod bill_modeles;

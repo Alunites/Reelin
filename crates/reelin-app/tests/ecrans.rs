@@ -417,7 +417,7 @@ fn un_devis_demande_un_accord(cx: &mut TestAppContext) {
         a.billing_do(cx, |s| {
             let mut q = b::quote(s, id).unwrap().clone();
             q.remise = 3_000;
-            b::save(s, q, &"essai".to_owned())
+            b::save(s, q, "essai")
         });
         a.bill_accord(id, false, cx);
     });
@@ -547,7 +547,7 @@ fn annuler_fermer_et_messages(cx: &mut TestAppContext) {
         a.billing_do(cx, |s| {
             let mut q = b::quote(s, id).unwrap().clone();
             q.remise = avant + 500;
-            b::save(s, q, &"essai".to_owned())
+            b::save(s, q, "essai")
         })
     });
     let touche = |k: &str, cx: &mut TestAppContext| {
@@ -1159,7 +1159,7 @@ fn un_devis_signe_fait_un_client(cx: &mut TestAppContext) {
             let mut q = b::quote(s, devis).unwrap().clone();
             q.client = b::party_of(s, Some(contact));
             q.status = reelin_core::facturation::QuoteStatus::Signed;
-            b::save(s, q, &"signé".to_owned())
+            b::save(s, q, "signé")
         })
     });
     cx.run_until_parked();
@@ -1218,4 +1218,141 @@ fn plusieurs_pistes_d_un_coup(cx: &mut TestAppContext) {
     session(&app, cx, |s| {
         assert!(s.contacts.iter().all(|c| c.id.to_string() != p))
     });
+}
+
+/// La saisie au clavier d'un devis (D-52), le déplacement guidé (D-67), la devise (D-64) et
+/// l'accord-cadre d'un client (D-69).
+#[gpui_kit::test]
+fn un_devis_se_tape_et_suit_son_client(cx: &mut TestAppContext) {
+    use reelin_core::facturation::{LineKind, Quote, QuoteStatus, Unit};
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::billing::{Field, View};
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    // Un brouillon vide pour un client connu, et une activité à la journée, sans option.
+    let (id, client, activite) = cleis.update(cx, |a, cx| {
+        let s = a.session().unwrap();
+        let client = b::clients(s)[0];
+        let cat = reelin_socle::catalogue::catalogue(s);
+        let activite = b::rates(s)
+            .activities
+            .into_iter()
+            .find(|x| {
+                x.unit == Unit::Day
+                    && x.price() > 0
+                    && cat
+                        .fiche(&x.id)
+                        .is_none_or(|f| f.options.is_empty() && !f.archivee)
+            })
+            .unwrap();
+        let modele = b::quotes(s)[0].clone();
+        let q = Quote {
+            id: reelin_core::facturation::doc_id(),
+            number: "D-ESSAI".into(),
+            status: QuoteStatus::Draft,
+            lines: vec![],
+            client: b::party_of(s, Some(client)),
+            deplacement: None,
+            ..modele
+        };
+        let id = q.id;
+        b::save(s, q, "essai").unwrap();
+        a.bill_go(View::Quote(id), cx);
+        a.bill_add_line(id, "text".into(), cx);
+        (id, client, activite)
+    });
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+    }
+    let devis = |cx: &mut TestAppContext| {
+        cleis.update(cx, |a, _| {
+            b::quote(a.session().unwrap(), id).unwrap().clone()
+        })
+    };
+    // Le nom tapé propose l'activité ; Entrée la prend, la quantité suit.
+    cx.update_window(h, |_, w, cx| w.input(&activite.name, cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(h, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("bl-suggestions").is_some());
+    })
+    .unwrap();
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    let q = devis(cx);
+    assert_eq!(q.lines.len(), 1);
+    assert_eq!(q.lines[0].kind, LineKind::Activity(activite.id.clone()));
+    let prix = q.lines[0].price;
+    for _ in 0..3 {
+        cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(h, |_, w, cx| w.input("3", cx)).unwrap();
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    let q = devis(cx);
+    assert_eq!(q.lines[0].qty, 3000);
+    assert_eq!(q.lines.len(), 2, "une ligne neuve attend la suite");
+    for _ in 0..3 {
+        cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+    }
+    // Entrée sur la ligne vide : la saisie est finie.
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    assert_eq!(devis(cx).lines.len(), 1);
+    // Le déplacement : une personne, trois jours, au prix coûtant.
+    cliquer(h, "bl-dep", cx);
+    cliquer(h, "dep-veille", cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    let q = devis(cx);
+    let d = q.deplacement.clone().unwrap();
+    assert_eq!((d.personnes, d.jours, d.veille), (1, 3, true));
+    assert_eq!(d.lignes.len(), 3);
+    assert!(q.lines.iter().filter(|l| l.provision).count() == 3);
+    // Un accord-cadre, puis le client choisi à nouveau : son prix.
+    cleis.update(cx, |a, _| {
+        let s = a.session().unwrap();
+        reelin_socle::catalogue::changer_accords(s, &activite.id, |v| {
+            v.push(reelin_core::catalogue::PrixAccord {
+                client: Some(b::VersReelin::r(client)),
+                prix: prix - 100,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    });
+    let choisir = |f: Field, k: &str, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            cleis.update(cx, |a, cx| a.bill_choose(f, k.to_owned(), w, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    choisir(Field::QuoteClient(id), &client.to_string(), cx);
+    let q = devis(cx);
+    assert!(q.lines[0].accord || q.lines[1].accord);
+    let total = q.totaux_eur().excl;
+    // Le client passe au Royaume-Uni et en livres : TVA à 0, mention, prix convertis.
+    use reelin_socle::screens::bill_devis::Volet;
+    choisir(Field::Client(client, Volet::Pays), "GB", cx);
+    choisir(Field::Client(client, Volet::Devise), "GBP", cx);
+    cx.update_window(h, |_, w, cx| {
+        cleis.update(cx, |a, cx| {
+            a.bill_commit(&format!("q.{id}.cours"), "0,8".into(), w, cx)
+        })
+    })
+    .unwrap();
+    let q = devis(cx);
+    assert_eq!((q.devise(), q.cours), ("GBP", 8_000));
+    assert!(q.totals().vat_total() == 0 && q.totals().excl < total);
+    assert!((q.totaux_eur().excl - total).abs() < 20);
+    let (nom, pdf) = cleis.update(cx, |a, _| {
+        reelin_socle::screens::bill_docs::pdf_of(a.session().unwrap(), id).unwrap()
+    });
+    assert!(nom.ends_with(".pdf") && !pdf.is_empty());
+    cliquer(h, "bq-devise", cx);
 }

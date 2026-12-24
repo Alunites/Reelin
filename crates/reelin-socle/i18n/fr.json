@@ -1965,5 +1965,9 @@
   "Optional section": "En option",
   "Quote subject": "Objet",
   "The detail": "Le détail",
-  "Catalogue price: change the quantity, a discount or the activity": "Prix du catalogue : changez la quantité, la remise ou l’activité"
+  "Catalogue price: change the quantity, a discount or the activity": "Prix du catalogue : changez la quantité, la remise ou l’activité",
+  "provisional": "provision",
+  "Exchange rate: 1 € = {} {}": "Cours : 1 € = {} {}",
+  "VAT in euros: {}": "TVA en euros : {}",
+  "Provisions are adjusted on receipts if the difference is significant": "Provisions, ajustées sur justificatifs en cas d'écart important"
 }

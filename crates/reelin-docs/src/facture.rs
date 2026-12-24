@@ -41,6 +41,8 @@ pub struct Printed<'a> {
 /// imprimées à la suite.
 pub struct EnTete<'a> {
     pub logo: Option<Picture>,
+    /// Polices de la marque (fichiers TrueType ou OpenType) : le texte, les titres.
+    pub polices: [Option<&'a [u8]>; 2],
     pub mention: &'a str,
     pub couleur: Option<[f32; 3]>,
     /// « Dossier 6010 · Responsable : … » (vide : rien).
@@ -88,16 +90,17 @@ pub struct Labels {
     pub excl_court: String,
 }
 
-/// Ce que le Factur-X emporte : la facture, l'entreprise, et la facture qu'un avoir corrige.
-pub type Jointe<'a> = (&'a Invoice, &'a Settings, Option<&'a Invoice>);
+/// Ce que le Factur-X emporte : la facture, l'entreprise, la facture qu'un avoir corrige, et le
+/// nom de la marque (vide : aucun).
+pub type Jointe<'a> = (&'a Invoice, &'a Settings, Option<&'a Invoice>, &'a str);
 
 /// The PDF, with its Factur-X XML when `attach` gives the invoice.
 pub fn document(p: &Printed, attach: Option<Jointe>) -> Vec<u8> {
     let d = feuille(p);
-    let attachment = attach.map(|(inv, s, corrige)| Attachment {
+    let attachment = attach.map(|(inv, s, corrige, marque)| Attachment {
         name: "factur-x.xml".into(),
         mime: "text/xml".into(),
-        data: reelin_core::facturation::cii_xml(inv, s, corrige).into_bytes(),
+        data: reelin_core::facturation::cii_xml(inv, s, corrige, marque).into_bytes(),
         xmp: xmp(&p.title, p.number),
     });
     d.finish(attachment)
@@ -117,14 +120,31 @@ fn lignes_de(d: &Sheet, texte: &str, largeur: f32) -> Vec<String> {
 
 /// The pages of the document, as the PDF draws them: the preview of the quote editor
 /// (Reelin, 18/12/2026) draws the same operations, so what it shows is the PDF.
-pub fn pages(p: &Printed) -> (Vec<Vec<crate::Op>>, Vec<Picture>) {
-    let l = feuille(p).l;
-    (l.pages, l.images)
+pub fn pages(p: &Printed) -> Pages {
+    let d = feuille(p);
+    let polices = d.traits();
+    Pages {
+        pages: d.l.pages,
+        images: d.l.images,
+        polices,
+    }
+}
+
+/// Les pages d'un document, les images qu'elles dessinent, les polices de la marque (texte,
+/// titres).
+#[derive(Default)]
+pub struct Pages {
+    pub pages: Vec<Vec<Op>>,
+    pub images: Vec<Picture>,
+    pub polices: [Option<crate::Trait>; 2],
 }
 
 /// The document laid out on its sheet.
-fn feuille(p: &Printed) -> Sheet {
+fn feuille<'a>(p: &Printed<'a>) -> Sheet<'a> {
     let mut d = Sheet::new();
+    if let Some(e) = &p.en_tete {
+        d.polices(e.polices[0], e.polices[1]);
+    }
     let ink = 0.1;
     let muted = 0.42;
     let c = p.company;
@@ -770,7 +790,7 @@ mod tests {
             objet: "",
             introduction: "",
         };
-        let pdf = document(&p, Some((&inv, &s, None)));
+        let pdf = document(&p, Some((&inv, &s, None, "")));
         if let Ok(out) = std::env::var("CLEIS_BILL_OUT") {
             std::fs::write(out, &pdf).unwrap();
         }
@@ -873,6 +893,7 @@ mod tests {
             unit: &unit,
             pct: &pct,
             en_tete: Some(EnTete {
+                polices: [None, None],
                 logo: Some(logo),
                 mention: "Marque by Example Studio",
                 couleur: Some([0.95, 0.67, 0.33]),
@@ -890,7 +911,7 @@ mod tests {
             objet: "",
             introduction: "",
         };
-        let (pages, images) = pages(&p);
+        let Pages { pages, images, .. } = pages(&p);
         assert_eq!(pages.len(), 2, "le devis, puis les CGV");
         assert_eq!(images.len(), 1);
         // Le pied de page est sur chaque page.

@@ -87,6 +87,7 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     fiches(&mut a, &bi.emissions);
     fiches(&mut a, &bi.orders);
     fiches(&mut a, &bi.modeles);
+    fiches(&mut a, &bi.conditions);
     fiches(&mut a, &bi.envois);
     fiches(&mut a, &bi.recues);
     for p in b::projects(s) {

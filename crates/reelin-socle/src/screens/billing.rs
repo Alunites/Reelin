@@ -186,6 +186,12 @@ pub enum Field {
     LineUnit(DocId, usize),
     /// Reelin : l'option d'une ligne d'activité (L-09).
     LineOption(DocId, usize),
+    /// Reelin : les conditions d'un client, la devise et la langue d'un devis (D-64), le client
+    /// d'un accord-cadre de l'activité ouverte (D-69).
+    Client(ContactId, super::bill_devis::Volet),
+    DevisDevise(DocId),
+    DevisLangue(DocId),
+    AccordClient(usize),
     InvoiceState(DocId),
     ProjectLead(PageId),
     NewInvoice(PageId),
@@ -234,6 +240,10 @@ pub enum Dialog {
     /// Reelin : le motif d'un statut électronique, d'un refus.
     StatutElectronique(DocId, reelin_core::electronique::Statut),
     RefusRecue(DocId),
+    /// Reelin : le déplacement guidé d'un devis (D-67).
+    Deplacement(DocId),
+    /// Reelin : le descriptif d'une ligne, sur plusieurs lignes.
+    Descriptif(DocId, usize),
 }
 
 /// A box typed in: its text, and the value it was last filled with.
@@ -284,6 +294,8 @@ impl Boxes {
 #[derive(Clone, Debug, Default)]
 pub struct Habillage {
     pub logo: Option<reelin_docs::Picture>,
+    /// Polices de la marque : le texte, les titres.
+    pub polices: [Option<std::sync::Arc<[u8]>>; 2],
     pub mention: String,
     pub couleur: Option<[f32; 3]>,
     pub pied: String,
@@ -365,6 +377,10 @@ pub struct BillingUi {
     /// Projects' filter: only the late ones, those with an overrun.
     pub only_over: bool,
     pub sending: bool,
+    /// Reelin : la ligne tapée et sa suggestion (D-52) ; le déplacement en cours de réglage.
+    pub saisie: Option<super::bill_devis::Saisie>,
+    pub deplacement: Option<reelin_core::deplacement::Deplacement>,
+    pub zone: Option<gpui_kit::Entity<gpui_kit::component::input::TextareaState>>,
     /// The last PDF made in the tests and the demo (no file chooser there).
     pub last_pdf: Option<(String, Vec<u8>)>,
 }
@@ -428,9 +444,20 @@ pub fn date_box(
     t: &Tokens,
     cx: &mut Context<SocleApp>,
 ) -> AnyElement {
+    date_ou_vide(s, key, Some(jour), t, cx)
+}
+
+/// La même, qui peut rester vide.
+pub fn date_ou_vide(
+    s: &Session,
+    key: impl Into<String>,
+    jour: Option<i64>,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> AnyElement {
     use super::calendar;
     let key = key.into();
-    let value = jour_fr(jour);
+    let value = jour.map(jour_fr).unwrap_or_default();
     let Some(st) = s.billing.ui.boxes.get(&key, &value, "DD/MM/YYYY") else {
         return field_box(s, key, &value, "DD/MM/YYYY", t, false);
     };
@@ -505,6 +532,7 @@ pub fn bare_box(
 impl SocleApp {
     /// Makes the boxes the last render asked for, and fills those whose record changed.
     pub fn ensure_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bill_zone(window, cx);
         let Some(s) = self.session() else { return };
         let want = std::mem::take(&mut *s.billing.ui.boxes.want.borrow_mut());
         if want.is_empty() {
@@ -542,11 +570,33 @@ impl SocleApp {
                         }
                         InputEvent::PressEnter { .. } | InputEvent::Blur => {
                             let v = st.read(cx).value().to_string();
+                            if let Some(s) = this.session()
+                                && s.billing.ui.saisie.as_ref().is_some_and(|x| x.cle == k)
+                            {
+                                s.billing.ui.saisie = None;
+                            }
                             this.bill_commit(&k, v, window, cx);
+                        }
+                        // D-52 : la description d'une ligne propose ce qui se vend déjà.
+                        InputEvent::Change
+                            if k.ends_with(".desc")
+                                && st.read(cx).focus_handle(cx).is_focused(window) =>
+                        {
+                            if let Some(s) = this.session() {
+                                s.billing.ui.saisie = Some(super::bill_devis::Saisie {
+                                    cle: k.clone(),
+                                    choix: 0,
+                                });
+                            }
+                            cx.notify();
                         }
                         InputEvent::Change
                             // Searches and the line picker follow the typing.
-                            if (k.starts_with("s.") || k.starts_with("add.") || a_valider(&k)) => {
+                            if (k.starts_with("s.")
+                                || k.starts_with("add.")
+                                || k.starts_with("dlg.dep.")
+                                || a_valider(&k)) =>
+                            {
                                 cx.notify();
                             }
                         _ => {}
@@ -766,6 +816,9 @@ impl SocleApp {
             ["cato", id, i, f] => {
                 crate::catalogue::commit_option(s, id, i.parse().unwrap_or(usize::MAX), f, &v)
             }
+            ["cata", id, i, f] => {
+                crate::catalogue::commit_accord(s, id, i.parse().unwrap_or(usize::MAX), f, &v)
+            }
             ["coutj"] => crate::couts::commit(s, &v),
             ["marge", d] => crate::catalogue::commit_marge(s, d, &v),
             _ => Ok(()),
@@ -793,6 +846,7 @@ pub fn a_valider(k: &str) -> bool {
     ["cat.", "catf.", "catd.", "cato.", "coutj", "marge."]
         .iter()
         .any(|p| k.starts_with(p))
+        || (k.starts_with("cata.") && k.ends_with(".prix"))
 }
 
 fn doc(id: &str) -> Option<DocId> {
@@ -926,6 +980,12 @@ fn commit_quote(
             }
             "payment" => q.payment = v.trim().to_owned(),
             "po" => q.client.purchase_order = v.trim().to_owned(),
+            "cours" => {
+                let c = reelin_core::devises::lire_cours(v)
+                    .ok_or_else(|| "Un cours s'écrit 1,0412".to_owned())?;
+                let d = q.devise().to_owned();
+                q.changer_devise(&d, c);
+            }
             "objet" => q.objet = v.trim().to_owned(),
             "introduction" => q.introduction = v.trim().to_owned(),
             "remise" => {
@@ -1016,6 +1076,9 @@ fn commit_contact(s: &mut Session, id: &str, f: &str, v: &str) -> Result<(), Str
     let Some(c) = s.contacts.iter().find(|c| c.id == cid) else {
         return Ok(());
     };
+    if f == "mention_tva" {
+        return super::bill_devis::commit_mention(s, cid, v);
+    }
     let mut bl = c.billing.clone().unwrap_or_default();
     let v = v.trim().to_owned();
     match f {
@@ -1515,11 +1578,21 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
                 .map(|c| (c.to_string(), crate::i18n::tr_owned(c), None, *c == cur))
                 .collect()
         }
-        Field::PurchaseSupplier(_) | Field::QuoteClient(_) | Field::InvoiceClient(_) => {
+        Field::Client(..) | Field::DevisDevise(_) | Field::DevisLangue(_) => {
+            super::bill_devis::options(s, f)
+        }
+        Field::PurchaseSupplier(_)
+        | Field::QuoteClient(_)
+        | Field::InvoiceClient(_)
+        | Field::AccordClient(_) => {
             let cur = match f {
                 Field::PurchaseSupplier(id) => b::purchase(s, id).and_then(|p| p.supplier),
                 Field::QuoteClient(id) => b::quote(s, id).and_then(|q| q.client.contact),
                 Field::InvoiceClient(id) => b::invoice(s, id).and_then(|q| q.client.contact),
+                Field::AccordClient(i) => s.billing.ui.cat_fiche.as_ref().and_then(|a| {
+                    let c = crate::catalogue::catalogue(s);
+                    c.fiche(a)?.accords.get(i)?.client
+                }),
                 _ => None,
             };
             let mut ids = if matches!(f, Field::PurchaseSupplier(_)) {
@@ -1782,23 +1855,13 @@ impl SocleApp {
                         .find(|p| Some(p.page) == q.project.c())
                         .and_then(|p| p.client)
                 {
-                    q.client = b::party_of(s, Some(c));
+                    super::bill_devis::poser_client(s, &mut q, Some(c));
                 }
                 let w = crate::trf!("Quote {}", q.number);
                 b::save(s, q, &w)
             }),
             Field::QuoteClient(id) => b::quote(s, id).cloned().map_or(Ok(()), |mut q| {
-                let keep = (
-                    q.client.person.clone(),
-                    q.client.person_email.clone(),
-                    q.client.purchase_order.clone(),
-                );
-                q.client = b::party_of(s, contact(&k));
-                (
-                    q.client.person,
-                    q.client.person_email,
-                    q.client.purchase_order,
-                ) = keep;
+                super::bill_devis::poser_client(s, &mut q, contact(&k));
                 let w = crate::trf!("Quote {}", q.number);
                 b::save(s, q, &w)
             }),
@@ -1806,7 +1869,14 @@ impl SocleApp {
                 if q.issued() {
                     return Err(tr("An issued invoice is corrected by a credit note").to_owned());
                 }
+                let avant = q.client.regime;
                 q.client = b::party_of(s, contact(&k));
+                reelin_core::devises::suivre_regime(
+                    &mut q.lines,
+                    avant,
+                    &q.client,
+                    b::settings(s).charged_rate(),
+                );
                 let w = crate::trf!("Invoice {}", q.number);
                 b::save(s, q, &w)
             }),
@@ -1832,6 +1902,21 @@ impl SocleApp {
                 }
             }
             Field::LineOption(id, i) => super::bill_docs::choisir_option(s, id, i, &k),
+            Field::Client(..) | Field::DevisDevise(_) | Field::DevisLangue(_) => {
+                super::bill_devis::choisir(s, f, &k)
+            }
+            Field::AccordClient(i) => match s.billing.ui.cat_fiche.clone() {
+                Some(a) => {
+                    let c = contact(&k);
+                    let nom = b::contact_name(s, c);
+                    crate::catalogue::changer_accords(s, &a, |v| {
+                        if let Some(x) = v.get_mut(i) {
+                            (x.client, x.nom) = (c.r(), nom);
+                        }
+                    })
+                }
+                None => Ok(()),
+            },
             Field::ProjectLead(pg) => {
                 let sp = b::space(s).unwrap_or_default();
                 let mut pb = b::project_bill(s, pg).cloned().unwrap_or(ProjectBill {
@@ -2881,12 +2966,12 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
             let inv: i64 = all_inv
                 .iter()
                 .filter(|i| avoirs.compte(i) && i.client.contact == Some(id.r()))
-                .map(|i| i.totals().excl)
+                .map(|i| i.totaux_eur().excl)
                 .sum();
             let due: i64 = all_inv
                 .iter()
                 .filter(|i| i.client.contact == Some(id.r()))
-                .map(|i| avoirs.reste(i))
+                .map(|i| i.eur(avoirs.reste(i)))
                 .sum();
             row = row
                 .child(cell(cols[2], np.to_string()))
@@ -2984,10 +3069,10 @@ fn people(s: &Session, clients: bool, t: &Tokens, cx: &mut Context<SocleApp>) ->
 
 pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<AnyElement> {
     let d = s.billing.ui.dialog?;
-    let cur = b::settings(s).currency;
     let (title, body, ok, ok_id, danger): (String, Div, &str, &'static str, bool) = match d {
         Dialog::Payment(id) => {
             let inv = b::invoice(s, id)?;
+            let cur = super::bill_devis::devise_de(s, id);
             let left = (inv.totals().incl - inv.paid()).max(0);
             (
                 crate::trf!("Payment of {}", inv.number),
@@ -3123,6 +3208,24 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             true,
         ),
+        Dialog::Descriptif(id, i) => (
+            "Descriptif".to_owned(),
+            super::bill_devis::corps_descriptif(s, id, i, t)?,
+            "Save",
+            "bill-dlg-ok",
+            false,
+        ),
+        Dialog::Deplacement(id) => (
+            "Déplacement".to_owned(),
+            super::bill_devis::corps_deplacement(s, t, cx),
+            if b::quote(s, id)?.deplacement.is_some() {
+                "Mettre à jour"
+            } else {
+                "Ajouter au devis"
+            },
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Bank => {
             let st = b::settings(s);
             (
@@ -3256,6 +3359,8 @@ impl SocleApp {
                 }
                 return;
             }
+            Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
+            Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),
             Dialog::Delete(id) => super::bill_docs::delete_doc(s, id),
             Dialog::Bank => {
                 let iban = text("dlg.iban", s, cx).trim().to_uppercase();
@@ -3458,6 +3563,20 @@ pub fn ctx_menu(
                 .or_else(|| b::invoice(s, id).and_then(|f| f.lines.get(i).cloned()));
             if let Some(l) = ligne {
                 r.sep();
+                if l.kind != LineKind::Note {
+                    r.row(act(
+                        item(
+                            "cx-bl-zone",
+                            t,
+                            "text",
+                            "Descriptif sur plusieurs lignes…",
+                            None,
+                            false,
+                        ),
+                        cx,
+                        move |this, _, cx| this.bill_dialog(Some(Dialog::Descriptif(id, i)), cx),
+                    ));
+                }
                 if l.texte.is_empty() {
                     r.row(act(
                         item(
@@ -3500,6 +3619,24 @@ pub fn ctx_menu(
                             cx,
                             move |this, _, cx| {
                                 this.bill_line_set(id, i, |l| l.offert = !l.offert, cx)
+                            },
+                        ));
+                        r.row(act(
+                            item(
+                                "cx-bl-provision",
+                                t,
+                                "euro",
+                                if l.provision {
+                                    "N'est plus une provision"
+                                } else {
+                                    "Noter comme provision"
+                                },
+                                None,
+                                false,
+                            ),
+                            cx,
+                            move |this, _, cx| {
+                                this.bill_line_set(id, i, |l| l.provision = !l.provision, cx)
                             },
                         ));
                     }

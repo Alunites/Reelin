@@ -195,7 +195,7 @@ impl Plateforme for Simulee {
                     objet: "",
                     introduction: "",
                 }
-                .pdf(Some((inv, st, None)));
+                .pdf(Some((inv, st, None, "")));
                 Arrivee {
                     flux: flux.clone(),
                     nom: format!("{}.pdf", inv.number),

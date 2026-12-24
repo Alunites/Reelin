@@ -102,7 +102,7 @@ pub fn calculer<'a>(
         if !signe && q.status != QuoteStatus::Refused {
             continue;
         }
-        let ht = q.totals().excl;
+        let ht = q.totaux_eur().excl;
         p.decides += 1;
         p.decides_ht += ht;
         if signe {

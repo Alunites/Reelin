@@ -192,9 +192,11 @@ Fait le 24/12 (go du propriétaire pour toute la liste, codé sans maquette) :
 - **Prospection** : cartes glissées d'une colonne à l'autre, plusieurs pistes modifiées d'un coup, Ctrl+Z (`reelin_core::annulation`), « Aller à… » (Ctrl+K, `screens/palette.rs`), bloc Prospection du Pilotage (`reelin_core::parcours`, jamais par personne).
 - **RGPD** : export et effacement d'une personne, liste « À effacer (3 ans) » (`reelin_core::rgpd`).
 - **Dates** : un contact de Cleis est daté en secondes, une fiche `r.…` en millisecondes (`contacts::en_s`, `en_ms`).
+- **Devis** (`screens/bill_devis.rs`) : conditions du client (`reelin_core::devises`, sorte `r.terms` : pays, régime de TVA, devise, langue) que le devis suit ; cours tapé à la main, sommes en euros par `totaux_eur` ; accords-cadres (`Fiche.accords`, `suivre_accords`) ; déplacement guidé (`reelin_core::deplacement`) et lignes « provision » ; suggestions pendant la saisie (`catalogue::suggerer`) ; descriptif sur plusieurs lignes. Toute ligne neuve passe par `bill_devis::habiller`.
+- **Polices des marques** dans le PDF et l'aperçu (`reelin_docs::Font::de_marque`, `Trait`), nom de la marque dans le Factur-X (BT-28).
 
 Suite :
-1. À coder : accords-cadres (D-69), déplacement guidé, devise et régime de TVA, notes de frais, saisie au clavier avec suggestions dans le devis, langue du devis (prend `nom_en`, `texte_en`), rapprochement bancaire.
+1. À coder : notes de frais, rapprochement bancaire.
 2. Serveur : espace des coûts, robot.
 3. Rôles et droits (D-28) : actions par rôle, données par espace.
 4. Coûts et exports comptables : à revoir avec la comptabilité (L-14) ; tout y est réglable.

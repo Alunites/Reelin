@@ -1663,6 +1663,162 @@ fn options_prix(
     Some(d)
 }
 
+/// Les accords-cadres (D-69) : le prix convenu avec un client, entre deux dates.
+fn accords(
+    s: &Session,
+    a: &Activity,
+    f: &crate::catalogue::Fiche,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Option<Div> {
+    let cur = b::settings(s).currency;
+    let admin = b::is_admin(s);
+    // Une activité à options n'a pas un prix, mais un par option.
+    if !f.options.is_empty() || (!admin && f.accords.is_empty()) {
+        return None;
+    }
+    let jour = super::commun::today();
+    let mut d = bloc_fiche(
+        t,
+        "cat-accords",
+        "Accords-cadres",
+        "Le devis d'un de ces clients prend ce prix de lui-même, entre ces dates",
+    );
+    for (i, x) in f.accords.iter().enumerate() {
+        let etat = x.etat(jour);
+        let nom = if x.client.is_none() {
+            "Choisir un client".to_owned()
+        } else {
+            x.nom.clone()
+        };
+        let cle = |c: &str| format!("cata.{}.{i}.{c}", a.id);
+        let marge = f.cout.and_then(|c| k::marge(Some(x.prix), Some(c)));
+        let bas = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(TEXT_XS)
+            .child(
+                div()
+                    .text_color(if etat == "En cours" {
+                        t.success_text
+                    } else {
+                        t.text_faint
+                    })
+                    .child(etat),
+            )
+            .children(marge.map(|m| {
+                div()
+                    .text_color(if m < 0 { t.danger_text } else { t.text_muted })
+                    .child(format!("marge {m} %"))
+            }));
+        if !admin {
+            d = d.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(nom)
+                    .child(b::exact(x.prix, &cur)),
+            );
+            d = d.child(bas);
+            continue;
+        }
+        let id = a.id.clone();
+        d = d.child(
+            div()
+                .p(px(8.))
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(t.line)
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().flex_1().min_w_0().child(select(
+                            format!("cat-acc-client-{i}"),
+                            s,
+                            t,
+                            nom,
+                            Field::AccordClient(i),
+                            cx,
+                        )))
+                        .child(div().w(px(90.)).flex_none().child(a_valider_case(
+                            s,
+                            cle("prix"),
+                            field_box(s, cle("prix"), &b::exact(x.prix, &cur), "Prix", t, true),
+                            t,
+                            cx,
+                        )))
+                        .child(
+                            icon_button(SharedString::from(format!("cat-acc-x-{i}")), t, "x", true)
+                                .tooltip(tip("Retirer cet accord ; les devis gardent leur prix"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = id.clone();
+                                    this.billing_do(cx, |s| {
+                                        k::changer_accords(s, &id, |v| {
+                                            if i < v.len() {
+                                                v.remove(i);
+                                            }
+                                        })
+                                    })
+                                }))
+                                .test_support(),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().flex_1().min_w_0().child(date_ou_vide(
+                            s,
+                            cle("du"),
+                            x.du,
+                            t,
+                            cx,
+                        )))
+                        .child(div().text_color(t.text_faint).child("→"))
+                        .child(div().flex_1().min_w_0().child(date_ou_vide(
+                            s,
+                            cle("au"),
+                            x.au,
+                            t,
+                            cx,
+                        ))),
+                )
+                .child(bas),
+        );
+    }
+    if admin {
+        let (id, prix) = (a.id.clone(), a.price());
+        d = d.child(
+            div().flex().child(
+                button("cat-acc-plus", t, BtnKind::Ghost, true)
+                    .child(icon("plus", 14., t.text_muted))
+                    .child("Accord-cadre")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.billing_do(cx, |s| {
+                            k::changer_accords(s, &id, |v| {
+                                v.push(k::PrixAccord {
+                                    prix,
+                                    du: Some(jour),
+                                    ..Default::default()
+                                })
+                            })
+                        })
+                    }))
+                    .test_support(),
+            ),
+        );
+    }
+    Some(d)
+}
+
 /// La fiche de l'activité ouverte.
 fn panneau(
     s: &Session,
@@ -1796,6 +1952,30 @@ fn panneau(
     );
     let encadre = prix_encadre(s, a, &f, t, cx);
     let options = options_prix(s, a, &f, t, cx);
+    let accords = accords(s, a, &f, t, cx);
+    let provision = {
+        let id = a.id.clone();
+        div()
+            .id("cat-provision")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(tick_box(t, f.provision))
+            .child("Provision, ajustée sur justificatifs")
+            .when(admin, |d| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.billing_do(cx, |s| {
+                            let mut c = k::catalogue(s);
+                            let f = c.fiche_mut(&id);
+                            f.provision = !f.provision;
+                            k::enregistrer(s, c, "Activité")
+                        })
+                    }))
+            })
+            .test_support()
+    };
     let unites = [
         (Unit::Day, "Au jour"),
         (Unit::Hour, "À l'heure"),
@@ -2113,6 +2293,8 @@ fn panneau(
         .children(sous_le_cout)
         .children(encadre)
         .children(options)
+        .children(accords)
+        .child(provision)
         .child(ch_texte)
         .child(
             div()

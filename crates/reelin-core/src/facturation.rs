@@ -13,6 +13,7 @@
 
 use crate::catalogue::Catalogue;
 use crate::couts::CoutInterne;
+use crate::devises::RegimeTva;
 use crate::ids::{ContactId, EventId, MemberId, PageId, SpaceId, TaskId, Timestamp};
 use crate::marges::{Accord, Estimation};
 use serde::{Deserialize, Serialize};
@@ -424,6 +425,12 @@ pub struct Line {
     /// Section : pas de sous-total.
     #[serde(skip_serializing_if = "non")]
     pub sans_sous_total: bool,
+    /// D-69 : le prix vient de l'accord-cadre du client.
+    #[serde(skip_serializing_if = "non")]
+    pub accord: bool,
+    /// D-67 : une provision, ajustée sur justificatifs.
+    #[serde(skip_serializing_if = "non")]
+    pub provision: bool,
 }
 
 fn non(b: &bool) -> bool {
@@ -581,7 +588,7 @@ pub fn pct_fr(bp: u32) -> String {
 }
 
 /// `n / d` arrondi au plus proche (moitiés vers le haut en valeur absolue).
-fn arrondi(n: i128, d: i128) -> i64 {
+pub(crate) fn arrondi(n: i128, d: i128) -> i64 {
     let q = (n.abs() + d / 2) / d;
     (if n < 0 { -q } else { q }) as i64
 }
@@ -750,6 +757,21 @@ pub struct Party {
     pub person: String,
     pub person_email: String,
     pub purchase_order: String,
+    /// D-64 : le pays (deux lettres ; vide : France), la TVA et sa mention.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub pays: String,
+    #[serde(skip_serializing_if = "tva_francaise")]
+    pub regime: RegimeTva,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mention_tva: String,
+}
+
+fn tva_francaise(r: &RegimeTva) -> bool {
+    *r == RegimeTva::France
+}
+
+fn nul(n: &i64) -> bool {
+    *n == 0
 }
 
 impl Party {
@@ -831,6 +853,17 @@ pub struct Quote {
     /// Reelin (O6) : pourquoi le client l'a refusé.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub motif: String,
+    /// Reelin (D-64) : la devise (vide : l'euro), son cours en dix-millièmes, et la langue du
+    /// document (vide : celle de l'entreprise).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub devise: String,
+    #[serde(skip_serializing_if = "nul")]
+    pub cours: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub langue: String,
+    /// Reelin (D-67) : le déplacement guidé dont viennent des lignes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deplacement: Option<crate::deplacement::Deplacement>,
     /// The invoices made from it.
     pub invoices: Vec<DocId>,
     pub created: Timestamp,
@@ -958,6 +991,13 @@ pub struct Invoice {
     /// L'habillage ou les mentions peuvent changer ensuite, pas la facture déjà émise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf: Option<(String, String)>,
+    /// Reelin (D-64) : comme le devis.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub devise: String,
+    #[serde(skip_serializing_if = "nul")]
+    pub cours: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub langue: String,
     pub created: Timestamp,
     pub updated: Timestamp,
 }
@@ -1304,11 +1344,11 @@ pub fn figures(i: &Inputs) -> Figures {
     if let Some(q) = quote {
         f.quote = Some(q.id);
         f.quote_status = Some(q.status);
-        f.quoted = q.totals().excl;
+        f.quoted = q.totaux_eur().excl;
     }
     let avoirs = Avoirs::de(i.invoices.iter().copied());
     for inv in i.invoices.iter().filter(|v| avoirs.compte(v)) {
-        let t = inv.totals();
+        let t = inv.totaux_eur();
         f.invoiced += t.excl;
         if inv.state() == InvoiceState::Cashed {
             f.cashed += t.excl;
@@ -1328,7 +1368,7 @@ pub fn figures(i: &Inputs) -> Figures {
     if let Some(q) = quote {
         for ql in &q.lines {
             if let LineKind::Activity(a) = &ql.kind {
-                lines.entry(Some(a.clone())).or_default().sale += ql.amount();
+                lines.entry(Some(a.clone())).or_default().sale += q.eur(ql.amount());
             }
         }
         let mut total = 0;
@@ -1556,7 +1596,8 @@ pub fn checks(inv: &Invoice, s: &Settings, in_sequence: bool) -> Vec<Check> {
         Check {
             label: "Client SIREN",
             value: inv.client.siren.clone(),
-            ok: digits(&inv.client.siren) == 9
+            ok: !inv.client.pays.is_empty()
+                || digits(&inv.client.siren) == 9
                 || inv.client.siren.trim().is_empty()
                     && inv.client.vat_number.trim().is_empty()
                     && inv.client.legal_name.trim().is_empty(),
@@ -1603,7 +1644,9 @@ pub fn checks(inv: &Invoice, s: &Settings, in_sequence: bool) -> Vec<Check> {
         },
     ];
     // A company client needs its SIREN; a private person (no legal name, no VAT number) not.
-    if !inv.client.legal_name.trim().is_empty() || !inv.client.vat_number.trim().is_empty() {
+    if inv.client.pays.is_empty()
+        && (!inv.client.legal_name.trim().is_empty() || !inv.client.vat_number.trim().is_empty())
+    {
         out[1].ok = digits(&inv.client.siren) == 9;
     }
     out
@@ -1677,8 +1720,40 @@ pub fn business_process(inv: &Invoice) -> String {
 /// The invoice as UN/CEFACT Cross Industry Invoice XML, EN 16931 profile (Factur-X 1.0): the XML
 /// a Factur-X PDF carries as `factur-x.xml`. `corrige` : la facture que l'avoir corrige, citée
 /// par son numéro. Un avoir (381, 503) s'écrit en montants positifs : son type dit le sens.
-pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String {
+pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>, marque: &str) -> String {
     let t = inv.totals();
+    // D-64 : la TVA suit le client, la devise est celle de la facture.
+    let regime = inv.client.regime;
+    let devise = if inv.etrangere() {
+        inv.devise()
+    } else {
+        &s.currency
+    };
+    let tva_en_euros = inv.etrangere() && t.vat_total() != 0;
+    let categorie = |taux: u32| match taux {
+        0 if s.regime == Regime::Franchise => "E",
+        0 => regime.categorie(inv.operation),
+        _ => "S",
+    };
+    let hors_champ = s.regime != Regime::Franchise
+        && regime.categorie(inv.operation) == "O"
+        && t.vat_total() == 0;
+    let exoneration = if s.regime == Regime::Franchise {
+        "TVA non applicable, art. 293 B du CGI".to_owned()
+    } else {
+        regime.mention(inv.operation, &inv.client.mention_tva)
+    };
+    // BR-O-05 : hors du champ, pas de taux du tout.
+    let pourcent = |cat: &str, taux: u32| {
+        if cat == "O" {
+            String::new()
+        } else {
+            format!(
+                "<ram:RateApplicablePercent>{}</ram:RateApplicablePercent>",
+                rate(taux)
+            )
+        }
+    };
     let sens = if inv.is_credit() { -1 } else { 1 };
     let type_code = type_code(inv, corrige);
     let process = business_process(inv);
@@ -1700,8 +1775,7 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
         (!s.penalties.is_empty())
             .then(|| (format!("Pénalités de retard : {}", s.penalties), "PMD")),
         (!s.escompte.is_empty()).then(|| (s.escompte.clone(), "AAB")),
-        (s.regime == Regime::Franchise)
-            .then(|| ("TVA non applicable, art. 293 B du CGI".to_owned(), "")),
+        (!exoneration.is_empty()).then(|| (exoneration.clone(), "")),
         inv.vat_on_debits.then(|| {
             (
                 "Option pour le paiement de la TVA d'après les débits".to_owned(),
@@ -1740,17 +1814,9 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
             p if p < 0 => (-p, -l.qty),
             p => (p, l.qty),
         };
-        let cat = if l.vat == 0 {
-            if s.regime == Regime::Franchise {
-                "E"
-            } else {
-                "Z"
-            }
-        } else {
-            "S"
-        };
+        let cat = categorie(l.vat);
         x.push_str(&format!(
-            "<ram:IncludedSupplyChainTradeLineItem><ram:AssociatedDocumentLineDocument><ram:LineID>{n}</ram:LineID></ram:AssociatedDocumentLineDocument><ram:SpecifiedTradeProduct><ram:Name>{}</ram:Name></ram:SpecifiedTradeProduct><ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement><ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"{}\">{}{}.{:03}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery><ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>{cat}</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax><ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>\n",
+            "<ram:IncludedSupplyChainTradeLineItem><ram:AssociatedDocumentLineDocument><ram:LineID>{n}</ram:LineID></ram:AssociatedDocumentLineDocument><ram:SpecifiedTradeProduct><ram:Name>{}</ram:Name></ram:SpecifiedTradeProduct><ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement><ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"{}\">{}{}.{:03}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery><ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>{cat}</ram:CategoryCode>{}</ram:ApplicableTradeTax><ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>\n",
             xml_escape(if l.description.is_empty() { "-" } else { &l.description }),
             prix_unitaire(net_price),
             match l.unit {
@@ -1761,24 +1827,44 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
             if qty < 0 { "-" } else { "" },
             qty.abs() / 1000,
             qty.abs() % 1000,
-            rate(l.vat),
+            pourcent(cat, l.vat),
             amount(l.amount() * sens)
         ));
     }
-    let party = |role: &str, name: &str, siren: &str, vat: &str, address: &str, email: &str| {
+    let party = |role: &str,
+                 name: &str,
+                 siren: &str,
+                 vat: &str,
+                 address: &str,
+                 email: &str,
+                 pays: &str,
+                 marque: &str| {
+        let etranger = !pays.is_empty();
+        let siren = if etranger { "" } else { siren };
         let mut p = format!("<ram:{role}><ram:Name>{}</ram:Name>", xml_escape(name));
         let siren: String = siren.chars().filter(char::is_ascii_digit).collect();
-        if !siren.is_empty() {
-            p.push_str(&format!(
-                "<ram:SpecifiedLegalOrganization><ram:ID schemeID=\"0002\">{siren}</ram:ID></ram:SpecifiedLegalOrganization>"
-            ));
+        // BT-28 : le nom commercial, sous le numéro de la société.
+        let marque = marque.trim();
+        if !siren.is_empty() || !marque.is_empty() {
+            p.push_str("<ram:SpecifiedLegalOrganization>");
+            if !siren.is_empty() {
+                p.push_str(&format!("<ram:ID schemeID=\"0002\">{siren}</ram:ID>"));
+            }
+            if !marque.is_empty() {
+                p.push_str(&format!(
+                    "<ram:TradingBusinessName>{}</ram:TradingBusinessName>",
+                    xml_escape(marque)
+                ));
+            }
+            p.push_str("</ram:SpecifiedLegalOrganization>");
         }
         let (line, post, city) = split_address(address);
         p.push_str(&format!(
-            "<ram:PostalTradeAddress><ram:PostcodeCode>{}</ram:PostcodeCode><ram:LineOne>{}</ram:LineOne><ram:CityName>{}</ram:CityName><ram:CountryID>FR</ram:CountryID></ram:PostalTradeAddress>",
+            "<ram:PostalTradeAddress><ram:PostcodeCode>{}</ram:PostcodeCode><ram:LineOne>{}</ram:LineOne><ram:CityName>{}</ram:CityName><ram:CountryID>{}</ram:CountryID></ram:PostalTradeAddress>",
             xml_escape(&post),
             xml_escape(&line),
-            xml_escape(&city)
+            xml_escape(&city),
+            pays_iso(pays)
         ));
         // L'adresse de facturation électronique d'une entreprise française est son SIREN (0225) ;
         // sans lui, l'e-mail.
@@ -1793,7 +1879,12 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
                 xml_escape(a)
             ));
         }
-        let vat: String = vat.chars().filter(|c| !c.is_whitespace()).collect();
+        // BR-O-02 : une facture hors du champ de la TVA ne porte aucun numéro de TVA.
+        let vat: String = if hors_champ {
+            String::new()
+        } else {
+            vat.chars().filter(|c| !c.is_whitespace()).collect()
+        };
         if !vat.is_empty() {
             p.push_str(&format!(
                 "<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"VA\">{}</ram:ID></ram:SpecifiedTaxRegistration>",
@@ -1811,6 +1902,8 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
         &s.vat_number,
         &s.address,
         "",
+        "",
+        marque,
     ));
     x.push_str(&party(
         "BuyerTradeParty",
@@ -1823,6 +1916,8 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
         &inv.client.vat_number,
         &inv.client.address,
         &inv.client.email,
+        &inv.client.pays,
+        "",
     ));
     if !inv.client.purchase_order.is_empty() {
         x.push_str(&format!(
@@ -1834,17 +1929,23 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
     if inv.operation != Operation::Services && !inv.client.delivery.trim().is_empty() {
         let (line, post, city) = split_address(&inv.client.delivery);
         x.push_str(&format!(
-            "<ram:ApplicableHeaderTradeDelivery><ram:ShipToTradeParty><ram:PostalTradeAddress><ram:PostcodeCode>{}</ram:PostcodeCode><ram:LineOne>{}</ram:LineOne><ram:CityName>{}</ram:CityName><ram:CountryID>FR</ram:CountryID></ram:PostalTradeAddress></ram:ShipToTradeParty></ram:ApplicableHeaderTradeDelivery>\n",
+            "<ram:ApplicableHeaderTradeDelivery><ram:ShipToTradeParty><ram:PostalTradeAddress><ram:PostcodeCode>{}</ram:PostcodeCode><ram:LineOne>{}</ram:LineOne><ram:CityName>{}</ram:CityName><ram:CountryID>{}</ram:CountryID></ram:PostalTradeAddress></ram:ShipToTradeParty></ram:ApplicableHeaderTradeDelivery>\n",
             xml_escape(&post),
             xml_escape(&line),
-            xml_escape(&city)
+            xml_escape(&city),
+            pays_iso(&inv.client.pays)
         ));
     } else {
         x.push_str("<ram:ApplicableHeaderTradeDelivery/>\n");
     }
     x.push_str(&format!(
-        "<ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>{}</ram:InvoiceCurrencyCode>",
-        xml_escape(&s.currency)
+        "<ram:ApplicableHeaderTradeSettlement>{}<ram:InvoiceCurrencyCode>{}</ram:InvoiceCurrencyCode>",
+        if tva_en_euros {
+            "<ram:TaxCurrencyCode>EUR</ram:TaxCurrencyCode>"
+        } else {
+            ""
+        },
+        xml_escape(devise)
     ));
     if !s.iban.trim().is_empty() {
         x.push_str(&format!(
@@ -1853,22 +1954,17 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
         ));
     }
     for (r, base, vat) in &t.vat {
-        let cat = if *r == 0 {
-            if s.regime == Regime::Franchise {
-                "E"
-            } else {
-                "Z"
-            }
-        } else {
-            "S"
-        };
+        let cat = categorie(*r);
         x.push_str(&format!(
-            "<ram:ApplicableTradeTax><ram:CalculatedAmount>{}</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode>{}<ram:BasisAmount>{}</ram:BasisAmount><ram:CategoryCode>{cat}</ram:CategoryCode>{}<ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax>",
+            "<ram:ApplicableTradeTax><ram:CalculatedAmount>{}</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode>{}<ram:BasisAmount>{}</ram:BasisAmount><ram:CategoryCode>{cat}</ram:CategoryCode>{}{}</ram:ApplicableTradeTax>",
             amount(*vat * sens),
-            if cat == "E" {
-                "<ram:ExemptionReason>TVA non applicable, art. 293 B du CGI</ram:ExemptionReason>"
+            if exoneration.is_empty() || cat == "S" {
+                String::new()
             } else {
-                ""
+                format!(
+                    "<ram:ExemptionReason>{}</ram:ExemptionReason>",
+                    xml_escape(&exoneration)
+                )
             },
             amount(*base * sens),
             if inv.vat_on_debits && cat == "S" {
@@ -1878,7 +1974,7 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
             } else {
                 ""
             },
-            rate(*r)
+            pourcent(cat, *r)
         ));
     }
     x.push_str(&format!(
@@ -1889,11 +1985,19 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
     let (excl, vat, incl) = (t.excl * sens, t.vat_total() * sens, t.incl * sens);
     let paid = inv.paid() * sens;
     x.push_str(&format!(
-        "<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount><ram:TaxBasisTotalAmount>{}</ram:TaxBasisTotalAmount><ram:TaxTotalAmount currencyID=\"{}\">{}</ram:TaxTotalAmount><ram:GrandTotalAmount>{}</ram:GrandTotalAmount><ram:TotalPrepaidAmount>{}</ram:TotalPrepaidAmount><ram:DuePayableAmount>{}</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>",
+        "<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount><ram:TaxBasisTotalAmount>{}</ram:TaxBasisTotalAmount><ram:TaxTotalAmount currencyID=\"{}\">{}</ram:TaxTotalAmount>{}<ram:GrandTotalAmount>{}</ram:GrandTotalAmount><ram:TotalPrepaidAmount>{}</ram:TotalPrepaidAmount><ram:DuePayableAmount>{}</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>",
         amount(excl),
         amount(excl),
-        xml_escape(&s.currency),
+        xml_escape(devise),
         amount(vat),
+        if tva_en_euros {
+            format!(
+                "<ram:TaxTotalAmount currencyID=\"EUR\">{}</ram:TaxTotalAmount>",
+                amount(inv.totaux_eur().vat_total() * sens)
+            )
+        } else {
+            String::new()
+        },
         amount(incl),
         amount(paid),
         amount(incl - paid)
@@ -1907,6 +2011,14 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>) -> String
     }
     x.push_str("</ram:ApplicableHeaderTradeSettlement>\n</rsm:SupplyChainTradeTransaction>\n</rsm:CrossIndustryInvoice>\n");
     x
+}
+
+fn pays_iso(p: &str) -> String {
+    if p.is_empty() {
+        "FR".into()
+    } else {
+        xml_escape(p)
+    }
 }
 
 /// `8 rue de l'Exemple, 69002 Lyon` → (street, postcode, city).
@@ -2120,7 +2232,7 @@ mod tests {
             lines: vec![line(LineKind::Text, 1000, 144_000, 2000)],
             ..Default::default()
         };
-        let x = cii_xml(&inv, &s, None);
+        let x = cii_xml(&inv, &s, None, "");
         assert!(
             x.contains("<ram:GrandTotalAmount>1728.00</ram:GrandTotalAmount>"),
             "{x}"
@@ -2144,24 +2256,30 @@ mod tests {
             kind: InvoiceKind::Deposit(30),
             ..inv.clone()
         };
-        assert!(cii_xml(&deposit, &s, None).contains("<ram:TypeCode>386</ram:TypeCode>"));
+        assert!(cii_xml(&deposit, &s, None, "").contains("<ram:TypeCode>386</ram:TypeCode>"));
         let balance = Invoice {
             kind: InvoiceKind::Balance,
             operation: Operation::Both,
             ..inv.clone()
         };
-        assert!(cii_xml(&balance, &s, None).contains("<ram:ID>M4</ram:ID>"));
+        assert!(cii_xml(&balance, &s, None, "").contains("<ram:ID>M4</ram:ID>"));
         let credit = Invoice {
             kind: InvoiceKind::Credit(doc_id()),
             lines: credit_lines(&inv),
             ..inv.clone()
         };
-        let c = cii_xml(&credit, &s, Some(&inv));
+        let c = cii_xml(&credit, &s, Some(&inv), "");
         assert!(c.contains("<ram:TypeCode>381</ram:TypeCode>"));
         assert!(c.contains("<ram:GrandTotalAmount>1728.00</ram:GrandTotalAmount>"));
         assert!(c.contains("<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>F-2027-0012<"));
         assert!(!c.contains(">-"), "un avoir s'écrit en positif");
-        assert!(cii_xml(&credit, &s, Some(&deposit)).contains("<ram:TypeCode>503</ram:TypeCode>"));
+        assert!(
+            cii_xml(&credit, &s, None, "Superficiel")
+                .contains("<ram:TradingBusinessName>Superficiel</ram:TradingBusinessName>")
+        );
+        assert!(
+            cii_xml(&credit, &s, Some(&deposit), "").contains("<ram:TypeCode>503</ram:TypeCode>")
+        );
         let p = crate::electronique::lire_cii(&x).unwrap().achat(doc_id());
         assert_eq!(p.number, "F-2027-0012");
         assert_eq!(p.supplier_name, "Example Studio SAS");
@@ -2394,5 +2512,54 @@ mod tests_devis_editeur {
         // Prix remisé du Factur-X : assez de décimales pour redonner la ligne.
         assert_eq!(prix_unitaire(33 * 9_000), "0.297");
         assert_eq!(prix_unitaire(65_000 * 10_000), "650.00");
+    }
+
+    #[test]
+    fn factur_x_d_un_client_etranger() {
+        let s = Settings {
+            legal_name: "Example Studio".into(),
+            siren: "900990042".into(),
+            vat_number: "FR00900990042".into(),
+            address: "8 rue de l'Exemple, 69002 Lyon".into(),
+            ..Default::default()
+        };
+        let mut inv = Invoice {
+            number: "F-1".into(),
+            devise: "USD".into(),
+            cours: 10_412,
+            client: Party {
+                name: "Example Ltd".into(),
+                pays: "GB".into(),
+                regime: RegimeTva::Hors,
+                vat_number: "GB900990001".into(),
+                ..Default::default()
+            },
+            lines: vec![Line {
+                kind: LineKind::Text,
+                description: "Film".into(),
+                qty: 1000,
+                price: 98_914,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let x = cii_xml(&inv, &s, None, "");
+        assert!(x.contains("<ram:InvoiceCurrencyCode>USD<"));
+        assert!(x.contains("<ram:CountryID>GB<") && x.contains("<ram:CountryID>FR<"));
+        assert!(x.contains("<ram:CategoryCode>O<") && x.contains("article 259-1"));
+        assert!(!x.contains("RateApplicablePercent") && !x.contains("schemeID=\"VA\""));
+        assert!(!x.contains("TaxCurrencyCode"));
+        // Un client à la TVA française qui paie en dollars : la TVA aussi en euros.
+        inv.client.regime = RegimeTva::France;
+        inv.lines[0].vat = 2000;
+        let x = cii_xml(&inv, &s, None, "");
+        assert!(x.contains("<ram:TaxCurrencyCode>EUR<"));
+        assert!(x.contains("currencyID=\"USD\">197.83<"));
+        assert!(x.contains("currencyID=\"EUR\">190.00<"));
+        inv.client.regime = RegimeTva::Union;
+        inv.lines[0].vat = 0;
+        let x = cii_xml(&inv, &s, None, "");
+        assert!(x.contains("<ram:CategoryCode>AE<") && x.contains("Autoliquidation"));
+        assert!(x.contains("schemeID=\"VA\">FR00900990042<"));
     }
 }

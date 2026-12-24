@@ -101,6 +101,9 @@ fn client_societe() -> Party {
         person: "Claire Exemple · Responsable".into(),
         person_email: "claire@example-banque.com".into(),
         purchase_order: "BC-778 & <urgent>".into(),
+        pays: String::new(),
+        regime: Default::default(),
+        mention_tva: String::new(),
     }
 }
 
@@ -173,6 +176,10 @@ fn devis_type() -> Quote {
         invoices: vec![u(200)],
         created: 1_799_000_000,
         updated: 1_800_000_100,
+        devise: String::new(),
+        cours: 0,
+        langue: String::new(),
+        deplacement: None,
     }
 }
 
@@ -203,6 +210,9 @@ fn facture(id: u128, kind: InvoiceKind, lines: Vec<Line>) -> Invoice {
         pdf: None,
         created: 1_800_000_000,
         updated: 1_800_000_000,
+        devise: String::new(),
+        cours: 0,
+        langue: String::new(),
     }
 }
 
@@ -1032,7 +1042,7 @@ fn factur_x(r: &mut String) {
         for (i, l) in sans_ids_inv.lines.iter_mut().enumerate() {
             l.id = format!("l{i}");
         }
-        let x = cii_xml(&sans_ids_inv, reg, depot);
+        let x = cii_xml(&sans_ids_inv, reg, depot, "");
         writeln!(r, "{x}").unwrap();
         match lire_cii(&x).map(|l| l.achat(doc_id())) {
             Ok(p) => writeln!(
