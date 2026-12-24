@@ -611,6 +611,17 @@ pub fn render(
         );
     }
 
+    let prospection = app.ouvert(Onglet::Prospection, cx).then(|| {
+        let (m0, m1) = per;
+        let de = ex.jour_du_mois(m0 as u32);
+        let a = ex.jour_du_mois(m1 as u32) - 1;
+        let devis = app
+            .session(cx)
+            .map(reelin_socle::billing::quotes)
+            .unwrap_or_default();
+        parcours(&reelin_core::parcours::calculer(&app.base, devis, de, a), t)
+    });
+
     div().size_full().flex().child(side).child(
         div()
             .id("pilotage")
@@ -625,8 +636,106 @@ pub fn render(
             .child(tete)
             .child(cartes)
             .child(div().flex().gap(px(12.)).child(graphique).child(marques))
-            .child(table),
+            .child(table)
+            .children(prospection),
     )
+}
+
+/// Ce que devient la prospection sur la période (T1, T2) : l'ensemble, jamais une personne.
+fn parcours(p: &reelin_core::parcours::Parcours, t: &Tokens) -> Div {
+    use reelin_core::parcours::ETAPES;
+    let bloc = |titre: &'static str| {
+        div()
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .rounded(RADIUS_LG)
+            .border_1()
+            .border_color(t.line)
+            .bg(t.surface_raised)
+            .child(div().text_size(TEXT_LG).font_weight(W_MEDIUM).child(titre))
+    };
+    let barre = |nom: SharedString, part: usize, valeur: String| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().w(px(130.)).flex_none().truncate().child(nom))
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(t.surface_active)
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(t.primary)
+                            .w(gpui_kit::relative(part.min(100) as f32 / 100.)),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(90.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_size(TEXT_SM)
+                    .text_color(t.text_muted)
+                    .child(valeur),
+            )
+    };
+    let mut gauche = bloc("De la prise de contact à la signature")
+        .flex_1()
+        .min_w_0();
+    if p.etapes[0] == 0 {
+        gauche = gauche.child(kit::faint(t, "Aucune prise de contact sur la période"));
+    } else {
+        for (i, nom) in ETAPES.into_iter().enumerate() {
+            let part = p.part(i, 0).unwrap_or(0);
+            let v = if i == 0 {
+                p.etapes[0].to_string()
+            } else {
+                format!("{} · {part} %", p.etapes[i])
+            };
+            gauche = gauche.child(barre(nom.into(), part, v));
+        }
+    }
+    let mut droite = bloc("Devis décidés").w(px(320.)).flex_none();
+    droite = match p.signature() {
+        Some(s) => droite
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_weight(W_STRONG)
+                            .child(format!("{s} %")),
+                    )
+                    .child(kit::faint(
+                        t,
+                        format!("signés, {} sur {}", p.signes, p.decides),
+                    )),
+            )
+            .child(kit::faint(
+                t,
+                format!("{} signés sur {}", eur(p.signes_ht), eur(p.decides_ht)),
+            )),
+        None => droite.child(kit::faint(t, "Aucun devis signé ou refusé sur la période")),
+    };
+    let total: usize = p.motifs.iter().map(|m| m.1).sum();
+    if total > 0 {
+        droite = droite.child(kit::label(t, "Pourquoi une affaire s'arrête"));
+        for (nom, n) in p.motifs.iter().take(6) {
+            droite = droite.child(barre(nom.clone().into(), n * 100 / total, n.to_string()));
+        }
+    }
+    div().flex().gap(px(12.)).child(gauche).child(droite)
 }
 
 impl ReelinApp {

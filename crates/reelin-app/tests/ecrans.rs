@@ -1059,3 +1059,163 @@ fn un_devis_vide_s_efface(cx: &mut TestAppContext) {
         assert_eq!(devis(cx), avant + reste, "objet « {objet} »");
     }
 }
+
+/// « Aller à… » : quelques lettres mènent à une société, puis Entrée ouvre sa fiche.
+#[gpui_kit::test]
+fn aller_a_une_societe(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir("journee", cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    cx.simulate_keystrokes(h, &cmd("k"));
+    cx.run_until_parked();
+    let nom = app.read_with(cx, |a, _| {
+        assert!(a.palette.is_some());
+        a.base.societes.values().next().unwrap().nom.clone()
+    });
+    cx.update_window(h, |_, w, cx| w.input(&nom, cx)).unwrap();
+    cx.run_until_parked();
+    let vus = app.read_with(cx, |a, cx| a.chercher_partout(&nom, cx));
+    assert_eq!(vus[0].titre, nom);
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    app.read_with(cx, |a, _| {
+        assert!(a.palette.is_none());
+        assert_eq!(a.onglet, reelin_app::app::Onglet::Contacts);
+    });
+    cliquer(h, "suivi-exclure", cx);
+    cliquer(h, "dlg-ok", cx);
+    let exclue = app.read_with(cx, |a, _| {
+        a.base
+            .societes
+            .values()
+            .find(|s| s.nom == nom)
+            .unwrap()
+            .exclue
+            .clone()
+    });
+    assert!(exclue.is_some());
+    cliquer(h, "suivi-reprendre", cx);
+    assert!(app.read_with(cx, |a, _| {
+        a.base.societes.values().all(|s| s.exclue.is_none())
+    }));
+}
+
+/// Cmd+Z défait un changement d'étape ; la raison d'une perte se choisit d'un clic.
+#[gpui_kit::test]
+fn la_prospection_s_annule(cx: &mut TestAppContext) {
+    use reelin_core::Statut;
+    let (h, app) = ouvrir_sur("prospection", Some("fiche"), cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    let id = app.read_with(cx, |a, _| a.piste.clone().unwrap());
+    let lire = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, _| {
+            let l = &a.base.pistes[&id];
+            (l.statut, l.motif.clone())
+        })
+    };
+    let avant = lire(cx);
+    cliquer(h, "st-Perdue", cx);
+    cliquer(h, "motif-0", cx);
+    assert_eq!(lire(cx), (Statut::Perdue, "Prix".to_owned()));
+    for _ in 0..2 {
+        cx.simulate_keystrokes(h, &cmd("z"));
+        cx.run_until_parked();
+    }
+    assert_eq!(lire(cx), avant);
+    cx.simulate_keystrokes(h, &cmd("shift-z"));
+    cx.run_until_parked();
+    assert_eq!(lire(cx).0, Statut::Perdue);
+}
+
+/// L-25 : le devis signé rend la société cliente et passe le dossier en production ; la suite du
+/// dossier se prévoit depuis sa page.
+#[gpui_kit::test]
+fn un_devis_signe_fait_un_client(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("dossiers", cx);
+    let socle = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let (devis, societe, dossier) = app.update(cx, |a, cx| {
+        let s = a.session(cx).unwrap();
+        let q = b::quotes(s)
+            .into_iter()
+            .find(|q| {
+                q.status != reelin_core::facturation::QuoteStatus::Signed
+                    && q.project.is_some_and(|p| {
+                        a.base.dossiers.contains_key(&p.to_string())
+                            && b::projects(s).iter().any(|x| x.page.0 == p.0 && !x.done)
+                    })
+            })
+            .unwrap();
+        let so = a.base.societes.values().find(|s| !s.client).unwrap();
+        (q.id, so.id.clone(), q.project.unwrap().to_string())
+    });
+    app.update(cx, |a, _| {
+        let mut d = a.base.dossiers[&dossier].clone();
+        d.etape = reelin_core::Etape::AvantVente;
+        a.base.modifier_dossier(d, 1).unwrap();
+    });
+    let contact = reelin_app::contacts::id_contact(&societe).unwrap();
+    socle.update(cx, |a, cx| {
+        a.billing_do(cx, |s| {
+            let mut q = b::quote(s, devis).unwrap().clone();
+            q.client = b::party_of(s, Some(contact));
+            q.status = reelin_core::facturation::QuoteStatus::Signed;
+            b::save(s, q, &"signé".to_owned())
+        })
+    });
+    cx.run_until_parked();
+    app.read_with(cx, |a, _| {
+        assert!(a.base.societes[&societe].client);
+        assert_eq!(
+            a.base.dossiers[&dossier].etape,
+            reelin_core::Etape::Production
+        );
+    });
+    app.update(cx, |a, cx| {
+        let page = reelin_app::clients::page(&dossier).unwrap();
+        a.voir_liste(reelin_socle::screens::billing::View::Project(page), cx)
+    });
+    cx.run_until_parked();
+    cliquer(h, "bill-project-suite", cx);
+    cliquer(h, "su-etape-1", cx);
+    cliquer(h, "dlg-ok", cx);
+    app.read_with(cx, |a, _| {
+        assert_eq!(
+            a.base.dossiers[&dossier].etape,
+            reelin_core::Etape::AppelOffres
+        )
+    });
+}
+
+/// P6 : des pistes cochées dans la liste changent d'étape ensemble. C16 : une personne effacée
+/// ne revient pas avec Cmd+Z.
+#[gpui_kit::test]
+fn plusieurs_pistes_d_un_coup(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir_sur("prospection", Some("pistes"), cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    cliquer(h, "v-list", cx);
+    cliquer(h, "lot-toutes", cx);
+    let n = app.read_with(cx, |a, _| a.choisies.len());
+    assert!(n > 1);
+    cliquer(h, "lot-modifier", cx);
+    cliquer(h, "lo-etape-3", cx);
+    cliquer(h, "dlg-ok", cx);
+    let voulu = reelin_core::Statut::TOUS[3];
+    let combien = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, _| {
+            a.base.pistes.values().filter(|l| l.statut == voulu).count()
+        })
+    };
+    assert!(combien(cx) > 1);
+    let p = app.update(cx, |a, cx| {
+        let p = a.base.pistes.values().next().unwrap().personne.clone();
+        a.effacer_personnes(std::slice::from_ref(&p), cx);
+        p
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(h, &cmd("z"));
+    cx.run_until_parked();
+    assert!(!app.read_with(cx, |a, _| a.base.personnes.contains_key(&p)));
+    session(&app, cx, |s| {
+        assert!(s.contacts.iter().all(|c| c.id.to_string() != p))
+    });
+}

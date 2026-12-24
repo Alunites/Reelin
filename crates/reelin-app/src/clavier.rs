@@ -23,7 +23,7 @@ impl ReelinApp {
         self.reglages.is_none() && self.dialogue.is_none() && self.ouvert(self.onglet, cx)
     }
 
-    /// Annule ou refait le dernier changement des Dossiers ou des Contacts.
+    /// Annule ou refait le dernier changement de l'onglet montré.
     pub fn annuler(&mut self, refaire: bool, cx: &mut Context<Self>) {
         if !self.onglet_libre(cx) {
             return;
@@ -32,7 +32,22 @@ impl ReelinApp {
         let fait = match self.onglet {
             Onglet::Dossiers => c.update(cx, |a, cx| a.billing_undo(refaire, cx)),
             Onglet::Contacts => c.update(cx, |a, cx| a.records_undo(refaire, cx)),
-            _ => return,
+            Onglet::Prospection | Onglet::Journee => {
+                self.garder_message(cx);
+                self.ecrire(cx);
+                let quand = crate::app::maintenant();
+                match self.annulation.revenir(&mut self.base, refaire, quand) {
+                    Ok(fait) => {
+                        self.fermer_piste_disparue();
+                        fait
+                    }
+                    Err(e) => {
+                        self.toast = Some(e.to_string());
+                        return;
+                    }
+                }
+            }
+            Onglet::Pilotage => return,
         };
         if !fait {
             self.toast = Some(
@@ -66,7 +81,10 @@ impl ReelinApp {
 
     /// Ferme ce qui est au-dessus : menu, fenêtre. Rend si quelque chose l'était.
     pub fn echap(&mut self, cx: &mut Context<Self>) -> bool {
-        let ferme = if self.calendrier.take().is_some() || self.menu_objectif.take().is_some() {
+        let ferme = if self.calendrier.take().is_some()
+            || self.menu_objectif.take().is_some()
+            || self.palette.take().is_some()
+        {
             true
         } else if self.menu_entreprise {
             self.menu_entreprise = false;

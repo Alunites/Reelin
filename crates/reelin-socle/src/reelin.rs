@@ -42,6 +42,69 @@ pub fn clients(app: &mut SocleApp) -> Vec<Client> {
     v
 }
 
+/// Ce que les écrans du socle demandent à Reelin, lu et vidé à son dessin suivant.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Demande {
+    /// La fenêtre de création d'un dossier (client d'abord).
+    NouveauDossier,
+    Habillage,
+    /// La marque choisie pour un dossier (`None` : sans marque).
+    Marque(PageId, Option<String>),
+    /// L'étape, la prochaine action et la chance de signature d'un dossier.
+    Suite(PageId),
+    /// Ouvrir ce que montre l'historique d'un contact.
+    Piste(String),
+    Dossier(PageId),
+    Devis(reelin_core::facturation::DocId),
+    Facture(reelin_core::facturation::DocId),
+    /// Un contact : le marquer client, l'exclure de la prospection ou l'y remettre, remettre ses
+    /// données à la personne, l'effacer.
+    MarquerClient(ContactId),
+    Exclure(ContactId),
+    Reprendre(ContactId),
+    ExporterDonnees(ContactId),
+    EffacerDonnees(ContactId),
+}
+
+/// Où en est un dossier, montré sur sa page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Suite {
+    pub etape: String,
+    /// « Relancer, 12 janv. »
+    pub action: String,
+    pub retard: bool,
+}
+
+/// Ce que Reelin sait d'un contact, montré dans son onglet Historique.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuiviContact {
+    pub contact: Option<ContactId>,
+    pub lignes: Vec<LigneSuivi>,
+    /// Une société que Reelin suit : cliente, exclue (pourquoi, par qui).
+    pub societe: Option<(bool, Option<String>)>,
+    /// Une personne : ses données peuvent lui être remises ou effacées.
+    pub personne: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LigneSuivi {
+    pub date: String,
+    pub texte: String,
+    pub detail: String,
+    pub montant: String,
+    pub lien: Option<Demande>,
+}
+
+impl SocleApp {
+    pub fn demander(&mut self, d: Demande, cx: &mut Context<Self>) {
+        if let Some(s) = self.session() {
+            s.billing.ui.menu = None;
+            s.billing.ui.reelin_demande = Some(d);
+        }
+        cx.notify();
+    }
+}
+
 impl SocleApp {
     /// La fiche d'une société par son nom, créée si elle n'existe pas (une société de la
     /// prospection devient cliente).

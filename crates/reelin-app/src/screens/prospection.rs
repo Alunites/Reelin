@@ -2,10 +2,11 @@
 
 use crate::app::{FiltrePistes, ReelinApp};
 use crate::kit::{self, clic};
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
-use reelin_core::rules::{clients_dormants, date_courte};
+use reelin_core::rules::{self, clients_dormants, date_courte};
 use reelin_core::{Piste, Statut};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
@@ -44,6 +45,8 @@ pub fn render(
 
     let reserve = app.base.pistes.values().filter(|l| l.en_reserve()).count();
     let a_verifier = app.base.pistes.values().filter(|l| l.a_verifier).count();
+    let sans_suite = rules::sans_suite(&app.base, Some(app.base.qui()));
+    let a_effacer = app.base.a_effacer_bientot(&app.aujourdhui);
 
     let mut side = kit::sidebar(t);
     for (id, f, nom) in [
@@ -78,6 +81,12 @@ pub fn render(
             reserve,
         ),
         (
+            "p-sans-suite".into(),
+            FiltrePistes::SansSuite,
+            "Sans suite prévue".into(),
+            sans_suite.0.len() + sans_suite.1.len(),
+        ),
+        (
             "p-verifier".into(),
             FiltrePistes::AVerifier,
             "À vérifier".into(),
@@ -95,11 +104,26 @@ pub fn render(
             "Ne plus contacter".into(),
             opposees,
         ),
+        (
+            "p-effacer".into(),
+            FiltrePistes::AEffacer,
+            "À effacer (3 ans)".into(),
+            a_effacer.len(),
+        ),
     ];
     for (id, f, label, n) in items {
         let active = app.filtre_pistes == f;
-        // Ces deux-là ne se montrent que s'il y a de quoi faire.
-        if n == 0 && !active && matches!(f, FiltrePistes::Reserve | FiltrePistes::AVerifier) {
+        // Ceux-là ne se montrent que s'il y a de quoi faire.
+        if n == 0
+            && !active
+            && matches!(
+                f,
+                FiltrePistes::Reserve
+                    | FiltrePistes::SansSuite
+                    | FiltrePistes::AVerifier
+                    | FiltrePistes::AEffacer
+            )
+        {
             continue;
         }
         let item = kit::side_item(id, t, label, Some(n.to_string()), None, active);
@@ -166,6 +190,8 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
         FiltrePistes::Miennes => "Mes pistes".to_owned(),
         FiltrePistes::Marque(m) => app.base.nom_marque(m),
         FiltrePistes::Reserve => "En réserve".to_owned(),
+        FiltrePistes::SansSuite => "Sans suite prévue".to_owned(),
+        FiltrePistes::AEffacer => "À effacer".to_owned(),
         FiltrePistes::AVerifier => "À vérifier".to_owned(),
         FiltrePistes::Dormants => "Clients dormants".to_owned(),
         FiltrePistes::Opposees => "Ne plus contacter".to_owned(),
@@ -225,8 +251,9 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
     let corps: gpui_kit::AnyElement = match app.filtre_pistes {
         FiltrePistes::Dormants => liste_societes(app, t, dormants).into_any_element(),
         FiltrePistes::Opposees => liste_opposees(app, t).into_any_element(),
+        FiltrePistes::AEffacer => liste_a_effacer(app, t, cx).into_any_element(),
         _ if app.colonnes => colonnes(&pistes, t, cx).into_any_element(),
-        _ => liste(&pistes, t, cx).into_any_element(),
+        _ => liste(app, &pistes, t, cx).into_any_element(),
     };
     div()
         .flex_1()
@@ -235,6 +262,7 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
         .flex_col()
         .child(header)
         .children(repartir(app, t, cx))
+        .children(dossiers_sans_suite(app, t, cx))
         .child(div().flex_1().min_h_0().flex().flex_col().child(corps))
 }
 
@@ -317,11 +345,21 @@ fn carte(app: &ReelinApp, t: &Tokens, l: &Piste, cx: &mut Context<ReelinApp>) ->
                     )
                 }),
         );
+    let nom = p.map(|p| p.nom_complet()).unwrap_or_default();
+    let ghost = t.clone();
     clic(el, cx, move |this, window, cx| {
         this.garder_message(cx);
         this.ouvrir_piste(&id, window, cx);
     })
+    .on_drag(PisteGlissee(l.id.clone()), move |_, _, _, cx| {
+        let (nom, t) = (nom.clone(), ghost.clone());
+        cx.new(|_| reelin_socle::screens::dnd::TabGhost(nom.into(), t))
+    })
 }
+
+/// Une carte tirée vers une autre colonne (P5).
+#[derive(Clone)]
+struct PisteGlissee(String);
 
 /// Une liste dont seules les lignes à l'écran sont dessinées : des centaines de pistes importées
 /// restent fluides.
@@ -366,8 +404,16 @@ fn colonnes(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl 
             cle(a).cmp(&cle(b)).then(b.modifie.cmp(&a.modifie))
         });
         let ids: Vec<String> = cartes.iter().map(|l| l.id.clone()).collect();
+        let lit = t.surface_hover;
         row = row.child(
             div()
+                .id(SharedString::from(format!("colonne-{s:?}")))
+                .rounded(RADIUS_LG)
+                .drag_over::<PisteGlissee>(move |d, _, _, _| d.bg(lit))
+                .on_drop(cx.listener(move |this, p: &PisteGlissee, _, cx| {
+                    let r = this.base.changer_statut(&p.0, s, crate::app::maintenant());
+                    this.apres(r, cx);
+                }))
                 .flex_none()
                 .w(px(232.))
                 .h_full()
@@ -411,13 +457,39 @@ fn colonnes(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl 
     row
 }
 
-fn liste(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl IntoElement {
+fn liste(
+    app: &ReelinApp,
+    pistes: &[&Piste],
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> impl IntoElement {
     let mut v: Vec<&&Piste> = pistes.iter().collect();
     v.sort_by(|a, b| {
         let cle = |l: &Piste| (l.statut, l.echeance.is_none(), l.echeance.clone());
         cle(a).cmp(&cle(b))
     });
-    let ids = v.iter().map(|l| l.id.clone()).collect();
+    let ids: Vec<String> = v.iter().map(|l| l.id.clone()).collect();
+    let n = ids.iter().filter(|p| app.choisies.contains(*p)).count();
+    let (toutes, toutes_ids) = (n > 0 && n == ids.len(), ids.clone());
+    let lot = (n > 0).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .mx(px(20.))
+            .mb(px(8.))
+            .child(kit::faint(t, format!("{n} cochées")))
+            .child(clic(
+                crate::app::bouton("lot-modifier", t, BtnKind::Default, "Modifier…"),
+                cx,
+                |this, window, cx| this.dialogue_lot(window, cx),
+            ))
+            .child(clic(
+                crate::app::bouton("lot-rien", t, BtnKind::Ghost, "Tout décocher"),
+                cx,
+                |this, _, _| this.choisies.clear(),
+            ))
+    });
     let entete = div()
         .flex()
         .items_center()
@@ -428,13 +500,23 @@ fn liste(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl Int
         .text_size(TEXT_XS)
         .font_weight(W_MEDIUM)
         .text_color(t.text_muted)
+        .child(clic(
+            div().id("lot-toutes").child(ui::tick_box(t, toutes)),
+            cx,
+            move |this, _, _| {
+                this.choisies.clear();
+                if !toutes {
+                    this.choisies.extend(toutes_ids.iter().cloned());
+                }
+            },
+        ))
         .child(div().w(px(200.)).child("Personne"))
         .child(div().w(px(180.)).child("Société"))
         .child(div().w(px(120.)).child("Marque"))
         .child(div().w(px(110.)).child("Étape"))
         .child(div().w(px(100.)).child("Responsable"))
         .child(div().flex_1().child("Prochaine action"));
-    div()
+    let tableau = div()
         .flex_1()
         .min_h_0()
         .mx(px(20.))
@@ -446,7 +528,14 @@ fn liste(pistes: &[&Piste], t: &Tokens, cx: &mut Context<ReelinApp>) -> impl Int
         .flex()
         .flex_col()
         .child(entete)
-        .child(defilante("liste-pistes".into(), ids, rangee, cx))
+        .child(defilante("liste-pistes".into(), ids, rangee, cx));
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .children(lot)
+        .child(tableau)
 }
 
 fn rangee(
@@ -471,6 +560,28 @@ fn rangee(
         .border_color(t.line)
         .when(selected, |d| d.bg(t.selection))
         .when(!selected, |d| d.hover(|s| s.bg(t.surface_hover)))
+        .child({
+            let id = l.id.clone();
+            div()
+                .id(SharedString::from(format!("lc-{}", l.id)))
+                // Toute la hauteur de la ligne : la case se vise sans ouvrir la fiche.
+                .h(px(35.))
+                .w(px(34.))
+                .ml(px(-14.))
+                .pl(px(14.))
+                .mr(px(-6.))
+                .flex()
+                .items_center()
+                .child(ui::tick_box(t, app.choisies.contains(&l.id)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if !this.choisies.remove(&id) {
+                        this.choisies.insert(id.clone());
+                    }
+                    cx.notify();
+                }))
+                .test_support()
+        })
         .child(
             div()
                 .w(px(200.))
@@ -487,6 +598,7 @@ fn rangee(
         .child(
             div()
                 .w(px(120.))
+                .flex()
                 .when_some(m, |d, m| d.child(kit::brand_chip(t, &m.nom, &m.couleur))),
         )
         .child(div().w(px(110.)).child(l.statut.libelle()))
@@ -647,6 +759,125 @@ fn liste_opposees(app: &ReelinApp, t: &Tokens) -> impl IntoElement {
         );
     }
     col
+}
+
+/// Les prospects sans échange depuis trois ans (C16) : les recontacter, ou les effacer.
+fn liste_a_effacer(
+    app: &ReelinApp,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> impl IntoElement + use<> {
+    let ids = app.base.a_effacer_bientot(&app.aujourdhui);
+    let tous = ids.clone();
+    let mut col = div()
+        .id("a-effacer")
+        .flex_1()
+        .overflow_y_scroll()
+        .px(px(20.))
+        .pb(px(20.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(kit::faint(
+                    t,
+                    "Sans échange depuis trois ans : la loi demande de ne pas garder un prospect sans raison.",
+                ))
+                .child(div().flex_1())
+                .when(tous.len() > 1, |d| {
+                    d.child(clic(
+                        crate::app::bouton("eff-tous", t, BtnKind::DangerGhost, "Tout effacer…"),
+                        cx,
+                        move |this, _, _| {
+                            this.dialogue = Some(crate::app::Dialogue::Effacer(tous.clone()))
+                        },
+                    ))
+                }),
+        );
+    for id in ids.iter().take(200) {
+        let Some(p) = app.base.personnes.get(id) else {
+            continue;
+        };
+        let (id, contact) = (id.clone(), crate::contacts::id_contact(id));
+        col = col.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .p(px(10.))
+                .rounded(RADIUS_LG)
+                .border_1()
+                .border_color(t.line)
+                .child(div().font_weight(W_MEDIUM).child(p.nom_complet()))
+                .child(kit::faint(t, app.base.nom_societe(p.societe.as_deref())))
+                .child(div().flex_1())
+                .when_some(contact, |d, c| {
+                    d.child(clic(
+                        ui::button(
+                            SharedString::from(format!("eff-voir-{id}")),
+                            t,
+                            BtnKind::Ghost,
+                            true,
+                        )
+                        .child("Sa fiche"),
+                        cx,
+                        move |this, window, cx| this.voir_contact(c, window, cx),
+                    ))
+                })
+                .child(clic(
+                    ui::button(
+                        SharedString::from(format!("eff-{id}")),
+                        t,
+                        BtnKind::DangerGhost,
+                        true,
+                    )
+                    .child("Effacer…"),
+                    cx,
+                    move |this, _, _| {
+                        this.dialogue = Some(crate::app::Dialogue::Effacer(vec![id.clone()]))
+                    },
+                )),
+        );
+    }
+    col
+}
+
+/// Les dossiers à vendre dont la suite n'est pas prévue : un clic la prévoit.
+fn dossiers_sans_suite(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
+    if app.filtre_pistes != FiltrePistes::SansSuite {
+        return None;
+    }
+    let ids = rules::sans_suite(&app.base, Some(app.base.qui())).1;
+    if ids.is_empty() {
+        return None;
+    }
+    let mut r = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .px(px(20.))
+        .pb(px(12.))
+        .child(kit::faint(t, "Dossiers"));
+    for d in ids.iter().filter_map(|id| app.base.dossiers.get(id)) {
+        let id = d.id.clone();
+        r = r.child(clic(
+            ui::button(
+                SharedString::from(format!("suite-{id}")),
+                t,
+                BtnKind::Default,
+                true,
+            )
+            .child(format!("{} · {}", d.numero, d.titre)),
+            cx,
+            move |this, window, cx| this.dialogue_suite(&id, window, cx),
+        ));
+    }
+    Some(r)
 }
 
 /// Le même bouton partout : une seule porte pour les nouveaux prospects (L-24).

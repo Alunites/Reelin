@@ -188,6 +188,25 @@ pub fn render(
         );
     }
 
+    // O3 : ce qui est lancé sans prochaine action, une ligne et pas une alarme.
+    let (p, d) = reelin_core::rules::sans_suite(&app.base, Some(app.base.qui()));
+    let oubli = p.len() + d.len();
+    let sans_suite = (oubli > 0 && filtre == FiltreJour::Tout).then(|| {
+        let texte = if oubli > 1 {
+            format!("{oubli} affaires en cours sans suite prévue")
+        } else {
+            "1 affaire en cours sans suite prévue".to_owned()
+        };
+        div().flex().px(px(24.)).pb(px(24.)).child(clic(
+            crate::app::bouton("j-sans-suite", t, ui::BtnKind::Ghost, &texte),
+            cx,
+            |this, _, cx| {
+                this.montrer(crate::app::FiltrePistes::SansSuite, cx);
+                this.onglet = crate::app::Onglet::Prospection;
+            },
+        ))
+    });
+
     let jour = date_courte(&app.aujourdhui, app.annee);
     let center = div()
         .flex_1()
@@ -226,7 +245,8 @@ pub fn render(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(liste),
+                .child(liste)
+                .children(sans_suite),
         );
 
     let row = div().size_full().flex().child(side);

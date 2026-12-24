@@ -13,7 +13,11 @@ use reelin_socle::screens::billing::View;
 /// fenêtre, refait autour de chaque écran du socle : le bord d'un panneau lâché garde sa
 /// largeur, celui d'une colonne aussi (lâché n'importe où), et le défilement au clic du milieu
 /// suit la souris, s'arrête au premier clic et se relâche avec le bouton.
-fn cadre(app: &mut SocleApp, cx: &mut gpui_kit::Context<SocleApp>) -> gpui_kit::Div {
+fn cadre(
+    app: &mut SocleApp,
+    page: AnyElement,
+    cx: &mut gpui_kit::Context<SocleApp>,
+) -> gpui_kit::Div {
     if !cx.has_active_drag()
         && matches!(&app.phase, reelin_socle::app::Phase::Main(s) if s.panel_drag.is_some())
     {
@@ -47,6 +51,16 @@ fn cadre(app: &mut SocleApp, cx: &mut gpui_kit::Context<SocleApp>) -> gpui_kit::
                 this.end_resize(cx)
             }),
         )
+        // La page garde la largeur du cadre : un contenu large ne la pousse pas hors de la fenêtre.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(page),
+        )
         .children(ancre)
 }
 
@@ -69,8 +83,7 @@ pub fn vue(cleis: &Entity<SocleApp>, window: &mut Window, cx: &mut gpui_kit::App
         // Les menus du clic droit de Cleis (lignes de la facturation, dossiers du catalogue).
         let dehors = reelin_socle::screens::ctx::outside(s, cx);
         let menu = reelin_socle::screens::ctx::render(s, &t, window, cx);
-        cadre(app, cx)
-            .child(page)
+        cadre(app, page, cx)
             .children(dialog)
             .children(dehors)
             .children(menu)
@@ -82,12 +95,14 @@ pub fn vue(cleis: &Entity<SocleApp>, window: &mut Window, cx: &mut gpui_kit::App
 /// étiquettes, types, colonnes, import, doublons.
 pub fn contacts(
     cleis: &Entity<SocleApp>,
+    suivi: reelin_socle::reelin::SuiviContact,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> AnyElement {
     cleis.update(cx, |app, cx| {
         if let Some(s) = app.session() {
             s.tab = Tab::Contacts;
+            s.contacts_ui.suivi = suivi;
         }
         app.ensure_contact_editor(window, cx);
         app.ensure_org_inputs(window, cx);
@@ -103,8 +118,7 @@ pub fn contacts(
         let page = reelin_socle::screens::contacts::page(s, &t, window, cx).into_any_element();
         let dehors = reelin_socle::screens::ctx::outside(s, cx);
         let menu = reelin_socle::screens::ctx::render(s, &t, window, cx);
-        cadre(app, cx)
-            .child(page)
+        cadre(app, page, cx)
             .children(dehors)
             .children(menu)
             .into_any_element()
@@ -173,8 +187,7 @@ pub fn reglages(
         let dialog = reelin_socle::screens::billing::dialog(s, &t, cx);
         // Réglages › Serveur : la mise à jour du serveur de l'organisation, en panneau.
         let mise_a_jour = reelin_socle::screens::sending::update_panel(s, &t, cx);
-        cadre(app, cx)
-            .child(page)
+        cadre(app, page.into_any_element(), cx)
             .children(dialog)
             .children(mise_a_jour)
             .into_any_element()

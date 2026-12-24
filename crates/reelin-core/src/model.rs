@@ -132,8 +132,11 @@ pub struct Societe {
     pub secteur: String,
     pub site: String,
     pub note: String,
-    /// Client : au moins un devis signé (passe alors dans Outlook, D-04).
+    /// Client : au moins un devis signé, ou marquée à la main (L-25). Visible alors dans Cleis.
     pub client: bool,
+    /// Société à ne pas démarcher (C11) : partout, ou pour quelques marques.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclue: Option<Exclusion>,
     /// Agence, annonceur ou ancien client, quand on le sait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cible: Option<Cible>,
@@ -146,6 +149,24 @@ pub struct Societe {
     pub modifie: i64,
 }
 fiche!(Societe, "r.company");
+
+/// Une société mise hors de la prospection. Se retire à la main, contrairement à « Ne plus
+/// contacter », qui vient de la personne.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Exclusion {
+    /// Les marques concernées ; vide : toutes.
+    pub marques: Vec<String>,
+    pub raison: String,
+    pub par: String,
+    pub quand: i64,
+}
+
+impl Exclusion {
+    pub fn vaut_pour(&self, marque: &str) -> bool {
+        self.marques.is_empty() || self.marques.iter().any(|m| m == marque)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -201,6 +222,16 @@ pub enum Statut {
     Perdue,
     SansSuite,
 }
+
+/// Les raisons proposées pour une piste perdue ou un devis refusé.
+pub const MOTIFS: [&str; 6] = [
+    "Prix",
+    "Délai",
+    "Un autre prestataire",
+    "Projet abandonné",
+    "Pas de budget",
+    "Sans réponse",
+];
 
 impl Statut {
     pub const TOUS: [Statut; 8] = [
@@ -269,6 +300,9 @@ pub struct Piste {
     /// L'objectif pour lequel elle a été ouverte (`r.goal`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objectif: Option<String>,
+    /// Pourquoi elle s'est arrêtée (O6) : un des `MOTIFS`, ou un texte libre.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub motif: String,
     /// Remplie par une IA ou un import, pas encore relue par une personne.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub a_verifier: bool,

@@ -124,10 +124,14 @@ pub enum FiltrePistes {
     Marque(String),
     /// Ouvertes sans date : à répartir.
     Reserve,
+    /// Contactées, sans prochaine action prévue (O3).
+    SansSuite,
     /// Remplies par une IA ou un import, à relire.
     AVerifier,
     Dormants,
     Opposees,
+    /// Sans échange depuis trois ans : à recontacter ou à effacer (C16).
+    AEffacer,
 }
 
 /// La fiche d'une piste ouverte au centre : ce qui se modifie en place.
@@ -252,6 +256,14 @@ pub enum Dialogue {
         /// Confirmation de la réinitialisation des données de test affichée.
         reinit: bool,
     },
+    /// L'étape, la prochaine action et la chance de signature d'un dossier (O3).
+    Suite(Box<crate::screens::suites::SuiteUi>),
+    /// Une société à exclure de la prospection.
+    Exclure(Box<crate::screens::suites::ExclureUi>),
+    /// Des personnes à effacer pour de bon (C16).
+    Effacer(Vec<String>),
+    /// Plusieurs pistes modifiées d'un coup (P6).
+    Lot(Box<crate::screens::suites::LotUi>),
     /// Une organisation ajoutée (maquette « OrganisationRejointe ») : l'ouvrir maintenant ou plus
     /// tard.
     Rejointe {
@@ -280,6 +292,14 @@ pub struct ReelinApp {
     pub relectures: u64,
     /// Pour ne relire les contacts de Cleis que lorsqu'ils changent.
     pub empreinte_contacts: (usize, i64),
+    /// Les devis et dossiers déjà pris en compte (clients, étapes).
+    pub empreinte_devis: [i64; 4],
+    /// Cmd+Z dans la prospection et Ma journée.
+    pub annulation: reelin_core::annulation::Annulation,
+    /// « Aller à… » (Cmd+K).
+    pub palette: Option<crate::screens::palette::Palette>,
+    /// Les pistes cochées dans la liste.
+    pub choisies: std::collections::BTreeSet<String>,
     pub onglet: Onglet,
     pub aujourdhui: String,
     pub annee: i64,
@@ -427,8 +447,10 @@ impl ReelinApp {
                         if e != this.empreinte_contacts {
                             this.empreinte_contacts = e;
                             crate::contacts::relire(&mut this.base, &s.contacts);
+                            this.annulation.suivre(&this.base);
                         }
                     }
+                    this.suivre_facturation(cx);
                     cx.notify();
                 }));
                 Some(c)
@@ -482,6 +504,10 @@ impl ReelinApp {
             regles_ui: None,
             ia_ui: None,
             dialogue: None,
+            annulation: Default::default(),
+            empreinte_devis: Default::default(),
+            palette: None,
+            choisies: Default::default(),
             toast: None,
             toast_vu: None,
             toast_fin: None,
@@ -948,6 +974,9 @@ impl ReelinApp {
         match lu {
             Ok(()) => {
                 self.base = base;
+                self.annulation = Default::default();
+                self.annulation.suivre(&self.base);
+                self.empreinte_devis = Default::default();
                 self.erreur_store = None;
                 self.reprendre_pont(cx);
             }
@@ -971,6 +1000,7 @@ impl ReelinApp {
             self.empreinte_contacts = crate::contacts::empreinte(&s.contacts);
             self.relectures = s.relectures;
         }
+        self.suivre_facturation(cx);
         self.vue_facturation(cx);
         cx.notify();
     }
@@ -1001,6 +1031,7 @@ impl ReelinApp {
         match crate::store::charger(&s.vault, &s.contacts, &mut base) {
             Ok(_) if self.base.a_jour() => {
                 self.base = base;
+                self.annulation.suivre(&self.base);
                 self.fermer_piste_disparue();
             }
             // Une écriture a échoué : on garde ce qui est à l'écran, rien n'est perdu.
@@ -1067,6 +1098,7 @@ impl ReelinApp {
             self.base.prendre_a_ecrire();
             return;
         };
+        self.annulation.noter(&self.base);
         let base = &mut self.base;
         let r = c.update(cx, |app, cx| crate::store::ecrire(app, base, cx));
         if let Err(e) = r {
@@ -1469,7 +1501,7 @@ impl ReelinApp {
                 "Le dossier n'a pas pu être créé (table des projets introuvable).",
             );
         };
-        // La société de la prospection devient cliente.
+        // Elle devient cliente au premier devis signé, pas avant (L-25).
         let societe = self
             .base
             .societes
@@ -1718,7 +1750,14 @@ impl ReelinApp {
             FiltrePistes::Marque(m) => &l.marque == m,
             FiltrePistes::Reserve => l.en_reserve(),
             FiltrePistes::AVerifier => l.a_verifier,
-            FiltrePistes::Dormants | FiltrePistes::Opposees => true,
+            FiltrePistes::SansSuite => {
+                reelin_core::rules::piste_sans_suite(l)
+                    && self
+                        .base
+                        .qui()
+                        .est(&l.responsable, l.responsable_id.as_deref())
+            }
+            FiltrePistes::Dormants | FiltrePistes::Opposees | FiltrePistes::AEffacer => true,
         };
         if !ok_filtre {
             return false;
@@ -1776,26 +1815,14 @@ impl Render for ReelinApp {
                 });
             }
         }
-        // « Créer un dossier » cliqué dans la facturation : la fenêtre de Reelin (client d'abord).
+        // Ce que les écrans du socle demandent à Reelin.
         let demande = self.cleis.clone().and_then(|c| {
             c.update(cx, |a, _| {
                 a.session().and_then(|s| s.billing.ui.reelin_demande.take())
             })
         });
-        if demande == Some("nouveau-dossier") {
-            self.dialogue_nouveau_dossier(None, window, cx);
-        }
-        if demande == Some("habillage") {
-            self.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx);
-        }
-        // « Changer de marque… » d'un dossier, choisi dans la facturation (19/12/2026).
-        let marque = self.cleis.clone().and_then(|c| {
-            c.update(cx, |a, _| {
-                a.session().and_then(|s| s.billing.ui.reelin_marque.take())
-            })
-        });
-        if let Some((page, nom)) = marque {
-            self.changer_marque_dossier(&page.to_string(), nom.as_deref(), cx);
+        if let Some(d) = demande {
+            self.faire(d, window, cx);
         }
         // Le contour du plateau suit la couleur d'accent (charte, D-47 revu le 16/12) ; le bac
         // à sable se signale par son badge TEST.
@@ -1852,7 +1879,10 @@ impl Render for ReelinApp {
                     crate::screens::prospection::render(self, &t, window, cx).into_any_element()
                 }
                 Onglet::Contacts => match &self.cleis {
-                    Some(c) => crate::facturation::contacts(c, window, cx),
+                    Some(c) => {
+                        let suivi = self.suivi_contact(cx);
+                        crate::facturation::contacts(c, suivi, window, cx)
+                    }
                     None => crate::screens::sans_coffre(self, &t).into_any_element(),
                 },
                 Onglet::Dossiers => match self.cleis.clone() {
@@ -1882,8 +1912,10 @@ impl Render for ReelinApp {
                         );
                         // L'habillage des documents de chaque dossier (« PdfDevis »).
                         self.habillages_pour_facturation(cx);
+                        let suites = self.suites();
                         c.update(cx, |a, _| {
                             if let Some(s) = a.session() {
+                                s.billing.ui.suites = suites;
                                 s.billing.ui.marques = m;
                                 s.billing.ui.marque_dossier = md;
                             }
@@ -1898,6 +1930,7 @@ impl Render for ReelinApp {
             }
         };
         let dialogue = crate::screens::dialogues::render(self, &t, window, cx);
+        let palette = crate::screens::palette::render(self, &t, cx);
         let toast = self.message(cx);
         div()
             .size_full()
@@ -1959,6 +1992,7 @@ impl Render for ReelinApp {
             )
             .child(ui::title_bar(&t, window, topbar(self, &t, cx)))
             .when_some(dialogue, |d, dlg| d.relative().child(dlg))
+            .when_some(palette, |d, p| d.relative().child(p))
             .when(!dialogues_session.is_empty(), |d| {
                 d.relative().children(dialogues_session)
             })

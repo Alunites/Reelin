@@ -169,6 +169,7 @@ fn devis_type() -> Quote {
         remise: 0,
         estimation: Default::default(),
         accord: None,
+        motif: String::new(),
         invoices: vec![u(200)],
         created: 1_799_000_000,
         updated: 1_800_000_100,

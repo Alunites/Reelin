@@ -38,6 +38,7 @@ gpui_kit::actions!(
         Zoom,
         Help,
         Search,
+        GoTo,
         Close,
     ]
 );
@@ -59,6 +60,7 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
         KeyBinding::new(touche!("n"), NewLead, None),
         KeyBinding::new(touche!("shift-n"), NewDossier, None),
         KeyBinding::new(touche!("f"), Search, None),
+        KeyBinding::new(touche!("k"), GoTo, None),
         KeyBinding::new(touche!("1"), ShowDay, None),
         KeyBinding::new(touche!("2"), ShowProspection, None),
         KeyBinding::new(touche!("3"), ShowContacts, None),
@@ -130,6 +132,7 @@ pub fn install(cx: &mut App, view: Entity<ReelinApp>, window: AnyWindowHandle) {
     });
     on::<Undo>(cx, &view, window, |app, _, cx| app.annuler(false, cx));
     on::<Redo>(cx, &view, window, |app, _, cx| app.annuler(true, cx));
+    on::<GoTo>(cx, &view, window, |app, w, cx| app.ouvrir_palette(w, cx));
     on::<Search>(cx, &view, window, |app, w, cx| app.vers_recherche(w, cx));
     // Rien à fermer : la touche continue vers ce qui l'attend (un nom en cours d'écriture…).
     let v = view.clone();
@@ -210,6 +213,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::os_action("Tout sélectionner", SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
             MenuItem::action("Rechercher", Search),
+            MenuItem::action("Aller à…", GoTo),
         ]),
         Menu::new("Affichage").items([
             MenuItem::action("Ma journée", ShowDay),

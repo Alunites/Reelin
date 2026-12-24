@@ -61,7 +61,7 @@ impl SocleApp {
         match id {
             "reelin-new-dossier" => {
                 if let Some(s) = self.session() {
-                    s.billing.ui.reelin_demande = Some("nouveau-dossier");
+                    s.billing.ui.reelin_demande = Some(crate::reelin::Demande::NouveauDossier);
                 }
                 cx.notify();
             }

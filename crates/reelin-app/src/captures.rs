@@ -82,6 +82,7 @@ pub fn ouvrir(
         "ajouter-linkedin" => app.ajouter_prospects(Moyen::LinkedIn, window, cx),
         "ajouter-tableau" => app.ajouter_prospects(Moyen::Tableau, window, cx),
         "objectif" => app.dialogue_objectif(window, cx),
+        "palette" => app.ouvrir_palette(window, cx),
         "exports" => app.exports.ouvert = true,
         "reglages" => app.dialogue_reglages(window, cx),
         "regles" => app.ouvrir_page_reglages(reglages::REGLES, window, cx),

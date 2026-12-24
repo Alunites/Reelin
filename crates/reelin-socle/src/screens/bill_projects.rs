@@ -6,6 +6,7 @@ use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::{VersCleis, VersReelin};
 use crate::i18n::tr;
+use crate::reelin::Demande;
 use crate::theme::*;
 use crate::ui::*;
 use cleis_core::PageId;
@@ -729,6 +730,25 @@ pub fn cockpit(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                             .test_support(),
                     )
                     .child(project_chip(t, status))
+                    .when_some(s.billing.ui.suites.get(&page.to_string()), |d, x| {
+                        let texte = [x.etape.as_str(), x.action.as_str()]
+                            .into_iter()
+                            .filter(|x| !x.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        let ton = if x.retard { Tone::Warn } else { Tone::Auto };
+                        d.child(
+                            div()
+                                .id("bill-project-suite")
+                                .cursor_pointer()
+                                .child(chip(t, ton, texte, false))
+                                .tooltip(tip("Étape, prochaine action et chance de signature"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.demander(Demande::Suite(page), cx)
+                                }))
+                                .test_support(),
+                        )
+                    })
                     .when(p.client.is_some(), |d| {
                         let c = p.client.unwrap();
                         d.child(
@@ -1015,11 +1035,7 @@ fn menu_marque(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp>
                 .when(on, |d| d.child(icon("check", 12., t.text_muted)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if let Some(s) = this.session() {
-                        s.billing.ui.menu = None;
-                        s.billing.ui.reelin_marque = Some((page, nom.clone()));
-                    }
-                    cx.notify();
+                    this.demander(Demande::Marque(page, nom.clone()), cx);
                 })),
         );
     }
@@ -1032,6 +1048,22 @@ fn project_more(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
         .id("bill-project-menu")
         .min_w(px(220.))
         .occlude()
+        .when(s.billing.ui.suites.contains_key(&page.to_string()), |m| {
+            m.child(
+                menu_item(
+                    "bpm-suite",
+                    t,
+                    Some("calendar"),
+                    "Étape et prochaine action…",
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.demander(Demande::Suite(page), cx)
+                }))
+                .test_support(),
+            )
+        })
         .child(
             menu_item(
                 "bpm-lead",

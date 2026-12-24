@@ -81,6 +81,8 @@ pub struct ContactsUi {
     pub editor: Option<ContactEditor>,
     /// 0 Details, 2 History, 3 Billing (70g).
     pub tab: u8,
+    /// Reelin : ce qu'il sait du contact ouvert, donné à chaque dessin.
+    pub suivi: crate::reelin::SuiviContact,
     pub menu: Option<ContactMenu>,
     pub cards: bool,
     /// Box of the new folder being named (sidebar +).
@@ -2640,7 +2642,7 @@ fn inspector(
                 }),
         );
     let body = match shown_tab {
-        2 => history(c, t, cx),
+        2 => history(&ui.suivi, c, t, cx),
         3 => super::bill_rates::contact_tab(s, c, t, cx),
         _ => details(s, c, ed, t, cx),
     };
@@ -3536,7 +3538,133 @@ impl SocleApp {
     }
 }
 
-fn history(c: &Contact, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
+/// Reelin (C7) : ce qui s'est passé avec ce contact, et ce qu'on peut décider pour lui.
+fn suivi(
+    x: &crate::reelin::SuiviContact,
+    c: &Contact,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Option<Div> {
+    use crate::reelin::Demande as D;
+    if x.contact != Some(c.id) {
+        return None;
+    }
+    let id = c.id;
+    let mut actions = div().flex().flex_wrap().gap(px(6.));
+    let bouton = |cle: &'static str, nom: &'static str, aide: &'static str, d: D| {
+        button(cle, t, BtnKind::Default, true)
+            .child(nom)
+            .tooltip(tip(aide))
+            .on_click(cx.listener(move |this, _, _, cx| this.demander(d.clone(), cx)))
+            .test_support()
+    };
+    let mut boutons = vec![];
+    if let Some((client, exclue)) = &x.societe {
+        if !client {
+            boutons.push(bouton(
+                "suivi-client",
+                "Marquer cliente",
+                "Elle devient visible dans Cleis, avec ses personnes ; un devis signé le fait tout seul",
+                D::MarquerClient(id),
+            ));
+        }
+        boutons.push(if exclue.is_none() {
+            bouton(
+                "suivi-exclure",
+                "Exclure de la prospection",
+                "Personne ne la démarche plus, partout ou pour une marque",
+                D::Exclure(id),
+            )
+        } else {
+            bouton(
+                "suivi-reprendre",
+                "Reprendre la prospection",
+                "Lève l'exclusion",
+                D::Reprendre(id),
+            )
+        });
+    }
+    if x.personne {
+        boutons.push(bouton(
+            "suivi-donnees",
+            "Ses données",
+            "Tout ce que Reelin sait de cette personne, dans un fichier à lui remettre",
+            D::ExporterDonnees(id),
+        ));
+        boutons.push(bouton(
+            "suivi-effacer",
+            "Effacer",
+            "À sa demande : sa fiche, ses pistes et ses échanges ; les factures émises restent",
+            D::EffacerDonnees(id),
+        ));
+    }
+    let vide = boutons.is_empty();
+    for b in boutons {
+        actions = actions.child(b);
+    }
+    let mut out = div().flex().flex_col().gap(px(8.));
+    if !vide {
+        out = out.child(actions);
+    }
+    if let Some((_, Some(raison))) = &x.societe {
+        out = out.child(
+            div()
+                .text_size(TEXT_SM)
+                .text_color(t.warning_text)
+                .child(raison.clone()),
+        );
+    }
+    for (i, l) in x.lignes.iter().enumerate() {
+        let lien = l.lien.clone();
+        out = out.child(
+            div()
+                .id(SharedString::from(format!("suivi-{i}")))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(t.line)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .when_some(lien, |d, lien| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(t.surface_hover))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.demander(lien.clone(), cx)),
+                        )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .text_size(TEXT_SM)
+                        .child(div().flex_1().min_w_0().child(l.texte.clone()))
+                        .child(l.montant.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(TEXT_XS)
+                        .text_color(t.text_muted)
+                        .truncate()
+                        .child(
+                            [l.date.as_str(), l.detail.as_str()]
+                                .into_iter()
+                                .filter(|x| !x.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        ),
+                )
+                .test_support(),
+        );
+    }
+    Some(out)
+}
+
+fn history(
+    x: &crate::reelin::SuiviContact,
+    c: &Contact,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Div {
     let row = |k: &str, v: String| {
         div()
             .flex()
@@ -3554,6 +3682,7 @@ fn history(c: &Contact, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(8.))
+        .children(suivi(x, c, t, cx))
         .child(row("Created", crate::format::date(c.created)))
         .child(row("Edited", crate::format::date(c.updated)));
     // Mockup 69d: the versions set aside when it changed on two sides at once.

@@ -3987,25 +3987,80 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
         )
         .into_any_element()
     };
-    div().flex_1().min_h_0().flex().flex_col().child(top).child(
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(crate::scroll::area(
-                "bill-quote",
-                &s.scrolls,
-                div()
-                    .id("bill-quote")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .p(px(24.))
-                    .child(doc),
+    let motif = pourquoi_refuse(q, t, cx);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(top)
+        .children(motif)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(crate::scroll::area(
+                    "bill-quote",
+                    &s.scrolls,
+                    div()
+                        .id("bill-quote")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .p(px(24.))
+                        .child(doc),
+                    t,
+                    cx,
+                ))
+                .child(droite),
+        )
+}
+
+/// O6 : pourquoi le client a refusé, d'un clic et sans obligation. Lu dans Pilotage.
+fn pourquoi_refuse(q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div> {
+    if q.status != QuoteStatus::Refused {
+        return None;
+    }
+    let id = q.id;
+    let mut r = div()
+        .px(px(16.))
+        .py(px(8.))
+        .flex_none()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .border_b_1()
+        .border_color(t.line)
+        .child(div().text_color(t.text_muted).child("Pourquoi ?"));
+    for (i, m) in reelin_core::MOTIFS.into_iter().enumerate() {
+        let on = q.motif == m;
+        r = r.child(
+            button(
+                SharedString::from(format!("bq-motif-{i}")),
                 t,
-                cx,
-            ))
-            .child(droite),
-    )
+                if on {
+                    BtnKind::Primary
+                } else {
+                    BtnKind::Default
+                },
+                true,
+            )
+            .child(m)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.billing_do(cx, |s| {
+                    let Some(mut q) = b::quote(s, id).cloned() else {
+                        return Ok(());
+                    };
+                    q.motif = if q.motif == m { "" } else { m }.to_owned();
+                    let what = crate::trf!("Quote {}", q.number);
+                    b::save(s, q, &what)
+                });
+            }))
+            .test_support(),
+        );
+    }
+    Some(r)
 }
 
 fn quote_more(q: &Quote, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {

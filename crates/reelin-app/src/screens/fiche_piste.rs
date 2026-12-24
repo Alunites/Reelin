@@ -313,7 +313,26 @@ pub fn centre(
     if let Some(f) = &app.fiche {
         coord = coord
             .child(kit::champ(t, "Poste", Input::new(&f.poste)))
-            .child(kit::champ(t, "Société", kit::faint(t, societe.clone())))
+            .child(kit::champ(
+                t,
+                "Société",
+                match p.societe.as_deref().and_then(crate::contacts::id_contact) {
+                    Some(id) => div()
+                        .flex()
+                        .child(
+                            clic(
+                                ui::button("fiche-societe", t, BtnKind::Ghost, true)
+                                    .ml(px(-8.))
+                                    .child(societe.clone()),
+                                cx,
+                                move |this, window, cx| this.voir_contact(id, window, cx),
+                            )
+                            .tooltip(ui::tip("Sa fiche : historique, devis, factures")),
+                        )
+                        .into_any_element(),
+                    None => kit::faint(t, societe.clone()).into_any_element(),
+                },
+            ))
             .child(kit::champ(t, "E-mail", Input::new(&f.email)))
             .child(kit::champ(t, "Téléphone", Input::new(&f.telephone)))
             .child(kit::champ(t, "LinkedIn", Input::new(&f.linkedin)));
@@ -398,6 +417,7 @@ pub fn centre(
         .py(px(16.))
         .child(entete)
         .child(statuts)
+        .children(super::suites::pourquoi(&l, t, cx))
         .child(
             div()
                 .flex()

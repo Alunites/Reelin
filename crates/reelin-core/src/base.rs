@@ -41,14 +41,22 @@ pub struct Base {
     pub a_ecrire: Vec<(&'static str, String, serde_json::Value)>,
     /// Fiches écrites par une version plus récente, que celle-ci ne sait pas lire.
     pub illisibles: std::collections::BTreeSet<(&'static str, String)>,
-    /// Champs inconnus de cette version, par fiche.
     /// Écritures refusées pour cette raison, à dire.
     pub refusees: usize,
+    /// Champs inconnus de cette version, par fiche.
     pub surplus: BTreeMap<(&'static str, String), serde_json::Map<String, serde_json::Value>>,
     /// Qui agit (nom affiché), pour l'historique.
     pub moi: String,
     /// Son identifiant de membre, dans une organisation (D-57, A4).
     pub moi_id: Option<String>,
+}
+
+/// Ce qui change sur plusieurs pistes à la fois ; `None` ne touche à rien.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Changement {
+    pub statut: Option<Statut>,
+    pub echeance: Option<String>,
+    pub responsable: Option<(String, Option<String>)>,
 }
 
 impl Base {
@@ -224,6 +232,103 @@ impl Base {
         Ok(id)
     }
 
+    /// Ces sociétés deviennent clientes (L-25) : visibles dans Cleis avec leurs personnes. Rend
+    /// combien ne l'étaient pas encore.
+    pub fn devenir_clientes(&mut self, ids: &[String], quand: i64) -> usize {
+        let mut n = 0;
+        for id in ids {
+            let Some(so) = self.societes.get_mut(id).filter(|s| !s.client) else {
+                continue;
+            };
+            so.client = true;
+            so.modifie = quand;
+            note(&mut self.a_ecrire, so);
+            n += 1;
+        }
+        n
+    }
+
+    /// Un devis signé, ou un dossier terminé, fait avancer l'étape des dossiers ; jamais reculer,
+    /// jamais rouvrir un dossier perdu à la main. Rend si une étape a changé.
+    pub fn suivre_etapes(&mut self, signes: &[String], termines: &[String], quand: i64) -> bool {
+        let avancer: Vec<Dossier> = self
+            .dossiers
+            .values()
+            .filter_map(|d| {
+                let etape = if termines.contains(&d.id) {
+                    Etape::Paye
+                } else if signes.contains(&d.id) {
+                    Etape::Production
+                } else {
+                    return None;
+                };
+                let avant = matches!(
+                    d.etape,
+                    Etape::AvantVente | Etape::AppelOffres | Etape::Signe
+                );
+                (avant || etape == Etape::Paye && !matches!(d.etape, Etape::Paye | Etape::Perdu))
+                    .then(|| Dossier { etape, ..d.clone() })
+            })
+            .collect();
+        let change = !avancer.is_empty();
+        for d in avancer {
+            let _ = self.modifier_dossier(d, quand);
+        }
+        change
+    }
+
+    /// Met une société hors de la prospection (C11), partout ou pour ces marques. Ses pistes
+    /// ouvertes concernées passent « sans suite » ; rend leur nombre.
+    pub fn exclure_societe(
+        &mut self,
+        societe: &str,
+        marques: Vec<String>,
+        raison: &str,
+        quand: i64,
+    ) -> Result<usize, Refus> {
+        let mut so = self
+            .societes
+            .get(societe)
+            .ok_or(Refus::Introuvable)?
+            .clone();
+        let x = Exclusion {
+            marques,
+            raison: raison.trim().to_owned(),
+            par: self.moi.clone(),
+            quand,
+        };
+        let arretees: Vec<String> = self
+            .pistes
+            .values()
+            .filter(|l| {
+                l.statut.ouverte()
+                    && x.vaut_pour(&l.marque)
+                    && self
+                        .personnes
+                        .get(&l.personne)
+                        .is_some_and(|p| p.societe.as_deref() == Some(societe))
+            })
+            .map(|l| l.id.clone())
+            .collect();
+        so.exclue = Some(x);
+        self.enregistrer_societe(so, quand)?;
+        for id in &arretees {
+            self.arreter_piste(id, Statut::SansSuite, "Société exclue", quand)?;
+        }
+        Ok(arretees.len())
+    }
+
+    /// Lève l'exclusion d'une société ; ses pistes arrêtées ne se rouvrent pas seules.
+    pub fn reprendre_societe(&mut self, societe: &str, quand: i64) -> Result<(), Refus> {
+        let mut so = self
+            .societes
+            .get(societe)
+            .ok_or(Refus::Introuvable)?
+            .clone();
+        so.exclue = None;
+        self.enregistrer_societe(so, quand).map(|_| ())
+    }
+
     pub fn enregistrer_personne(&mut self, mut p: Personne, quand: i64) -> Result<String, Refus> {
         if p.nom.trim().is_empty() && p.prenom.trim().is_empty() {
             return Err(Refus::Champ("Le nom est vide.".into()));
@@ -303,6 +408,9 @@ impl Base {
         let l = {
             let m = self.pistes.get_mut(piste).ok_or(Refus::Introuvable)?;
             m.statut = statut;
+            if statut.ouverte() || statut == Statut::Gagnee {
+                m.motif.clear();
+            }
             m.modifie = quand;
             m.clone()
         };
@@ -315,6 +423,58 @@ impl Base {
             quand,
         );
         Ok(())
+    }
+
+    /// Arrête une piste, avec sa raison (O6). Déjà arrêtée : la raison change.
+    pub fn arreter_piste(
+        &mut self,
+        piste: &str,
+        statut: Statut,
+        motif: &str,
+        quand: i64,
+    ) -> Result<(), Refus> {
+        self.changer_statut(piste, statut, quand)?;
+        let mut l = self.pistes.get(piste).ok_or(Refus::Introuvable)?.clone();
+        let motif = motif.trim();
+        if l.motif != motif {
+            l.motif = motif.to_owned();
+            self.modifier_piste(l, quand)?;
+        }
+        Ok(())
+    }
+
+    /// Plusieurs pistes d'un coup (P6). Rend combien ont changé, et combien l'ont refusé.
+    pub fn modifier_pistes(
+        &mut self,
+        ids: &[String],
+        c: &Changement,
+        quand: i64,
+    ) -> (usize, usize) {
+        let (mut faites, mut refusees) = (0, 0);
+        for id in ids {
+            if let Some(s) = c.statut
+                && self.changer_statut(id, s, quand).is_err()
+            {
+                refusees += 1;
+                continue;
+            }
+            let Some(mut l) = self.pistes.get(id).cloned() else {
+                continue;
+            };
+            if let Some(e) = &c.echeance {
+                l.echeance = Some(e.clone());
+            }
+            if let Some((nom, id)) = &c.responsable {
+                l.responsable = nom.clone();
+                l.responsable_id = id.clone();
+            }
+            if self.pistes.get(id) != Some(&l) && self.modifier_piste(l, quand).is_err() {
+                refusees += 1;
+                continue;
+            }
+            faites += 1;
+        }
+        (faites, refusees)
     }
 
     pub fn modifier_piste(&mut self, l: Piste, quand: i64) -> Result<(), Refus> {
@@ -364,7 +524,6 @@ impl Base {
         if d.numero == 0 {
             d.numero = rules::prochain_numero(self);
         }
-        d.etape = Etape::AvantVente;
         d.cree = quand;
         d.modifie = quand;
         if let Some(pid) = depuis_piste
@@ -382,21 +541,6 @@ impl Base {
             l.modifie = quand;
             note(&mut self.a_ecrire, &l);
             self.pistes.insert(l.id.clone(), l);
-        }
-        // Un dossier ouvert fait de la société une cliente : elle passe dans un dossier de
-        // contacts partagé, donc visible dans Cleis (D-04, D-38).
-        if let Some(so) = d
-            .societe
-            .as_ref()
-            .and_then(|s| self.societes.get(s))
-            .cloned()
-            && !so.client
-        {
-            let mut so = so;
-            so.client = true;
-            so.modifie = quand;
-            note(&mut self.a_ecrire, &so);
-            self.societes.insert(so.id.clone(), so);
         }
         note(&mut self.a_ecrire, &d);
         let id = d.id.clone();

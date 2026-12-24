@@ -828,6 +828,9 @@ pub struct Quote {
     /// Reelin (L-05, L-07) : l'accord d'un responsable, demandé ou donné.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accord: Option<Accord>,
+    /// Reelin (O6) : pourquoi le client l'a refusé.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub motif: String,
     /// The invoices made from it.
     pub invoices: Vec<DocId>,
     pub created: Timestamp,
@@ -1654,7 +1657,7 @@ pub fn type_code(inv: &Invoice, corrige: Option<&Invoice>) -> &'static str {
 
 /// BT-23, the French invoicing frame ("cadre de facturation", 11/12/2026): its letter is the
 /// operation (B goods, S services, M both), its digit 4 for the final invoice after a deposit,
-/// else 1.
+/// 2 for an invoice already paid (F7), else 1.
 pub fn business_process(inv: &Invoice) -> String {
     let letter = match inv.operation {
         Operation::Goods => 'B',
@@ -1662,9 +1665,11 @@ pub fn business_process(inv: &Invoice) -> String {
         Operation::Both => 'M',
     };
     let digit = if matches!(inv.kind, InvoiceKind::Balance) {
-        '4'
+        4
+    } else if !inv.is_credit() && inv.totals().incl > 0 && inv.paid() >= inv.totals().incl {
+        2
     } else {
-        '1'
+        1
     };
     format!("{letter}{digit}")
 }
@@ -2127,6 +2132,14 @@ mod tests {
             x.contains("<ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>S1</ram:ID>")
         );
         assert!(x.contains("<ram:TypeCode>380</ram:TypeCode>"));
+        let payee = Invoice {
+            payments: vec![Payment {
+                cents: inv.totals().incl,
+                ..Default::default()
+            }],
+            ..inv.clone()
+        };
+        assert_eq!(business_process(&payee), "S2");
         let deposit = Invoice {
             kind: InvoiceKind::Deposit(30),
             ..inv.clone()

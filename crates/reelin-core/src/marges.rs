@@ -237,6 +237,9 @@ pub fn changer_etat(
         _ => {}
     }
     q.status = etat;
+    if etat != QuoteStatus::Refused {
+        q.motif.clear();
+    }
     q.signed = (etat == QuoteStatus::Signed).then(|| maintenant.div_euclid(86_400));
     if etat == QuoteStatus::Sent && q.sent.is_none() {
         q.sent = Some(maintenant);

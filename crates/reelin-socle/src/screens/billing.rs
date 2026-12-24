@@ -300,9 +300,10 @@ pub struct BillingUi {
     pub view: View,
     /// Reelin : filtre des listes de devis, factures et achats.
     pub liste: Liste,
-    /// Reelin : ce que la facturation demande à Reelin (« nouveau-dossier » : sa fenêtre de
-    /// création), lu et vidé au dessin suivant.
-    pub reelin_demande: Option<&'static str>,
+    /// Reelin : ce que le socle lui demande, lu et vidé au dessin suivant.
+    pub reelin_demande: Option<crate::reelin::Demande>,
+    /// Reelin : où en est chaque dossier (identifiant de page).
+    pub suites: std::collections::HashMap<String, crate::reelin::Suite>,
     /// Reelin : tri de la liste des dossiers (colonne, décroissant) ; aucun : numéro décroissant.
     pub tri: Option<(&'static str, bool)>,
     /// Reelin, catalogue (D-43) : dossier choisi (aucun : toutes ; `catalogue::ARCHIVES`),
@@ -323,9 +324,6 @@ pub struct BillingUi {
     pub marques: Vec<(String, Hsla)>,
     /// Reelin : la marque de chaque dossier (identifiant de page), donnée par Reelin.
     pub marque_dossier: std::collections::HashMap<String, (String, Hsla)>,
-    /// Reelin : la marque choisie pour un dossier (page, nom ; `None` : sans marque), que
-    /// Reelin enregistre sur sa fiche de dossier.
-    pub reelin_marque: Option<(PageId, Option<String>)>,
     /// Reelin (maquette « PdfDevis », 19/12/2026) : l'habillage des documents de chaque dossier
     /// (identifiant de page), et celui des documents sans dossier ou sans marque (Alunites).
     /// Aucun habillage par défaut : la mise en page d'avant (Cleis).

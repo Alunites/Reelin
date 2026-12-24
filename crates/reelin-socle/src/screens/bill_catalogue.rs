@@ -264,7 +264,56 @@ pub(crate) fn menu_dossier(
             move |this, _, cx| this.cat_ranger_dossier(i5.clone(), 1, cx),
         ));
     }
+    // D-51 : ranger le dossier dans un autre (un seul niveau de sous-dossiers), ou l'en sortir.
+    let a_des_sous = c.dossiers.iter().any(|x| x.parent.as_ref() == Some(&id));
+    let mut cibles: Vec<(Option<String>, String)> = vec![];
+    if !racine {
+        cibles.push((None, "Sortir au premier niveau".into()));
+    }
+    if !a_des_sous {
+        cibles.extend(
+            c.dossiers
+                .iter()
+                .filter(|x| x.parent.is_none() && x.id != id && d.parent.as_ref() != Some(&x.id))
+                .take(12)
+                .map(|x| (Some(x.id.clone()), format!("Déplacer dans {}", x.nom))),
+        );
+    }
+    if !cibles.is_empty() {
+        r.sep();
+    }
+    for (n, (vers, nom)) in cibles.into_iter().enumerate() {
+        let i = id.clone();
+        r.row(act(
+            item(format!("cx-cd-vers-{n}"), t, "folder", nom, None, false),
+            cx,
+            move |this, _, cx| this.cat_deplacer_dossier(i.clone(), vers.clone(), cx),
+        ));
+    }
     r.sep();
+    let i8 = id.clone();
+    r.row(act(
+        item(
+            "cx-cd-exporter",
+            t,
+            "download",
+            "Exporter le dossier…",
+            None,
+            false,
+        ),
+        cx,
+        move |this, _, cx| {
+            let avant = this.session().map(|s| {
+                let ui = &mut s.billing.ui;
+                ui.cat_choix = Some(i8.clone());
+                std::mem::replace(&mut ui.cat_echange.seulement_dossier, true)
+            });
+            this.cat_exporter(cx);
+            if let (Some(s), Some(avant)) = (this.session(), avant) {
+                s.billing.ui.cat_echange.seulement_dossier = avant;
+            }
+        },
+    ));
     r.row(act(
         item(
             "cx-cd-archiver",
@@ -657,7 +706,7 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<
                 ))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(s) = this.session() {
-                        s.billing.ui.reelin_demande = Some("habillage");
+                        s.billing.ui.reelin_demande = Some(crate::reelin::Demande::Habillage);
                     }
                     cx.notify();
                 })),
@@ -2409,6 +2458,28 @@ impl SocleApp {
             s.billing.ui.cat_renomme = Some(id);
         }
         cx.notify();
+    }
+
+    /// Range un dossier dans un autre, ou au premier niveau.
+    pub fn cat_deplacer_dossier(
+        &mut self,
+        id: String,
+        vers: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.billing_do(cx, |s| {
+            let mut c = k::catalogue(s);
+            let sous = c.dossiers.iter().any(|d| d.parent.as_ref() == Some(&id));
+            if vers.is_some() && sous {
+                return Err("Ce dossier a des sous-dossiers : il reste au premier niveau".into());
+            }
+            let Some(d) = c.dossiers.iter_mut().find(|d| d.id == id) else {
+                return Ok(());
+            };
+            d.parent = vers;
+            let nom = d.nom.clone();
+            k::enregistrer(s, c, &nom)
+        });
     }
 
     /// Monter ou descendre un dossier parmi ceux du même niveau.

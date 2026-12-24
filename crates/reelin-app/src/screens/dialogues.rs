@@ -78,7 +78,7 @@ pub fn render(
                                     div()
                                         .id("devient-client")
                                         .tooltip(ui::tip(
-                                            "Société de la prospection : elle devient cliente",
+                                            "Société de la prospection : elle deviendra cliente à son premier devis signé",
                                         ))
                                         .child(ui::chip(t, Tone::Auto, "prospection", false)),
                                 )
@@ -292,6 +292,10 @@ pub fn render(
             ("Invitation acceptée", c, 420.)
         }
         Dialogue::Objectif(ui) => super::objectifs::corps(app, ui, t, cx),
+        Dialogue::Suite(ui) => super::suites::suite(app, ui, t, cx),
+        Dialogue::Exclure(ui) => super::suites::exclure(app, ui, t, cx),
+        Dialogue::Effacer(ids) => super::suites::effacer(app, ids, t, cx),
+        Dialogue::Lot(ui) => super::suites::lot(app, ui, t, cx),
         Dialogue::Reglages { .. } => return None,
     };
     Some(
@@ -385,11 +389,11 @@ fn lacher(
     this.dlg_geste = None;
 }
 
-fn erreur_txt(t: &Tokens, e: String) -> Div {
+pub fn erreur_txt(t: &Tokens, e: String) -> Div {
     div().text_size(TEXT_SM).text_color(t.danger_text).child(e)
 }
 
-fn pied(
+pub fn pied(
     t: &Tokens,
     cx: &mut Context<ReelinApp>,
     action: &str,

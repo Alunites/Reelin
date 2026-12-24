@@ -6,7 +6,7 @@
 //! - La fiche compagne de Reelin (`r.person`, `r.company`) garde ce que Cleis n'a pas : secteur,
 //!   « Ne plus contacter » daté et définitif, client.
 //! - Un nouveau prospect va dans le dossier de contacts « Prospection », propre à Reelin. Une
-//!   société qui devient cliente passe, avec ses personnes, dans un dossier partagé.
+//!   société qui devient cliente (premier devis signé, L-25) passe, avec ses personnes, dans un dossier partagé.
 
 use cleis_core::contact::{Contact, ContactKind};
 use cleis_core::{Address, ContactId, Labeled, SpaceId};
@@ -80,10 +80,23 @@ pub fn personne(c: &Contact, societe: Option<String>, compagne: Option<&Personne
     }
     // « Ne plus contacter » est définitif : posé d'un côté ou de l'autre, il reste.
     if c.labels.contains(NE_PLUS_CONTACTER) && p.opposee.is_none() {
-        p.opposee = Some(c.updated);
+        p.opposee = Some(en_ms(c.updated));
     }
-    p.modifie = p.modifie.max(c.updated);
+    p.modifie = p.modifie.max(en_ms(c.updated));
     p
+}
+
+/// Au-delà, une date de contact est en millisecondes (Reelin les écrivait ainsi jusqu'au
+/// 24/12/2026) : en secondes, elle tomberait après l'an 5000.
+const EN_SECONDES: i64 = 100_000_000_000;
+
+/// Cleis date ses contacts à la seconde, Reelin ses fiches à la milliseconde.
+fn en_s(t: i64) -> i64 {
+    if t > EN_SECONDES { t / 1000 } else { t }
+}
+
+fn en_ms(t: i64) -> i64 {
+    if t > EN_SECONDES { t } else { t * 1000 }
 }
 
 /// Une société lue dans un contact (sorte Organisation).
@@ -113,7 +126,7 @@ pub fn societe(c: &Contact, compagne: Option<&Societe>) -> Societe {
         so.siren = b.siren.clone();
     }
     so.client = so.client || c.labels.contains(CLIENT);
-    so.modifie = so.modifie.max(c.updated);
+    so.modifie = so.modifie.max(en_ms(c.updated));
     so
 }
 
@@ -151,7 +164,7 @@ pub fn contact_personne(
     if p.opposee.is_some() {
         c.labels.insert(NE_PLUS_CONTACTER.into());
     }
-    c.updated = c.updated.max(p.modifie);
+    c.updated = en_s(c.updated).max(en_s(p.modifie));
     c
 }
 
@@ -199,7 +212,7 @@ pub fn contact_societe(so: &Societe, existant: Option<&Contact>, space: SpaceId)
     } else if !ROLES.iter().any(|r| c.labels.contains(*r)) {
         c.labels.insert(PROSPECT.into());
     }
-    c.updated = c.updated.max(so.modifie);
+    c.updated = en_s(c.updated).max(en_s(so.modifie));
     c
 }
 
@@ -395,5 +408,18 @@ mod tests {
             1 + personnes,
             "la société et ses personnes"
         );
+    }
+
+    /// Une correction faite dans Cleis après Reelin reste la plus récente.
+    #[test]
+    fn les_dates_parlent_la_meme_unite() {
+        let b = base();
+        let w = preparer(&b, &b.a_ecrire.clone(), &[], SpaceId::new());
+        assert!(w.contacts.iter().all(|c| c.updated < EN_SECONDES));
+        let mut c = w.contacts[0].clone();
+        c.updated = 1_797_000_000_000;
+        assert_eq!(en_s(c.updated), 1_797_000_000, "une fiche déjà mal datée");
+        c.updated = 1_797_000_060;
+        assert_eq!(en_ms(c.updated), 1_797_000_060_000);
     }
 }

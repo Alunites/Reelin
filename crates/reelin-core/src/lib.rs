@@ -2,6 +2,7 @@
 //! métier, sans interface ni stockage. Chaque type est rangé, scellé, sous une sorte `r.…` dans
 //! un espace de l'organisation (D-08, D-31).
 
+pub mod annulation;
 pub mod archive;
 pub mod base;
 pub mod catalogue;
@@ -12,6 +13,7 @@ pub mod demo;
 pub mod electronique;
 pub mod export;
 pub mod facturation;
+pub mod historique;
 pub mod ia;
 pub mod ids;
 pub mod importation;
@@ -22,8 +24,10 @@ pub mod model;
 pub mod modeles;
 pub mod money;
 pub mod numerotation;
+pub mod parcours;
 pub mod pilotage;
 pub mod prospection;
+pub mod rgpd;
 pub mod rules;
 pub mod simulation;
 pub mod temps;
@@ -43,6 +47,8 @@ pub enum Refus {
     AutreMarque(String),
     #[error("Cette personne a demandé à ne plus être contactée.")]
     NePlusContacter,
+    #[error("{0} est exclue de la prospection.")]
+    SocieteExclue(String),
     #[error("Un numéro de dossier ne peut pas descendre sous {0}.")]
     NumeroTropBas(u32),
     #[error("Le numéro {0} est déjà donné.")]

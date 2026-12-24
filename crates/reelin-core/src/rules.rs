@@ -39,6 +39,11 @@ pub fn peut_ouvrir_piste(
     if p.opposee.is_some() {
         return Err(Refus::NePlusContacter);
     }
+    if let Some(s) = p.societe.as_ref().and_then(|s| b.societes.get(s))
+        && s.exclue.as_ref().is_some_and(|x| x.vaut_pour(marque))
+    {
+        return Err(Refus::SocieteExclue(s.nom.clone()));
+    }
     if let Some(autre) = b.pistes.values().find(|l| {
         l.personne == personne
             && l.statut.ouverte()
@@ -270,6 +275,38 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<crate::Qu
     out
 }
 
+fn datee(e: &Option<String>) -> bool {
+    e.as_deref().is_some_and(|e| jours(e).is_some())
+}
+
+/// Une piste déjà contactée, sans date de prochaine action. Avec un dossier, c'est lui qui la dit.
+pub fn piste_sans_suite(l: &crate::Piste) -> bool {
+    l.statut.ouverte() && l.statut != Statut::AInviter && l.dossier.is_none() && !datee(&l.echeance)
+}
+
+/// Ce qui avance sans suite prévue (O3) : les pistes déjà contactées, et les dossiers à vendre,
+/// sans date de prochaine action.
+pub fn sans_suite(b: &Base, responsable: Option<crate::Qui>) -> (Vec<String>, Vec<String>) {
+    let mien = |r: &str, id: Option<&str>| responsable.is_none_or(|x| x.est(r, id));
+    let pistes = b
+        .pistes
+        .values()
+        .filter(|l| piste_sans_suite(l) && mien(&l.responsable, l.responsable_id.as_deref()))
+        .map(|l| l.id.clone())
+        .collect();
+    let dossiers = b
+        .dossiers
+        .values()
+        .filter(|d| {
+            matches!(d.etape, Etape::AvantVente | Etape::AppelOffres)
+                && !datee(&d.echeance)
+                && mien(&d.responsable, d.responsable_id.as_deref())
+        })
+        .map(|d| d.id.clone())
+        .collect();
+    (pistes, dossiers)
+}
+
 /// Sociétés clientes sans devis signé ni échange depuis `dormant_jours` (D-07).
 pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
     let today = jours(aujourdhui).unwrap_or(0);
@@ -283,12 +320,9 @@ pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
                 .values()
                 .filter(|d| d.societe.as_deref() == Some(s.id.as_str()))
                 .collect();
-            let en_cours = dossiers.iter().any(|d| {
-                matches!(
-                    d.etape,
-                    Etape::AvantVente | Etape::Signe | Etape::Production
-                )
-            });
+            let en_cours = dossiers
+                .iter()
+                .any(|d| !matches!(d.etape, Etape::Facture | Etape::Paye | Etape::Perdu));
             let dernier = dossiers
                 .iter()
                 .flat_map(|d| {
@@ -504,7 +538,111 @@ mod tests {
         assert_eq!(b.dossiers[&d].societe.as_deref(), Some(s.as_str()));
         assert_eq!(b.pistes[&l].statut, Statut::Devis);
         assert_eq!(b.pistes[&l].dossier.as_deref(), Some("page-1"));
-        assert!(b.societes[&s].client, "la société devient cliente");
+        // L-25 : ouvrir un dossier ne suffit pas, il faut un devis signé (ou la main).
+        assert!(!b.societes[&s].client);
+        assert_eq!(b.devenir_clientes(&[s.clone(), "inconnue".into()], 4), 1);
+        assert!(b.societes[&s].client);
+        assert_eq!(b.devenir_clientes(&[s], 5), 0);
+    }
+
+    /// C11 : une société exclue ne reçoit plus de piste, partout ou pour une marque ; ses pistes
+    /// ouvertes s'arrêtent, et l'exclusion se lève.
+    #[test]
+    fn une_societe_s_exclut() {
+        let (mut b, m1, m2, p) = base();
+        let s = b
+            .enregistrer_societe(
+                Societe {
+                    nom: "Atelier Lumen".into(),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        let mut pers = b.personnes[&p].clone();
+        pers.societe = Some(s.clone());
+        b.enregistrer_personne(pers, 1).unwrap();
+        let piste = |marque: &str| Piste {
+            personne: p.clone(),
+            marque: marque.into(),
+            ..Default::default()
+        };
+        let l = b.nouvelle_piste(piste(&m1), 2).unwrap();
+        assert_eq!(
+            b.exclure_societe(&s, vec![m1.clone()], "Concurrent", 3),
+            Ok(1)
+        );
+        assert_eq!(b.pistes[&l].statut, Statut::SansSuite);
+        assert_eq!(
+            b.nouvelle_piste(piste(&m1), 4),
+            Err(Refus::SocieteExclue("Atelier Lumen".into()))
+        );
+        let l2 = b.nouvelle_piste(piste(&m2), 5).unwrap();
+        assert_eq!(b.exclure_societe(&s, vec![], "", 6), Ok(1));
+        assert!(b.changer_statut(&l2, Statut::Invitee, 7).is_err());
+        b.reprendre_societe(&s, 8).unwrap();
+        assert!(b.changer_statut(&l2, Statut::Invitee, 9).is_ok());
+    }
+
+    /// O3 et étapes : ce qui n'a pas de suite prévue se voit, et le devis signé fait avancer.
+    #[test]
+    fn rien_ne_reste_sans_suite() {
+        let (mut b, m1, _, p) = base();
+        let l = b
+            .nouvelle_piste(
+                Piste {
+                    personne: p,
+                    marque: m1,
+                    ..Default::default()
+                },
+                2,
+            )
+            .unwrap();
+        assert_eq!(
+            sans_suite(&b, None),
+            (vec![], vec![]),
+            "pas encore contactée"
+        );
+        b.changer_statut(&l, Statut::Connectee, 3).unwrap();
+        assert_eq!(sans_suite(&b, None).0, [l.clone()]);
+        let ouvrir = |b: &mut Base, etape| {
+            b.ouvrir_dossier(
+                Dossier {
+                    etape,
+                    ..Default::default()
+                },
+                None,
+                4,
+            )
+            .unwrap()
+        };
+        let ao = ouvrir(&mut b, Etape::AppelOffres);
+        let prod = ouvrir(&mut b, Etape::Production);
+        assert_eq!(sans_suite(&b, None).1, [ao.clone()]);
+        assert!(b.suivre_etapes(std::slice::from_ref(&ao), std::slice::from_ref(&prod), 5));
+        assert_eq!(b.dossiers[&ao].etape, Etape::Production);
+        assert_eq!(b.dossiers[&prod].etape, Etape::Paye);
+        assert!(!b.suivre_etapes(&[ao, prod.clone()], &[prod], 6));
+    }
+
+    /// O6 : la raison d'une perte est gardée, et s'efface si la piste reprend.
+    #[test]
+    fn une_perte_garde_sa_raison() {
+        let (mut b, m1, _, p) = base();
+        let l = b
+            .nouvelle_piste(
+                Piste {
+                    personne: p,
+                    marque: m1,
+                    ..Default::default()
+                },
+                2,
+            )
+            .unwrap();
+        b.arreter_piste(&l, Statut::Perdue, " Prix ", 3).unwrap();
+        assert_eq!(b.pistes[&l].motif, "Prix");
+        b.changer_statut(&l, Statut::Invitee, 4).unwrap();
+        assert_eq!(b.pistes[&l].motif, "");
     }
 
     /// 24/12/2026 : une semaine plus tard, jamais un week-end ni un jour férié.
