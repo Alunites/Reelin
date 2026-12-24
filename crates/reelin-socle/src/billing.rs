@@ -68,6 +68,8 @@ pub struct Billing {
     )>,
     /// Factures (noms de fiches) refusées par le serveur parce qu'un collègue a écrit après nous.
     pub conflits: std::collections::BTreeSet<String>,
+    /// Identifiants effacés de l'organisation : le serveur les refuse pour toujours.
+    pub effaces: std::collections::BTreeSet<String>,
     /// Factures à numéroter dès que leur contenu est chez le serveur.
     pub a_numeroter: Vec<Emission>,
     /// Fiches présentes mais illisibles par cette version (sorte, nom) : dites, jamais écrasées.
@@ -155,7 +157,24 @@ rec!(Conditions, "r.terms", conditions, |r| r.id.clone());
 rec!(Envoi, "r.transmission", envois, |r| r.id.clone());
 rec!(Recue, "r.received", recues, |r| r.id.clone());
 rec!(Relance, "r.reminder", relances, |r| r.id.clone());
-rec!(Trace, "r.journal", journal, |r| r.id.clone());
+
+/// Une trace garde la date de ce qu'elle raconte, même reprise d'une sauvegarde.
+impl Rec for Trace {
+    const KIND: &'static str = "r.journal";
+    fn key(&self) -> String {
+        self.id.clone()
+    }
+    fn space(&self) -> SpaceId {
+        self.space.c()
+    }
+    fn touch(&mut self, _: i64) {}
+    fn list(b: &Billing) -> &Vec<Self> {
+        &b.journal
+    }
+    fn list_mut(b: &mut Billing) -> &mut Vec<Self> {
+        &mut b.journal
+    }
+}
 
 /// Une commande est rangée sous son seul identifiant, datée en millisecondes, depuis D-38.
 impl Rec for Commande {
@@ -371,7 +390,8 @@ pub fn reprendre(
         Recue,
         Relance,
         Commande,
-        Emission
+        Emission,
+        Trace
     ))
 }
 
@@ -385,6 +405,12 @@ fn vide(x: &serde_json::Value) -> bool {
         V::Number(n) => n.as_f64() == Some(0.),
         V::Bool(true) => false,
     }
+}
+
+/// Retient ce qui a été effacé de l'organisation (les noms commencent par l'identifiant).
+pub fn noter_effaces(b: &mut Billing, noms: &[(String, String)]) {
+    let ids = noms.iter().filter_map(|(_, n)| n.get(..36));
+    b.effaces.extend(ids.map(str::to_owned));
 }
 
 fn nom<R: Rec>(r: &R) -> String {
@@ -556,7 +582,22 @@ fn permis(s: &Session, sorte: &str, fiche: &serde_json::Value) -> Result<(), Str
             let recue = serde_json::from_value::<PurchaseStatus>(fiche["status"].clone())
                 .unwrap_or_default()
                 == PurchaseStatus::Received;
-            if a_moi && recue {
+            // Émettre une facture marque les achats qu'elle refacture : rien d'autre ne change.
+            let fond = |v: &serde_json::Value| {
+                let mut v = v.clone();
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("rebilled_on");
+                    o.remove("updated");
+                }
+                v
+            };
+            let refacture = || {
+                let ici = s.billing.purchases.iter();
+                ici.filter(|p| fiche["id"] == p.id.to_string())
+                    .filter_map(|p| serde_json::to_value(p).ok())
+                    .any(|p| fond(&p) == fond(fiche))
+            };
+            if a_moi && recue || peut(s, Facturer) && refacture() {
                 Ok(())
             } else {
                 exiger(s, &[Achats])
@@ -666,27 +707,62 @@ pub struct Project {
     pub done: bool,
 }
 
-/// The projects of the organization's project tables (the Library's rows).
-/// Le dossier dans lequel celui-ci a été fusionné (D-05).
+/// Chaque doublon et le dossier qui reste (D-05). Une fusion devenue impossible, parce qu'un
+/// collègue a émis une facture ou validé le temps du doublon au même moment, ne compte plus : les
+/// deux dossiers se voient.
+pub fn fusions(s: &Session) -> std::collections::BTreeMap<PageId, PageId> {
+    let vers: std::collections::BTreeMap<_, _> = in_space::<ProjectBill>(s, space(s))
+        .filter_map(|p| Some((p.page.c(), p.fusion.c()?)))
+        .filter(|(p, _)| {
+            temps_de(s, *p).is_empty()
+                && !(invoices(s).iter()).any(|i| i.issued() && i.project == Some(p.r()))
+        })
+        .collect();
+    reelin_core::fusions::finales(&vers)
+}
+
+/// Le dossier dans lequel celui-ci a été fusionné.
 pub fn fusion_de(s: &Session, page: PageId) -> Option<PageId> {
-    project_bill(s, page)?.fusion.c()
+    fusions(s).get(&page).copied()
+}
+
+/// Les pièces restées sur un doublon (écrites par un collègue pas encore à jour) rejoignent le
+/// dossier qui reste. Ce que le profil ne permet pas attend un poste qui le peut.
+pub fn rattacher(s: &mut Session) {
+    let f = fusions(s);
+    if f.is_empty() {
+        return;
+    }
+    fn sorte<R: Rec>(
+        s: &mut Session,
+        f: &std::collections::BTreeMap<PageId, PageId>,
+        dossier: impl Fn(&mut R) -> &mut Option<reelin_core::ids::PageId>,
+    ) {
+        for mut x in R::list(&s.billing).clone() {
+            let d = dossier(&mut x);
+            if let Some(v) = d.c().and_then(|d| f.get(&d)) {
+                *d = Some(v.r());
+                let _ = write(s, x);
+            }
+        }
+    }
+    sorte::<Quote>(s, &f, |x| &mut x.project);
+    sorte::<Invoice>(s, &f, |x| &mut x.project);
+    sorte::<Purchase>(s, &f, |x| &mut x.project);
+    sorte::<Commande>(s, &f, |x| &mut x.projet);
 }
 
 /// Les doublons fusionnés dans ce dossier.
 pub fn fusionnes(s: &Session, page: PageId) -> Vec<PageId> {
-    in_space::<ProjectBill>(s, space(s))
-        .filter(|p| p.fusion == Some(page.r()))
-        .map(|p| p.page.c())
-        .collect()
+    let f = fusions(s).into_iter();
+    f.filter(|(_, v)| *v == page).map(|(d, _)| d).collect()
 }
 
+/// The projects of the organization's project tables (the Library's rows).
 pub fn projects(s: &Session) -> Vec<Project> {
-    let retires: std::collections::HashSet<PageId> = in_space::<ProjectBill>(s, space(s))
-        .filter(|p| p.fusion.is_some())
-        .map(|p| p.page.c())
-        .collect();
+    let retires = fusions(s);
     let mut v = projects_et_doublons(s);
-    v.retain(|p| !retires.contains(&p.page));
+    v.retain(|p| !retires.contains_key(&p.page));
     v
 }
 
@@ -1135,7 +1211,7 @@ pub fn save<R: Rec>(s: &mut Session, r: R, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Saves several records as one Ctrl+Z step.
+/// Saves several records as one Ctrl+Z step: all of them, or none.
 pub fn save_all(
     s: &mut Session,
     f: impl FnOnce(&mut Session, &mut Vec<Was>) -> Result<(), String>,
@@ -1143,6 +1219,13 @@ pub fn save_all(
 ) -> Result<(), String> {
     let mut ws = vec![];
     let r = f(s, &mut ws);
+    if r.is_err() {
+        // Refusé en route : ce qui était déjà écrit revient. Ce qui ne peut pas revenir reste
+        // annulable à la main.
+        ws.reverse();
+        ws.retain(|w| put_back_any(s, w).is_err());
+        ws.reverse();
+    }
     push(
         s,
         Step {
@@ -1155,13 +1238,11 @@ pub fn save_all(
 
 /// Inside `save_all`: one more record.
 pub fn also<R: Rec>(s: &mut Session, ws: &mut Vec<Was>, r: R) -> Result<(), String> {
-    if !ws
-        .iter()
-        .any(|w| w.kind == R::KIND && w.id == r.key() && w.space == r.space())
-    {
-        ws.push(was::<R>(s, &r.key(), r.space()));
-    }
-    write(s, r)
+    let deja = (ws.iter()).any(|w| w.kind == R::KIND && w.id == r.key() && w.space == r.space());
+    let avant = (!deja).then(|| was::<R>(s, &r.key(), r.space()));
+    write(s, r)?;
+    ws.extend(avant);
+    Ok(())
 }
 
 /// Deletes a record as one Ctrl+Z step (never an issued invoice).

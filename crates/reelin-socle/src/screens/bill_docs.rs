@@ -860,6 +860,11 @@ impl SocleApp {
             return;
         }
         let Some(s) = self.session() else { return };
+        // Quelqu'un qui peut émettre s'en chargera.
+        if !b::peut(s, Droit::Facturer) {
+            return;
+        }
+        let en_test = s.billing.ui.en_test;
         if std::mem::replace(&mut s.billing.repris, true) {
             return;
         }
@@ -873,6 +878,8 @@ impl SocleApp {
         for e in attente {
             match e.numero {
                 Some(n) => self.bill_finir_emission(e, n, cx),
+                // Remise en test entre-temps : aucun numéro n'est tiré.
+                None if en_test => {}
                 None => self.bill_demander_numero(e, cx),
             }
         }

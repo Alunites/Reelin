@@ -52,7 +52,7 @@ pub fn de<'a>(
         }
     };
     let le_dossier = |d: &str| {
-        b.dossiers.get(d).is_some_and(|d| {
+        b.dossiers.get(b.dossier_de(d)).is_some_and(|d| {
             if societe {
                 d.societe.as_deref() == Some(id)
             } else {
@@ -86,7 +86,8 @@ pub fn de<'a>(
                 montant: None,
                 lien: e
                     .dossier
-                    .clone()
+                    .as_deref()
+                    .map(|d| b.dossier_de(d).to_owned())
                     .filter(|d| b.dossiers.contains_key(d))
                     .map(Lien::Dossier)
                     .or_else(|| {

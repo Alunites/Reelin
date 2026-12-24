@@ -488,7 +488,10 @@ impl SocleApp {
         for c in cs {
             match places.get(&c.id) {
                 Some(i) => s.contacts[*i] = c,
-                None => s.contacts.push(c),
+                None => {
+                    s.contact_trash.retain(|x| x.id != c.id);
+                    s.contacts.push(c)
+                }
             }
         }
         Ok(())
@@ -655,6 +658,11 @@ mod tests_affichage {
     }
 }
 
+/// Le coût interne, et ce que le journal en dit, ne vont que dans l'espace des administrateurs.
+fn des_admins(l: &reelin_core::archive::Ligne) -> bool {
+    l.sorte == "r.costs" || l.sorte == "r.journal" && l.contenu["sorte"] == "r.costs"
+}
+
 /// Ce qu'une reprise d'archive a fait.
 #[derive(Debug, Default)]
 pub struct Repris {
@@ -685,7 +693,7 @@ impl SocleApp {
         .ok_or("L'espace de facturation n'a pas pu être créé.")?;
         let admins = match self.session().and_then(|s| crate::billing::admin_space(s)) {
             Some(sp) => Some(sp),
-            None if r.fiches.iter().any(|l| l.sorte == "r.costs") => self.org_new_admin_space(cx),
+            None if r.fiches.iter().any(des_admins) => self.org_new_admin_space(cx),
             None => None,
         };
         let prospection = self
@@ -741,9 +749,9 @@ impl SocleApp {
             }
         }
         for l in &r.fiches {
-            let espace = match (l.sorte.as_str(), admins) {
-                ("r.costs", Some(a)) => a,
-                ("r.costs", None) => {
+            let espace = match (des_admins(l), admins) {
+                (true, Some(a)) => a,
+                (true, None) => {
                     fait.refuses.push("Coûts internes".into());
                     continue;
                 }
@@ -767,6 +775,10 @@ impl SocleApp {
     ) -> Option<()> {
         use cleis_core::library::FieldKind;
         let id = serde_json::from_value::<PageId>(serde_json::json!(l.id)).ok()?;
+        // Encore dans la corbeille : il en sort, tel qu'il était.
+        if self.session()?.pages.nodes.contains_key(&id) {
+            return self.page_change(id, |d| d.set_trashed(None), cx);
+        }
         let c = &l.contenu;
         let mut cases = vec![];
         if let Some(n) = c["no"].as_str().filter(|n| !n.is_empty()) {

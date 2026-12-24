@@ -67,7 +67,8 @@ pub fn suivie(sorte: &str) -> bool {
 
 fn brouillon(sorte: &str, v: &Value) -> bool {
     match sorte {
-        "bquote" => v["status"] == "draft",
+        // Revenu en brouillon après l'envoi : le client en a une copie, ses changements se suivent.
+        "bquote" => v["status"] == "draft" && v["sent"].is_null(),
         "binvoice" => v["steps"].as_array().is_none_or(|s| s.is_empty()),
         "r.order" => v["statut"] == "brouillon",
         _ => false,
@@ -91,7 +92,7 @@ pub fn tracer(
         _ => Geste::Modifie,
     };
     let v = apres.or(avant)?;
-    if geste != Geste::Efface && brouillon(sorte, v) {
+    if geste != Geste::Efface && brouillon(sorte, v) && avant.is_none_or(|a| brouillon(sorte, a)) {
         return None;
     }
     let mut champs = vec![];
@@ -115,7 +116,7 @@ pub fn tracer(
     .into_iter()
     .flatten()
     .collect();
-    let nom = if v.pointer("/kind/credit").is_some() {
+    let nom = if v["kind"]["t"] == "credit" {
         "Avoir"
     } else {
         nom
@@ -135,7 +136,7 @@ pub fn tracer(
     // Revenu à l'état d'avant (Ctrl+Z) : plus rien à dire de ce champ.
     t.champs.retain(|c| c.avant != c.apres);
     t.champs.truncate(60);
-    if t.geste == Geste::Modifie {
+    if t.geste == Geste::Modifie || geste == Geste::Efface {
         t.geste = geste;
     }
     Some(Trace {
@@ -511,6 +512,24 @@ mod tests {
                 .iter()
                 .all(|c| !c.nom.contains("Prix") && c.nom != "État")
         );
+    }
+
+    #[test]
+    fn un_devis_parti_reste_suivi_en_brouillon() {
+        let parti = json!({"status": "sent", "sent": 5, "remise": 0});
+        let mut repris = parti.clone();
+        repris["status"] = json!("draft");
+        let t = note(Some(parti), Some(repris.clone()), None).unwrap();
+        let mut change = repris.clone();
+        change["remise"] = json!(550);
+        let t = note(Some(repris), Some(change.clone()), Some(t)).unwrap();
+        assert_eq!(t.champs.len(), 2);
+        // Effacé dans la même heure : c'est ce qui reste dit.
+        let t = note(Some(change), None, Some(t)).unwrap();
+        assert_eq!(t.geste, Geste::Efface);
+        let avoir = json!({"steps": [1], "number": "A-1", "kind": {"t": "credit", "v": "x"}});
+        let t = tracer("binvoice", "a", None, Some(&avoir), None, 0, |_| None).unwrap();
+        assert_eq!(t.quoi, "Avoir A-1");
     }
 
     #[test]

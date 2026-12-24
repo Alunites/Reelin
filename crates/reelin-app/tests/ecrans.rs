@@ -388,6 +388,15 @@ fn une_recherche_se_trie(cx: &mut TestAppContext) {
 }
 
 /// Lit la session de la facturation.
+fn session_mut<R>(
+    app: &Entity<ReelinApp>,
+    cx: &mut TestAppContext,
+    f: impl FnOnce(&mut reelin_socle::app::Session) -> R,
+) -> R {
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    cleis.update(cx, |a, _| f(a.session().unwrap()))
+}
+
 fn session<R>(
     app: &Entity<ReelinApp>,
     cx: &mut TestAppContext,
@@ -1787,6 +1796,86 @@ fn un_doublon_rejoint_l_autre_dossier(cx: &mut TestAppContext) {
         assert_eq!(reelin_socle::reelin::plus_haut_numero(a), Some(haut));
         assert!(a.billing_undo(false, cx));
     });
+}
+
+/// Deux postes fusionnent les mêmes dossiers en sens contraire, puis un devis arrive sur le doublon.
+#[gpui_kit::test]
+fn des_fusions_croisees_gardent_un_dossier(cx: &mut TestAppContext) {
+    use reelin_core::droits::Droit;
+    use reelin_core::facturation::ProjectBill;
+    use reelin_socle::billing::{self as b, VersReelin};
+    use reelin_socle::screens::bill_fusion::fusionner;
+    let (_, app) = ouvrir("dossiers", cx);
+    session_mut(&app, cx, |s| {
+        let v = b::projects(s);
+        let page = |no: &str| v.iter().find(|p| p.no == no).unwrap().page;
+        let (x, y) = (page("5725"), page("5649"));
+        let devis = |s: &reelin_socle::app::Session, p: cleis_core::PageId| {
+            (b::quotes(s).iter())
+                .filter(|q| q.project == Some(p.r()))
+                .count()
+        };
+        let (nx, ny) = (devis(s, x), devis(s, y));
+        assert!(nx > 0);
+        // Un profil qui ne touche pas aux achats : rien ne bouge, pas même le devis.
+        let mut droits = Droit::sans_profil();
+        droits.remove(&Droit::Achats);
+        s.billing.ui.droits = Some(droits);
+        let pas = s.billing.undo.len();
+        assert!(fusionner(s, x, y).is_err());
+        assert_eq!((devis(s, x), devis(s, y)), (nx, ny));
+        assert_eq!((b::projects(s).len(), s.billing.undo.len()), (v.len(), pas));
+        s.billing.ui.droits = None;
+        for (de, vers) in [(x, y), (y, x)] {
+            let space = b::space(s).unwrap();
+            let p = b::project_bill(s, de).cloned().unwrap_or(ProjectBill {
+                page: de.r(),
+                space: space.r(),
+                ..Default::default()
+            });
+            let fusion = Some(vers.r());
+            b::write(s, ProjectBill { fusion, ..p }).unwrap();
+        }
+        // Un seul reste, le même partout, avec toutes les pièces.
+        let reste = x.min(y);
+        assert_eq!(b::projects(s).len(), v.len() - 1);
+        assert!(b::projects(s).iter().any(|p| p.page == reste));
+        b::rattacher(s);
+        assert_eq!(devis(s, reste), nx + ny);
+    });
+}
+
+/// Un profil sans les factures ne les trouve ni dans les exports ni dans la trésorerie.
+#[gpui_kit::test]
+fn les_exports_suivent_les_droits(cx: &mut TestAppContext) {
+    use reelin_app::export_facturation::calculer;
+    use reelin_core::droits::Droit;
+    use reelin_core::export::{Contenu, Modele};
+    let (_, app) = ouvrir("pilotage", cx);
+    for voit in [true, false] {
+        let mut droits = Droit::sans_profil();
+        droits.remove(&Droit::Achats);
+        droits.remove(&Droit::Facturer);
+        if voit {
+            droits.insert(Droit::VoirFactures);
+        }
+        session_mut(&app, cx, |s| s.billing.ui.droits = Some(droits));
+        app.read_with(cx, |a, cx| {
+            let s = a.session(cx).unwrap();
+            for contenu in Contenu::TOUS {
+                let t = calculer(
+                    s,
+                    &a.base,
+                    &Modele {
+                        contenu,
+                        ..Default::default()
+                    },
+                );
+                let ferme = matches!(contenu, Contenu::Factures | Contenu::Achats) && !voit;
+                assert_eq!(t.titres.is_empty(), ferme, "{contenu:?}");
+            }
+        });
+    }
 }
 
 /// L'en-tête du devis se compose dans sa fenêtre ; une rubrique vide ne s'imprime pas.

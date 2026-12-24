@@ -258,6 +258,60 @@ pub fn verifier(a: &Archive) -> Verification {
 /// Les fiches qui tiennent un secret ou une adresse interne : elles ne se reprennent pas.
 const JAMAIS: &[&str] = &["r.key", "bspace", "bshared"];
 
+/// L'identifiant que reprend une fiche effacée : le serveur refuse pour toujours l'ancien. Le même
+/// à chaque reprise, donc la refaire ne double rien ; effacée encore, elle en prend un autre.
+fn remplacant(id: &str, effaces: &BTreeSet<String>) -> String {
+    let mut neuf = id.to_owned();
+    while effaces.contains(&neuf) {
+        let mut o = [0; 16];
+        o.copy_from_slice(&Sha256::digest(format!("reprise {neuf}"))[..16]);
+        neuf = uuid::Builder::from_random_bytes(o).into_uuid().to_string();
+    }
+    neuf
+}
+
+/// L'archive où les fiches effacées de l'entreprise (`effaces` : leurs identifiants) en prennent un
+/// nouveau, dans leurs liens comme dans leurs fichiers.
+pub fn renouveler(a: Archive, effaces: &BTreeSet<String>) -> Archive {
+    let mut ids: BTreeSet<&str> = a.fiches.iter().map(|l| l.id.as_str()).collect();
+    ids.extend(a.fichiers.iter().map(|f| f.cle.as_str()));
+    let neufs: BTreeMap<String, String> = ids
+        .into_iter()
+        .filter(|id| effaces.contains(*id) && uuid::Uuid::parse_str(id).is_ok())
+        .map(|id| (id.to_owned(), remplacant(id, effaces)))
+        .collect();
+    if neufs.is_empty() {
+        return a;
+    }
+    fn suivre(v: &mut Value, neufs: &BTreeMap<String, String>) {
+        match v {
+            Value::String(s) => {
+                for (ancien, neuf) in neufs {
+                    if s.contains(ancien.as_str()) {
+                        *s = s.replace(ancien.as_str(), neuf);
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| suivre(x, neufs)),
+            Value::Object(o) => o.values_mut().for_each(|x| suivre(x, neufs)),
+            _ => {}
+        }
+    }
+    let mut a = a;
+    for l in &mut a.fiches {
+        let mut id = Value::String(std::mem::take(&mut l.id));
+        suivre(&mut id, &neufs);
+        l.id = id.as_str().unwrap_or_default().to_owned();
+        suivre(&mut l.contenu, &neufs);
+    }
+    for f in &mut a.fichiers {
+        if let Some(n) = neufs.get(&f.cle) {
+            f.cle = n.clone();
+        }
+    }
+    a
+}
+
 /// Ce qu'une archive ajouterait à une entreprise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reprise {
@@ -513,5 +567,40 @@ mod tests {
         let mut a = Archive::nouvelle("X", 1);
         a.format = FORMAT + 1;
         assert!(Archive::depuis_json(&a.en_json().unwrap()).is_err());
+    }
+
+    /// Une fiche effacée revient sous un autre identifiant, ses liens avec ; refaire la reprise ne
+    /// la double pas.
+    #[test]
+    fn une_fiche_effacee_revient_sous_un_autre_identifiant() {
+        let (devis, facture) = (
+            "018f0000-0000-7000-8000-000000000001",
+            "018f0000-0000-7000-8000-000000000002",
+        );
+        let mut a = Archive::nouvelle("Exemple", 1);
+        a.ajouter("bquote", devis, "", serde_json::json!({"id": devis}));
+        a.ajouter(
+            "binvoice",
+            facture,
+            "",
+            serde_json::json!({"id": facture, "quote": devis}),
+        );
+        let mut effaces = BTreeSet::from([devis.to_owned()]);
+        let b = renouveler(a.clone(), &effaces);
+        assert_ne!(b.fiches[0].id, devis);
+        assert_eq!(b.fiches[0].contenu["id"], b.fiches[0].id);
+        assert_eq!(b.fiches[1].contenu["quote"], b.fiches[0].id);
+        assert_eq!(b.fiches[1].id, facture);
+        assert_eq!(renouveler(a.clone(), &effaces), b);
+        assert!(
+            reprise(&renouveler(a.clone(), &effaces), &b)
+                .fiches
+                .is_empty()
+        );
+        // Effacée encore : encore un autre.
+        effaces.insert(b.fiches[0].id.clone());
+        let c = renouveler(a.clone(), &effaces);
+        assert!(c.fiches[0].id != b.fiches[0].id && c.fiches[0].id != devis);
+        assert_eq!(renouveler(a.clone(), &BTreeSet::new()), a);
     }
 }

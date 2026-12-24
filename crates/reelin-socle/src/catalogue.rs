@@ -8,8 +8,8 @@
 
 use crate::app::Session;
 use crate::billing as b;
-use crate::billing::{VersCleis, VersReelin};
-use reelin_core::facturation::{Rates, Unit};
+use crate::billing::VersReelin;
+use reelin_core::facturation::Unit;
 
 pub use reelin_core::catalogue::*;
 
@@ -63,10 +63,8 @@ pub fn changer_prix(
     b::save_all(
         s,
         |s, ws| {
-            ws.push(b::was::<Rates>(s, "main", r.space.c()));
-            b::write(s, r)?;
-            ws.push(b::was::<Catalogue>(s, "main", c.space.c()));
-            b::write(s, c)
+            b::also(s, ws, r)?;
+            b::also(s, ws, c)
         },
         &nom,
     )
@@ -82,10 +80,8 @@ pub fn ajuster(s: &mut Session, ids: &[String], pct: i64) -> Result<(), String> 
     b::save_all(
         s,
         |s, ws| {
-            ws.push(b::was::<Rates>(s, "main", r.space.c()));
-            b::write(s, r)?;
-            ws.push(b::was::<Catalogue>(s, "main", c.space.c()));
-            b::write(s, c)
+            b::also(s, ws, r)?;
+            b::also(s, ws, c)
         },
         &what,
     )

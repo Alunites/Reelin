@@ -126,7 +126,12 @@ pub fn centre(
             cx,
             move |this, window, cx| {
                 this.garder_message(cx);
-                if let Some(d) = this.base.pistes.get(&pid).and_then(|l| l.dossier.clone()) {
+                if let Some(d) = this
+                    .base
+                    .pistes
+                    .get(&pid)
+                    .and_then(|l| l.dossier.as_deref())
+                    .map(|d| this.base.dossier_de(d).to_owned()) {
                     this.onglet = crate::app::Onglet::Dossiers;
                     if let (Some(c), Ok(page)) = (this.cleis.clone(), d.parse::<uuid::Uuid>()) {
                         crate::facturation::aller(

@@ -214,6 +214,10 @@ impl ReelinApp {
         let Some(ici) = self.fiches_ouvertes(false, cx) else {
             return;
         };
+        let a = &match self.session(cx) {
+            Some(s) => reelin_core::archive::renouveler(a.clone(), &s.billing.effaces),
+            None => return,
+        };
         if let Some(u) = &mut self.sauvegarde_ui {
             u.occupe = None;
             u.lue = Some(Lue {

@@ -7,7 +7,7 @@ use crate::screens::pilotage::Vue;
 use crate::screens::reglages;
 use gpui_kit::{Context, Window};
 use reelin_socle::app::Session;
-use reelin_socle::screens::billing::{ProjTab, View};
+use reelin_socle::screens::billing::{Dialog, ProjTab, View};
 
 /// Change la session de la facturation ouverte.
 fn session(app: &ReelinApp, cx: &mut Context<ReelinApp>, f: impl FnOnce(&mut Session)) {
@@ -49,6 +49,20 @@ fn dossier(app: &mut ReelinApp, onglet: ProjTab, cx: &mut Context<ReelinApp>) {
     if let Some(p) = page {
         app.voir_liste(View::Project(p), cx);
     }
+}
+
+/// Un dialogue sur le dossier de `dossier`.
+fn dialogue(
+    app: &mut ReelinApp,
+    quoi: fn(cleis_core::PageId) -> Dialog,
+    cx: &mut Context<ReelinApp>,
+) {
+    dossier(app, ProjTab::Overview, cx);
+    session(app, cx, |s| {
+        if let View::Project(p) = s.billing.ui.view {
+            s.billing.ui.dialog = Some(quoi(p));
+        }
+    });
 }
 
 pub fn ouvrir(
@@ -121,6 +135,49 @@ pub fn ouvrir(
         "devis-cote" => devis(app, cx, |s| s.billing.ui.cote_a_cote = true),
         "devis-apercu" => devis(app, cx, |s| s.billing.ui.preview = true),
         "dossier" => dossier(app, ProjTab::Overview, cx),
+        "dossier-fusion" => {
+            app.voir_liste(
+                View::Projects(reelin_socle::screens::billing::Pick::All),
+                cx,
+            );
+            session(app, cx, |s| {
+                use reelin_socle::screens::bill_fusion::empechement;
+                let libre = reelin_socle::billing::projects(s)
+                    .into_iter()
+                    .find(|p| empechement(s, p.page).is_none());
+                s.billing.ui.dialog = libre.map(|p| Dialog::Fusion(p.page, None));
+            });
+        }
+        "dossier-journal" => dialogue(app, Dialog::Journal, cx),
+        "dossier-suite" => {
+            dossier(app, ProjTab::Overview, cx);
+            let mut page = None;
+            session(app, cx, |s| {
+                if let View::Project(p) = s.billing.ui.view {
+                    page = Some(p.to_string());
+                }
+            });
+            if let Some(p) = page {
+                app.dialogue_suite(&p, window, cx);
+            }
+        }
+        "devis-entete" => {
+            devis(app, cx, |_| ());
+            session(app, cx, |s| {
+                if let View::Quote(id) = s.billing.ui.view {
+                    s.billing.ui.dialog = Some(Dialog::Entete(id));
+                }
+            });
+        }
+        "relancer" => {
+            app.voir_liste(View::Invoices, cx);
+            session(app, cx, |s| {
+                let f = reelin_socle::screens::bill_relance::a_relancer(s)
+                    .first()
+                    .map(|x| (x.facture.id, x.niveau));
+                s.billing.ui.dialog = f.map(|(id, n)| Dialog::Relance(id, n));
+            });
+        }
         "dossier-temps" => dossier(app, ProjTab::Time, cx),
         "dossier-achats" => dossier(app, ProjTab::Purchases, cx),
         "note-frais" => {

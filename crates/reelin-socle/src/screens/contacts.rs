@@ -2764,13 +2764,10 @@ fn multi(
                 .tooltip(tip(tr("Open in maps")))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     let enc: String = q
-                        .chars()
-                        .map(|ch| {
-                            if ch.is_ascii_alphanumeric() {
-                                ch.to_string()
-                            } else {
-                                format!("%{:02X}", ch as u32 & 0xff)
-                            }
+                        .bytes()
+                        .map(|o| match o.is_ascii_alphanumeric() {
+                            true => char::from(o).to_string(),
+                            false => format!("%{o:02X}"),
                         })
                         .collect();
                     cx.open_url(&format!("https://www.openstreetmap.org/search?query={enc}"));

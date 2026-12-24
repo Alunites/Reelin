@@ -9,6 +9,7 @@ use cleis_core::PageId;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::facturation::ProjectBill;
 
 /// Pourquoi ce dossier ne peut pas en rejoindre un autre.
@@ -30,7 +31,7 @@ pub fn empechement(s: &Session, double: PageId) -> Option<&'static str> {
 /// `double` rejoint `garde` : devis, brouillons, achats et commandes suivent, d'un seul geste.
 /// Le temps du calendrier suit tout seul (`agenda_de`).
 pub fn fusionner(s: &mut Session, double: PageId, garde: PageId) -> Result<(), String> {
-    b::exiger(s, &[reelin_core::droits::Droit::CreerDossier])?;
+    b::exiger(s, &[Droit::CreerDossier])?;
     if let Some(e) = empechement(s, double) {
         return Err(e.into());
     }
@@ -174,6 +175,12 @@ impl SocleApp {
         garde: Option<PageId>,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .session()
+            .is_some_and(|s| empechement(s, double).is_some())
+        {
+            return self.bill_dialog(None, cx);
+        }
         let Some(garde) = garde else {
             return self.toast("Choisissez le dossier à garder", cx);
         };

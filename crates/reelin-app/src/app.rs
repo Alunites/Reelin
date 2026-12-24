@@ -1038,6 +1038,8 @@ impl ReelinApp {
         match crate::store::charger(&s.vault, &s.contacts, &mut base) {
             Ok(_) if self.base.a_jour() => {
                 self.base = base;
+                // Dossiers fusionnés compris (`suivre_facturation`).
+                self.empreinte_devis = Default::default();
                 self.annulation.suivre(&self.base);
                 self.fermer_piste_disparue();
             }

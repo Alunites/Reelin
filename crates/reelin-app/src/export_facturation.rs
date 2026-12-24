@@ -12,8 +12,21 @@ use reelin_socle::screens::commun::today;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Le profil ouvre-t-il ce contenu ? Comme les listes des mêmes pièces.
+pub fn permis(s: &Session, c: Contenu) -> bool {
+    use reelin_core::droits::Droit::*;
+    match c {
+        Contenu::Factures => b::peut(s, VoirFactures) || b::peut(s, Facturer),
+        Contenu::Achats => b::peut(s, VoirFactures) || b::peut(s, Achats),
+        Contenu::Dossiers | Contenu::Devis | Contenu::Temps => true,
+    }
+}
+
 /// Le tableau d'un modèle, avec ce que la personne connectée peut voir.
 pub fn calculer(s: &Session, base: &Base, m: &Modele) -> Tableau {
+    if !permis(s, m.contenu) {
+        return Tableau::default();
+    }
     let projets = b::projects(s);
     let temps = if m.contenu == Contenu::Temps {
         projets.iter().flat_map(|p| temps_de(s, p.page)).collect()

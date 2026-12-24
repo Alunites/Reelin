@@ -205,6 +205,9 @@ pub fn reglages(
 /// Change de vue de la facturation (onglet de Reelin choisi).
 pub fn aller(cleis: &Entity<SocleApp>, view: View, cx: &mut gpui_kit::App) {
     cleis.update(cx, |app, cx| {
+        if app.bill_vue_fermee(view, cx) {
+            return;
+        }
         if let Some(s) = app.session() {
             s.tab = Tab::Billing;
             s.billing.ui.view = view;

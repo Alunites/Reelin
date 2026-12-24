@@ -441,10 +441,11 @@ pub fn render(
         return div().size_full();
     };
     let droit = app.droit(reelin_core::droits::Droit::Objectifs, cx);
-    if !droit && app.pilotage.vue == Vue::Tresorerie {
+    let voit = app.droit(reelin_core::droits::Droit::VoirFactures, cx);
+    if !voit && app.pilotage.vue == Vue::Tresorerie {
         app.pilotage.vue = Vue::Ensemble;
     }
-    let side = colonne(app, &c, droit, t, cx);
+    let side = colonne(app, &c, voit, t, cx);
     if app.exports.ouvert {
         return div()
             .size_full()
@@ -494,7 +495,7 @@ pub fn render(
 fn colonne(
     app: &ReelinApp,
     c: &Chiffres,
-    droit: bool,
+    voit: bool,
     t: &Tokens,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
@@ -527,7 +528,7 @@ fn colonne(
             cx,
             |this, _, _| this.exports.ouvert = true,
         ));
-    if droit {
+    if voit {
         let retard = if c.en_retard > 0 {
             format!("dont {} en retard", eur(c.en_retard))
         } else {

@@ -19,6 +19,8 @@ pub struct Base {
     pub echanges: BTreeMap<String, Echange>,
     pub faits: BTreeMap<String, Fait>,
     pub dossiers: BTreeMap<String, Dossier>,
+    /// Doublons fusionnés dans un autre dossier (D-05), dits par la facturation : plus à suivre.
+    pub doublons: BTreeMap<String, String>,
     /// Fichiers de l'habillage (logos, polices).
     pub fichiers: BTreeMap<String, Fichier>,
     /// Imports de tableaux déjà faits, et les correspondances apprises.
@@ -554,27 +556,10 @@ impl Base {
         Ok(id)
     }
 
-    /// Pistes et échanges d'un dossier fusionné (`de`, `vers`) passent dans celui qui reste.
-    pub fn suivre_fusions(&mut self, fusions: &[(String, String)], quand: i64) {
-        let vers = |d: &Option<String>| {
-            let d = d.as_ref()?;
-            fusions
-                .iter()
-                .find(|(de, _)| de == d)
-                .map(|(_, v)| v.clone())
-        };
-        for l in self.pistes.values_mut() {
-            if let Some(v) = vers(&l.dossier) {
-                (l.dossier, l.modifie) = (Some(v), quand);
-                note(&mut self.a_ecrire, l);
-            }
-        }
-        for e in self.echanges.values_mut() {
-            if let Some(v) = vers(&e.dossier) {
-                (e.dossier, e.modifie) = (Some(v), quand);
-                note(&mut self.a_ecrire, e);
-            }
-        }
+    /// Le dossier où mène celui-ci : lui-même, ou celui qui reste après une fusion. Pistes et
+    /// échanges gardent le leur : défaire la fusion les ramène.
+    pub fn dossier_de<'a>(&'a self, id: &'a str) -> &'a str {
+        self.doublons.get(id).map_or(id, |v| v)
     }
 
     pub fn modifier_dossier(&mut self, d: Dossier, quand: i64) -> Result<(), Refus> {

@@ -706,8 +706,8 @@ impl SocleApp {
         cx.notify();
     }
 
-    /// Shows a Billing view (the menus closed).
-    pub fn bill_go(&mut self, v: View, cx: &mut Context<Self>) {
+    /// Le profil n'ouvre pas cette vue : le dit, et rend vrai.
+    pub fn bill_vue_fermee(&mut self, v: View, cx: &mut Context<Self>) -> bool {
         let demande: &[Droit] = match v {
             View::Invoices => &[Droit::VoirFactures, Droit::Facturer],
             View::Purchases | View::Orders | View::Recues | View::Freelancers => {
@@ -716,7 +716,12 @@ impl SocleApp {
             View::Rates => &[Droit::VoirCatalogue],
             _ => &[],
         };
-        if !demande.is_empty() && self.bill_refuse(demande, cx) {
+        !demande.is_empty() && self.bill_refuse(demande, cx)
+    }
+
+    /// Shows a Billing view (the menus closed).
+    pub fn bill_go(&mut self, v: View, cx: &mut Context<Self>) {
+        if self.bill_vue_fermee(v, cx) {
             return;
         }
         // The projects are the Library's.
@@ -3297,7 +3302,10 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
         Dialog::Fusion(page, garde) => (
             format!("Fusionner « {} »", b::project_name(s, Some(page))),
             super::bill_fusion::corps(s, page, garde, t, cx),
-            "Fusionner",
+            match super::bill_fusion::empechement(s, page) {
+                Some(_) => "Compris",
+                None => "Fusionner",
+            },
             "bill-dlg-ok",
             false,
         ),

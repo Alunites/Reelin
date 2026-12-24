@@ -89,11 +89,8 @@ impl ReelinApp {
             .map(|p| p.page.to_string())
             .collect();
         // Les pistes d'un doublon suivent dans le dossier gardé (D-05).
-        let fusions: Vec<(String, String)> = s
-            .billing
-            .projects
-            .iter()
-            .filter_map(|p| Some((p.page.to_string(), p.fusion?.to_string())))
+        let doublons = (b::fusions(s).into_iter())
+            .map(|(de, vers)| (de.to_string(), vers.to_string()))
             .collect();
         // Marquée cliente dans l'onglet Contacts, mais encore rangée avec les prospects.
         let prospection = s
@@ -111,7 +108,12 @@ impl ReelinApp {
         let quand = maintenant();
         self.base.devenir_clientes(&clientes, quand);
         self.base.suivre_etapes(&signes, &termines, quand);
-        self.base.suivre_fusions(&fusions, quand);
+        self.base.doublons = doublons;
+        c.update(cx, |a, _| {
+            if let Some(s) = a.session() {
+                b::rattacher(s);
+            }
+        });
         for id in a_ranger {
             if let Some(so) = self.base.societes.get(&id).cloned() {
                 let r = self.base.enregistrer_societe(so, quand).map(|_| ());

@@ -260,6 +260,7 @@ pub fn actions_du_jour(b: &Base, aujourdhui: &str, responsable: Option<crate::Qu
     for d in b.dossiers.values() {
         if !mien(&d.responsable, d.responsable_id.as_deref())
             || matches!(d.etape, Etape::Paye | Etape::Perdu)
+            || b.doublons.contains_key(&d.id)
         {
             continue;
         }
@@ -328,6 +329,7 @@ pub fn sans_suite(b: &Base, responsable: Option<crate::Qui>) -> (Vec<String>, Ve
         .filter(|d| {
             matches!(d.etape, Etape::AvantVente | Etape::AppelOffres)
                 && !datee(&d.echeance)
+                && !b.doublons.contains_key(&d.id)
                 && mien(&d.responsable, d.responsable_id.as_deref())
         })
         .map(|d| d.id.clone())
@@ -346,7 +348,9 @@ pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
             let dossiers: Vec<&Dossier> = b
                 .dossiers
                 .values()
-                .filter(|d| d.societe.as_deref() == Some(s.id.as_str()))
+                .filter(|d| {
+                    d.societe.as_deref() == Some(s.id.as_str()) && !b.doublons.contains_key(&d.id)
+                })
                 .collect();
             let en_cours = dossiers
                 .iter()
@@ -356,7 +360,9 @@ pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
                 .flat_map(|d| {
                     b.echanges
                         .values()
-                        .filter(move |e| e.dossier.as_deref() == Some(d.id.as_str()))
+                        .filter(move |e| {
+                            e.dossier.as_deref().map(|x| b.dossier_de(x)) == Some(d.id.as_str())
+                        })
                         .filter_map(|e| jours(&e.date))
                 })
                 .max()
@@ -399,6 +405,11 @@ mod tests {
             })
             .collect();
         assert_eq!(v, [(1, "b".to_owned()), (2, "c".to_owned())]);
+        // Un doublon fusionné n'est plus à suivre ; défaire la fusion le ramène.
+        b.doublons.insert("c".into(), "b".into());
+        assert_eq!(a_venir(&b, &s, None).len(), 1);
+        b.doublons.clear();
+        assert_eq!(a_venir(&b, &s, None).len(), 2);
     }
 
     fn base() -> (Base, String, String, String) {

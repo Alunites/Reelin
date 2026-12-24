@@ -18,6 +18,7 @@ pub mod export;
 pub mod facturation;
 pub mod fiche_projet;
 pub mod frais;
+pub mod fusions;
 pub mod historique;
 pub mod ia;
 pub mod ids;

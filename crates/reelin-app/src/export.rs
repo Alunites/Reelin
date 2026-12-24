@@ -24,10 +24,11 @@ pub const COLONNES: [&str; 12] = [
 ];
 
 /// Une ligne par piste (personnes opposées comprises, signalées en Étape).
-pub fn lignes(base: &Base) -> Vec<[String; 12]> {
+pub fn lignes(base: &Base, permise: impl Fn(&reelin_core::Piste) -> bool) -> Vec<[String; 12]> {
     let mut v: Vec<[String; 12]> = base
         .pistes
         .values()
+        .filter(|l| permise(l))
         .map(|l| {
             let p = base.personnes.get(&l.personne).cloned().unwrap_or_default();
             [
@@ -115,8 +116,12 @@ pub fn ecrire_tableau(
 }
 
 /// Écrit les pistes ; rend leur nombre.
-pub fn ecrire(base: &Base, chemin: &Path) -> anyhow::Result<usize> {
-    let lignes: Vec<Vec<Cellule>> = lignes(base)
+pub fn ecrire(
+    base: &Base,
+    chemin: &Path,
+    permise: impl Fn(&reelin_core::Piste) -> bool,
+) -> anyhow::Result<usize> {
+    let lignes: Vec<Vec<Cellule>> = lignes(base, permise)
         .into_iter()
         .map(|l| l.into_iter().map(Cellule::Texte).collect())
         .collect();
@@ -155,10 +160,12 @@ pub fn choisir_et_exporter(app: &mut ReelinApp, cx: &mut Context<ReelinApp>) {
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(Some(chemin))) = rx.await {
             let _ = this.update(cx, |this, cx| {
-                this.toast = Some(match ecrire(&this.base, &chemin) {
-                    Ok(n) => format!("{n} pistes exportées : {}", chemin.display()),
-                    Err(e) => format!("Export impossible : {e}"),
-                });
+                this.toast = Some(
+                    match ecrire(&this.base, &chemin, |l| this.piste_permise(l, cx)) {
+                        Ok(n) => format!("{n} pistes exportées : {}", chemin.display()),
+                        Err(e) => format!("Export impossible : {e}"),
+                    },
+                );
                 cx.notify();
             });
         }
@@ -178,7 +185,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for nom in ["pistes.xlsx", "pistes.csv"] {
             let f = dir.join(nom);
-            let n = super::ecrire(&b, &f).unwrap();
+            let n = super::ecrire(&b, &f, |_| true).unwrap();
             assert_eq!(n, b.pistes.len());
             let feuilles = crate::import::lire_fichier(&f).unwrap();
             let appris = Correspondances::default();

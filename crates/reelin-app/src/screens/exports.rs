@@ -100,7 +100,12 @@ pub fn centre(app: &mut ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> D
     ));
 
     let mut contenus = choix();
-    for c in Contenu::TOUS {
+    let permis = |c: &Contenu| {
+        app.session(cx)
+            .is_some_and(|s| crate::export_facturation::permis(s, *c))
+    };
+    let ouverts: Vec<_> = Contenu::TOUS.into_iter().filter(permis).collect();
+    for c in ouverts {
         contenus = contenus.child(clic(
             kit::pastille(format!("ex-c-{c:?}"), t, m.contenu == c, c.nom()),
             cx,

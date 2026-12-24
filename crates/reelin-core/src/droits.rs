@@ -96,7 +96,11 @@ pub const GROUPES: [(&str, &[Libelle]); 5] = [
                 "Accès à la prospection",
                 "Avec « Ne plus contacter », que la loi demande de noter aussitôt",
             ),
-            (PistesDesAutres, "Voir les pistes des autres", ""),
+            (
+                PistesDesAutres,
+                "Voir les pistes des autres",
+                "La page Équipe reste ouverte à tous : qui suit quelle société, pour ne pas la démarcher deux fois",
+            ),
         ],
     ),
     (

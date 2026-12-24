@@ -8,8 +8,7 @@
 use super::billing::*;
 use crate::app::{Session, SocleApp};
 use crate::billing as b;
-use crate::billing::VersCleis;
-use crate::catalogue::{self as k, Catalogue};
+use crate::catalogue::{self as k};
 use crate::catalogue_fichiers::{self as fx, EchangeUi, Format, ImportEnCours};
 use crate::theme::*;
 use crate::ui::*;
@@ -17,7 +16,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, PathPromptOptions, SharedString, div, px};
 use reelin_core::catalogue_echange::{self as ech, Changement, Choix, Sorte, Source};
-use reelin_core::facturation::{Rates, uid};
+use reelin_core::facturation::uid;
 
 fn carte(t: &Tokens) -> Div {
     div()
@@ -959,10 +958,8 @@ impl SocleApp {
             b::save_all(
                 s,
                 |s, ws| {
-                    ws.push(b::was::<Rates>(s, "main", r.space.c()));
-                    b::write(s, r)?;
-                    ws.push(b::was::<Catalogue>(s, "main", c.space.c()));
-                    b::write(s, c)
+                    b::also(s, ws, r)?;
+                    b::also(s, ws, c)
                 },
                 &quoi,
             )?;

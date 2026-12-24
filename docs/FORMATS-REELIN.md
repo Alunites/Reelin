@@ -61,7 +61,8 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
-- **24/12/2026, doublons** : `fusion` sur `bproj` (page du dossier gardé), écrit seulement pour un doublon fusionné.
+- **24/12/2026, doublons** : `fusion` sur `bproj` (page du dossier gardé), écrit seulement pour un doublon fusionné. Fusions croisées ou en chaîne : `reelin_core::fusions::finales` donne le même dossier restant sur tous les postes ; pistes et échanges gardent leur dossier d'origine.
+- **24/12/2026, reprise d'une sauvegarde** : une fiche effacée du serveur revient sous un identifiant tiré de l'ancien (`archive::renouveler`), toujours le même.
 - **24/12/2026, journal et mise en service** : nouvelle sorte `r.journal` ; `en_service` sur `r.settings`, écrit seulement quand il sert.
 - **24/12/2026, relances et trésorerie** : nouvelle sorte `r.reminder` ; `echeance` sur `bpurchase` (jour, depuis 1970) ; `solde`, `solde_jour` et `charges` sur `r.costs` (espace des administrateurs), écrits seulement quand ils servent.
 - **24/12/2026, profils** : nouvelle sorte `r.profiles` ; `signature` sur `r.member`, écrite seulement quand elle est remplie. Un droit inconnu d'une version plus ancienne y est lu « inconnu » et ne donne rien.

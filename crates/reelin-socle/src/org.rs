@@ -1399,6 +1399,8 @@ impl SocleApp {
                 bare.remembered = None;
                 save_local(&path, &key, &bare);
                 let _ = s.vault.org_pushed(&sent.rows, &sent.purged);
+                crate::billing::noter_effaces(&mut s.billing, &sent.purged);
+                crate::billing::noter_effaces(&mut s.billing, &changes.purged);
                 o.attente = Changes::default();
                 // A push holds 16 MiB at most (a file's pieces, D-157): the rest goes at once.
                 if s.vault.org_has_dirty(&key).unwrap_or(false) {
@@ -1413,6 +1415,10 @@ impl SocleApp {
                             s.billing.conflits.insert(id.clone());
                         }
                     }
+                    let effaces: Vec<_> = (refused.iter().zip(&refused_why))
+                        .filter(|(_, w)| w.starts_with("erased"))
+                        .map(|(r, _)| r.clone())
+                        .collect();
                     let spaces = s.vault.org_refused(&refused).unwrap_or_default();
                     o.full.extend(spaces);
                     o.again = true;
@@ -1426,6 +1432,14 @@ impl SocleApp {
                         )
                         .into(),
                     );
+                    if !effaces.is_empty() {
+                        crate::billing::noter_effaces(&mut s.billing, &effaces);
+                        s.toast = Some(
+                            "Des fiches reprises avaient été effacées du serveur : refaites la \
+                             reprise, elles reviendront"
+                                .into(),
+                        );
+                    }
                     // Pourquoi chaque fiche (Seamline 0.5.8), pour qui lance Reelin depuis un
                     // terminal : Reelin n'a pas encore de journal du poste.
                     for (i, (k, id)) in refused.iter().enumerate() {

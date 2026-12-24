@@ -350,6 +350,11 @@ pub fn sub_icon(title: &str) -> &'static str {
         "IA reliées par clé" | "Quelle IA pour quelle tâche" | "Mon application Claude" => {
             "sparkle"
         }
+        "Tout garder dans un fichier" => "download",
+        "Reprendre une sauvegarde" => "upload",
+        "Ce que chaque profil peut faire" => "shield",
+        "Le profil de chacun" => "users",
+        "Rejoindre une organisation" => "plus",
         "Consignes données à l'IA" => "book",
         "Règles vérifiées par Reelin" => "shield",
         "Versions précédentes" => "clock",
