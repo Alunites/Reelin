@@ -91,6 +91,7 @@ mod tests {
 
     #[test]
     fn money_format() {
+        let _en = crate::i18n::scoped("en");
         assert_eq!(money_cents(167_976, "EUR"), "€1,679.76");
         assert_eq!(money_cents(999, "USD"), "$9.99");
         assert_eq!(money_cents(-50, "EUR"), "-€0.50");
@@ -159,6 +160,7 @@ pub fn civil(days: i64) -> (i64, u32, u32) {
 mod date_tests {
     #[test]
     fn dates() {
+        let _en = crate::i18n::scoped("en");
         assert_eq!(super::date(0), "Jan 1, 1970");
         assert_eq!(super::date(1_795_579_200), "Nov 25, 2026");
         assert_eq!(super::civil(19_782), (2024, 2, 29));
@@ -253,6 +255,7 @@ fn one_decimal(v: f64) -> String {
 mod time_tests {
     #[test]
     fn times() {
+        let _en = crate::i18n::scoped("en");
         assert_eq!(
             super::date_time(1_795_564_800 + 9 * 3600 + 12 * 60),
             "Nov 25, 2026, 9:12 AM"

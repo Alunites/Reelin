@@ -47,7 +47,6 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             reelin_socle::assets::load_fonts(cx);
-            reelin_socle::i18n::set_language("fr");
             let appearance = Appearance {
                 mode,
                 dark_logo: false,

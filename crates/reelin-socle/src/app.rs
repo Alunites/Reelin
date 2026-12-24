@@ -1472,7 +1472,6 @@ impl SocleApp {
 
     /// Applies theme and accent from the preferences (and remembers them for the unlock screen).
     pub fn apply_appearance(&mut self, prefs: &Preferences, cx: &mut Context<Self>) {
-        crate::i18n::set_language(&prefs.language);
         self.update.pre = prefs.update_prereleases;
         let mut a = Appearance::from_prefs(prefs);
         if let Some(m) = self.forced_mode {

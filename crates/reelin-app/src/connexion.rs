@@ -227,10 +227,7 @@ pub fn ouvrir_bac_a_sable<V: 'static>(
         app.no_shortcuts = true;
         app.update.enabled = false;
         app.enter(vault, window, cx);
-        // Cleis prend la langue de ses préférences à l'ouverture : Reelin est en français.
-        reelin_socle::i18n::set_language("fr");
         if let Some(s) = app.session() {
-            s.prefs.language = "fr".into();
             // L'organisation de démonstration (en mémoire) ; les espaces Facturation et
             // Admins, eux, restent dans le coffre après la première ouverture.
             reelin_socle::demo::org(s);
@@ -310,7 +307,6 @@ pub fn ouvrir_entreprise<V: 'static>(
         app.nom_reel = true;
         // Les mises à jour sont celles de Reelin.
         app.update.enabled = false;
-        reelin_socle::i18n::set_language("fr");
         if existe {
             app.show_unlock(window, cx);
         } else if let Some(a) = crate::entreprise::attente(&crate::entreprise::coffre_actif()) {
@@ -334,12 +330,9 @@ pub fn ouvrir_entreprise<V: 'static>(
     Ok(app)
 }
 
-/// À l'ouverture du vrai coffre : l'anglais des préférences de Cleis remplacé par le français,
-/// le violet de la charte tant qu'aucune couleur n'est choisie, l'onglet de la facturation.
+/// À l'ouverture du vrai coffre : le violet de la charte tant qu'aucune couleur n'est choisie, l'onglet de la facturation.
 pub fn apres_ouverture(app: &mut SocleApp, cx: &mut Context<SocleApp>) {
-    reelin_socle::i18n::set_language("fr");
     if let Some(s) = app.session() {
-        s.prefs.language = "fr".into();
         s.tab = Tab::Billing;
     }
     app.load_pages();
@@ -348,7 +341,6 @@ pub fn apres_ouverture(app: &mut SocleApp, cx: &mut Context<SocleApp>) {
             if p.accent.is_none() {
                 p.accent = Some("#494a6a".into());
             }
-            p.language = "fr".into();
         },
         cx,
     );

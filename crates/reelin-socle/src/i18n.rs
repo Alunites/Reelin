@@ -1,5 +1,6 @@
 //! Interface language (audit U-9, D-71): English in the code, French from `i18n/fr.json`
-//! (English text → French text). `tr` gives the text of the language chosen in Preferences;
+//! (English text → French text). The interface of Reelin is in French; only a document may be
+//! written in another language (`scoped`). `tr` gives the text in the current language;
 //! `trf!` fills `{}` (or `{0}`, `{1}`…) in a translated template. A text missing from the file
 //! stays in English. The same English word with two meanings carries its context after `@@`
 //! (`Copy@@place`: a copy, not the verb), shown without it.
@@ -7,9 +8,6 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU8, Ordering};
-
-static LANG: AtomicU8 = AtomicU8::new(0);
 
 static FR: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
     let map: HashMap<String, String> =
@@ -18,15 +16,6 @@ static FR: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
         .map(|(k, v)| -> (&'static str, &'static str) { (k.leak(), v.leak()) })
         .collect()
 });
-
-/// Sets the language from a BCP 47 tag (`en`, `fr`, `fr-FR`); anything else is English.
-pub fn set_language(tag: &str) {
-    let fr = tag
-        .split(['-', '_'])
-        .next()
-        .is_some_and(|p| p.eq_ignore_ascii_case("fr"));
-    LANG.store(u8::from(fr), Ordering::Relaxed);
-}
 
 thread_local! {
     /// The language of a document being written on this thread (see [`scoped`]).
@@ -58,8 +47,7 @@ pub fn current_tag() -> &'static str {
 }
 
 pub fn is_french() -> bool {
-    DOC.with(|d| d.get())
-        .unwrap_or_else(|| LANG.load(Ordering::Relaxed) == 1)
+    DOC.with(|d| d.get()).unwrap_or(true)
 }
 
 /// The text in the chosen language.
@@ -247,6 +235,7 @@ mod tests {
 
     #[test]
     fn context_after_two_ats() {
+        let _en = scoped("en");
         // English shows the word alone; French has its own text for this meaning.
         assert_eq!(tr("Copy@@place"), "Copy");
         assert_eq!(FR.get("Copy@@place").copied(), Some("Copie"));
