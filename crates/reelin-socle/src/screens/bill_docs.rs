@@ -4760,6 +4760,16 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
             format!("{}{note}", crate::format::date_time(st.at)),
         ));
     }
+    for r in super::bill_relance::de(s, id) {
+        let qui = r
+            .par
+            .map(|m| format!(" · {}", b::member(s, m.c()).0))
+            .unwrap_or_default();
+        steps.push((
+            r.niveau.nom().to_owned(),
+            format!("{}{qui}", super::billing::jour_fr(r.jour)),
+        ));
+    }
     for (n, (a, b2)) in steps.iter().enumerate() {
         hist = hist.child(
             div()
@@ -4804,6 +4814,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
         div()
             .mt(px(10.))
             .flex()
+            .flex_wrap()
             .gap(px(6.))
             .child(
                 button("binv-state", t, BtnKind::Default, true)
@@ -4825,7 +4836,23 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                         }))
                         .test_support(),
                 )
-            }),
+            })
+            .when(
+                avoirs.retard(i, super::commun::today()).is_some()
+                    && i.state() != InvoiceState::Disputed
+                    && b::peut(s, reelin_core::droits::Droit::Facturer),
+                |d| {
+                    d.child(
+                        button("binv-relancer", t, BtnKind::Default, true)
+                            .child(icon("mail", 12., t.text_muted))
+                            .child("Relancer")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.bill_ouvrir_relance(id, cx)),
+                            )
+                            .test_support(),
+                    )
+                },
+            ),
     );
     // Checked before sending.
     let mut checked = card(t).flex_1().min_w_0().child(card_head(
@@ -5436,6 +5463,20 @@ fn purchase_panel(
                                             cx,
                                         )),
                                 ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(label("À payer avant le"))
+                                .child(super::billing::date_ou_vide(
+                                    s,
+                                    k("echeance"),
+                                    p.echeance,
+                                    t,
+                                    cx,
+                                )),
                         )
                         .child(
                             div()

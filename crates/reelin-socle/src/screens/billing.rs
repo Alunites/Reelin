@@ -252,6 +252,8 @@ pub enum Dialog {
     Frais,
     /// Reelin : le descriptif d'une ligne, sur plusieurs lignes.
     Descriptif(DocId, usize),
+    /// Reelin : relancer une facture impayée (F8).
+    Relance(DocId, reelin_core::relance::Niveau),
 }
 
 /// A box typed in: its text, and the value it was last filled with.
@@ -1092,6 +1094,8 @@ fn commit_purchase(s: &mut Session, id: &str, f: &str, v: &str) -> Result<(), St
         "vat" => p.vat = montant(v)?,
         "desc" => p.description = v.to_owned(),
         "date" => p.date = lire_jour(v).ok_or_else(|| tr("Not a date").to_owned())?,
+        "echeance" if v.is_empty() => p.echeance = None,
+        "echeance" => p.echeance = Some(lire_jour(v).ok_or_else(|| tr("Not a date").to_owned())?),
         _ => {}
     }
     let what = p.supplier_name.clone();
@@ -3269,6 +3273,13 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             true,
         ),
+        Dialog::Relance(id, n) => (
+            format!("Relancer {}", b::invoice(s, id)?.number),
+            super::bill_relance::corps(s, id, n, t, cx)?,
+            "Ouvrir l'e-mail",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Descriptif(id, i) => (
             "Descriptif".to_owned(),
             super::bill_devis::corps_descriptif(s, id, i, t)?,
@@ -3339,7 +3350,11 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                         "bill-dlg",
                         dialog_box(t)
                             .occlude()
-                            .w(px(if d == Dialog::Frais { 740. } else { 440. }))
+                            .w(px(match d {
+                                Dialog::Frais => 740.,
+                                Dialog::Relance(..) => 560.,
+                                _ => 440.,
+                            }))
                             .child(div().font_weight(W_STRONG).mb(px(12.)).child(title))
                             .child(body)
                             .child(
@@ -3427,6 +3442,7 @@ impl SocleApp {
                 }
                 return;
             }
+            Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
             Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),
             Dialog::Frais => return self.bill_frais_ok(cx),

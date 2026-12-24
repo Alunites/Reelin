@@ -145,7 +145,23 @@ fn facturation(r: &mut String) {
             space,
             jour: Some(9),
             sur_facture: vec![MemberId(u(2))],
+            solde: Some(11),
+            solde_jour: 12,
+            charges: 13,
             updated: 10,
+        },
+    );
+    relue(
+        r,
+        "r.reminder",
+        &reelin_core::relance::Relance {
+            id: u(6).to_string(),
+            space,
+            facture: u(7),
+            jour: 14,
+            niveau: reelin_core::relance::Niveau::Demeure,
+            par: Some(MemberId(u(2))),
+            updated: 15,
         },
     );
     relue(

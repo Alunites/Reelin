@@ -14,6 +14,7 @@ use reelin_core::electronique::{Envoi, Recue};
 use reelin_core::facturation::*;
 use reelin_core::modeles::ModeleDevis;
 use reelin_core::numerotation::Emission;
+use reelin_core::relance::Relance;
 use reelin_core::temps::{self, TempsValide};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -48,6 +49,8 @@ pub struct Billing {
     /// Reelin : la transmission électronique des factures, et les factures reçues.
     pub envois: Vec<Envoi>,
     pub recues: Vec<Recue>,
+    /// Reelin : les relances des factures impayées (F8).
+    pub relances: Vec<Relance>,
     /// Le tour en cours du suivi de la plateforme (`plateforme.rs`) ; un nouveau arrête l'ancien.
     pub suivi: u64,
     /// Les émissions en attente ont été reprises depuis l'ouverture.
@@ -148,6 +151,7 @@ rec!(ModeleDevis, "r.template", modeles, |r| r.id.clone());
 rec!(Conditions, "r.terms", conditions, |r| r.id.clone());
 rec!(Envoi, "r.transmission", envois, |r| r.id.clone());
 rec!(Recue, "r.received", recues, |r| r.id.clone());
+rec!(Relance, "r.reminder", relances, |r| r.id.clone());
 
 /// Une commande est rangée sous son seul identifiant, datée en millisecondes, depuis D-38.
 impl Rec for Commande {
@@ -217,6 +221,9 @@ pub fn recues(s: &Session) -> Vec<&Recue> {
 pub fn recue(s: &Session, id: DocId) -> Option<&Recue> {
     let id = id.to_string();
     in_space::<Recue>(s, space(s)).find(|r| r.id == id)
+}
+pub fn relances(s: &Session) -> impl Iterator<Item = &Relance> {
+    in_space(s, space(s))
 }
 pub fn modeles(s: &Session) -> Vec<&ModeleDevis> {
     let mut v: Vec<_> = in_space::<ModeleDevis>(s, space(s)).collect();
@@ -319,6 +326,7 @@ pub fn reprendre(
         Conditions,
         Envoi,
         Recue,
+        Relance,
         Commande,
         Emission
     ))
@@ -369,6 +377,7 @@ pub fn reload(s: &mut Session) {
     load::<Conditions>(s);
     load::<Envoi>(s);
     load::<Recue>(s);
+    load::<Relance>(s);
 }
 
 /// Avant de recevoir les fiches des collègues : nos factures émises que cette réception remplace,
@@ -509,6 +518,7 @@ fn permis(s: &Session, sorte: &str, fiche: &serde_json::Value) -> Result<(), Str
                 exiger(s, &[Achats])
             }
         }
+        "r.reminder" => exiger(s, &[Facturer]),
         "r.order" | "r.received" => exiger(s, &[Achats]),
         "r.catalog" | "r.template" => exiger(s, &[Catalogue]),
         "bproj" => exiger(s, &[CreerDossier, Devis, Achats, Facturer]),
@@ -987,6 +997,7 @@ fn etat(s: &Session, w: &Was) -> Option<String> {
         "r.template" => de::<ModeleDevis>(s, w),
         "r.terms" => de::<Conditions>(s, w),
         "r.received" => de::<Recue>(s, w),
+        "r.reminder" => de::<Relance>(s, w),
         "contact" => s
             .contacts
             .iter()
@@ -1115,6 +1126,7 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "r.template" => put_back::<ModeleDevis>(s, w),
         "r.terms" => put_back::<Conditions>(s, w),
         "r.received" => put_back::<Recue>(s, w),
+        "r.reminder" => put_back::<Relance>(s, w),
         // Ce que la plateforme a reçu ne se reprend pas ; un statut noté à la main, si.
         "r.transmission" => {
             if envoi_de(s, &w.id).is_some_and(|e| !e.plateforme.is_empty()) {

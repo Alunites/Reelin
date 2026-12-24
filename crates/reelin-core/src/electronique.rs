@@ -584,6 +584,7 @@ impl Lue {
             supplier_name: self.vendeur.clone(),
             number: self.numero.clone(),
             date: self.date.unwrap_or(0),
+            echeance: self.echeance,
             excl: self.signe(self.ht),
             vat: self.signe(self.tva),
             description: self.lignes.first().map(|l| l.0.clone()).unwrap_or_default(),

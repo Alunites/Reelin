@@ -14,7 +14,18 @@ pub struct CoutInterne {
     pub jour: Option<i64>,
     /// Les membres payés sur facture : leur temps est déjà compté dans les achats.
     pub sur_facture: Vec<MemberId>,
+    /// Trésorerie : le solde du compte et le jour où il a été relevé, les charges fixes d'un mois.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solde: Option<i64>,
+    #[serde(skip_serializing_if = "nul")]
+    pub solde_jour: i64,
+    #[serde(skip_serializing_if = "nul")]
+    pub charges: i64,
     pub updated: i64,
+}
+
+fn nul(n: &i64) -> bool {
+    *n == 0
 }
 
 impl CoutInterne {

@@ -15,6 +15,7 @@ pub mod reglages;
 pub mod reglages_ia;
 pub mod sauvegarde;
 pub mod suites;
+pub mod tresorerie;
 pub mod trouver;
 
 use crate::app::ReelinApp;

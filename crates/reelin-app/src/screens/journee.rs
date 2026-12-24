@@ -170,11 +170,20 @@ pub fn render(
             }));
         }
     }
-    if !attentes.is_empty() && matches!(filtre, FiltreJour::Tout | FiltreJour::Dossiers) {
-        vide = false;
-        liste = liste.child(groupe(t, "À valider", "", attentes.len()));
-        for a in &attentes {
-            liste = liste.child(ligne_attente(t, a, cx));
+    if matches!(filtre, FiltreJour::Tout | FiltreJour::Dossiers) {
+        for titre in ["À valider", "Factures à relancer", "Factures à payer"] {
+            let v: Vec<_> = attentes
+                .iter()
+                .filter(|a| titre_attente(a) == titre)
+                .collect();
+            if v.is_empty() {
+                continue;
+            }
+            vide = false;
+            liste = liste.child(groupe(t, titre, "", v.len()));
+            for a in v {
+                liste = liste.child(ligne_attente(t, a, cx));
+            }
         }
     }
     if vide {
@@ -262,7 +271,15 @@ pub fn render(
     }
 }
 
-/// Un devis à accorder ou du temps à valider : le clic ouvre le devis ou le temps du dossier.
+fn titre_attente(a: &Attente) -> &'static str {
+    match a {
+        Attente::Accord { .. } | Attente::Temps { .. } => "À valider",
+        Attente::Relance { .. } => "Factures à relancer",
+        Attente::APayer { .. } => "Factures à payer",
+    }
+}
+
+/// Ce qui attend la personne : le clic l'ouvre là où cela se règle.
 fn ligne_attente(t: &Tokens, a: &Attente, cx: &mut Context<ReelinApp>) -> impl IntoElement + use<> {
     use reelin_socle::screens::billing::View;
     match a {
@@ -315,6 +332,63 @@ fn ligne_attente(t: &Tokens, a: &Attente, cx: &mut Context<ReelinApp>) -> impl I
                 }
             })
             .into_any_element()
+        }
+        Attente::Relance {
+            facture,
+            numero,
+            client,
+            reste,
+            retard,
+            niveau,
+        } => {
+            let id = *facture;
+            let row = div()
+                .id(SharedString::from(format!("jr-{id}")))
+                .child(rangee(
+                    t,
+                    client.clone(),
+                    numero.clone(),
+                    reste.clone(),
+                    format!("{} · {retard} j de retard", niveau.nom()),
+                    Tone::Warn,
+                ));
+            clic(row, cx, move |this, _, cx| {
+                this.voir_liste(View::Invoices, cx);
+                if let Some(c) = this.cleis.clone() {
+                    c.update(cx, |a, cx| {
+                        if let Some(s) = a.session() {
+                            s.billing.ui.invoice = Some(id);
+                        }
+                        a.bill_ouvrir_relance(id, cx);
+                    });
+                }
+            })
+            .into_any_element()
+        }
+        Attente::APayer {
+            achat,
+            fournisseur,
+            numero,
+            montant,
+            dans,
+        } => {
+            let id = *achat;
+            let (detail, ton) = match dans {
+                0 => ("À payer aujourd'hui".to_owned(), Tone::Warn),
+                d if *d < 0 => (format!("Échue depuis {} j", -d), Tone::Warn),
+                d => (format!("À payer dans {d} j"), Tone::Neutral),
+            };
+            let row = div()
+                .id(SharedString::from(format!("jy-{id}")))
+                .child(rangee(
+                    t,
+                    fournisseur.clone(),
+                    numero.clone(),
+                    montant.clone(),
+                    detail,
+                    ton,
+                ));
+            clic(row, cx, move |this, _, cx| this.voir_achat(id, cx)).into_any_element()
         }
     }
 }
@@ -369,7 +443,7 @@ fn rangee(
         .hover(|d| d.bg(t.surface_hover))
         .child(
             div()
-                .w(px(280.))
+                .w(px(220.))
                 .flex_none()
                 .min_w_0()
                 .flex()
@@ -383,7 +457,7 @@ fn rangee(
                         .child(sous),
                 ),
         )
-        .child(div().w(px(150.)).flex_none().child(valeur))
+        .child(div().w(px(200.)).flex_none().truncate().child(valeur))
         .child(
             div()
                 .flex_1()

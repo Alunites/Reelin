@@ -3,6 +3,7 @@
 
 use crate::app::{FiltrePistes, Onglet, ReelinApp};
 use crate::screens::ajouter::Moyen;
+use crate::screens::pilotage::Vue;
 use crate::screens::reglages;
 use gpui_kit::{Context, Window};
 use reelin_socle::app::Session;
@@ -84,6 +85,9 @@ pub fn ouvrir(
         "objectif" => app.dialogue_objectif(window, cx),
         "palette" => app.ouvrir_palette(window, cx),
         "exports" => app.exports.ouvert = true,
+        "tresorerie" => app.pilotage.vue = Vue::Tresorerie,
+        "par-marque" => app.pilotage.vue = Vue::Marques,
+        "par-client" => app.pilotage.vue = Vue::Clients,
         "reglages" => app.dialogue_reglages(window, cx),
         "regles" => app.ouvrir_page_reglages(reglages::REGLES, window, cx),
         "ia" => app.ouvrir_page_reglages(reglages::IA, window, cx),

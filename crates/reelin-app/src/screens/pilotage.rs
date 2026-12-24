@@ -23,6 +23,7 @@ pub enum Vue {
     Marques,
     Responsables,
     Clients,
+    Tresorerie,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub struct PilotageUi {
     filtre: Filtre,
     menu: Option<Menu>,
     case: Option<Case>,
+    pub tresorerie: super::tresorerie::TresorerieUi,
 }
 
 impl PilotageUi {
@@ -61,15 +63,17 @@ impl PilotageUi {
     }
     /// Échap : ferme le menu ou la case ouverts.
     pub fn fermer(&mut self) -> bool {
-        self.menu.take().is_some() || self.case.take().is_some()
+        self.menu.take().is_some()
+            || self.case.take().is_some()
+            || self.tresorerie.saisie.take().is_some()
     }
 }
 
-fn eur(c: i64) -> String {
+pub(super) fn eur(c: i64) -> String {
     b::whole(c, "EUR")
 }
 
-fn signe(c: i64) -> String {
+pub(super) fn signe(c: i64) -> String {
     format!("{}{}", if c > 0 { "+ " } else { "" }, eur(c))
 }
 
@@ -224,7 +228,7 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
     };
     let groupes = grouper(app, &c, ui.vue, per);
     let titre = match ui.vue {
-        Vue::Ensemble => "Chiffre d'affaires et marge",
+        Vue::Ensemble | Vue::Tresorerie => "Chiffre d'affaires et marge",
         Vue::Marques => "Par marque",
         Vue::Responsables => "Par responsable",
         Vue::Clients => "Par client",
@@ -293,7 +297,7 @@ fn grouper(app: &ReelinApp, c: &Chiffres, vue: Vue, per: (usize, usize)) -> Vec<
     v
 }
 
-fn carte(t: &Tokens) -> Div {
+pub(super) fn carte(t: &Tokens) -> Div {
     div()
         .p(px(16.))
         .flex()
@@ -437,6 +441,9 @@ pub fn render(
         return div().size_full();
     };
     let droit = app.droit(reelin_core::droits::Droit::Objectifs, cx);
+    if !droit && app.pilotage.vue == Vue::Tresorerie {
+        app.pilotage.vue = Vue::Ensemble;
+    }
     let side = colonne(app, &c, droit, t, cx);
     if app.exports.ouvert {
         return div()
@@ -444,6 +451,13 @@ pub fn render(
             .flex()
             .child(side)
             .child(super::exports::centre(app, t, cx));
+    }
+    if app.pilotage.vue == Vue::Tresorerie {
+        return div()
+            .size_full()
+            .flex()
+            .child(side)
+            .child(super::tresorerie::centre(app, t, cx));
     }
     let per = periode(app.pilotage.periode);
     let mut corps = div()
@@ -521,6 +535,22 @@ fn colonne(
         };
         side = side
             .child(kit::side_title(t, "Trésorerie"))
+            .child(clic(
+                kit::side_item(
+                    "pl-tresorerie",
+                    t,
+                    "Prévision",
+                    None,
+                    None,
+                    !app.exports.ouvert && app.pilotage.vue == Vue::Tresorerie,
+                ),
+                cx,
+                |this, _, _| {
+                    this.exports.ouvert = false;
+                    this.pilotage.fermer();
+                    this.pilotage.vue = Vue::Tresorerie;
+                },
+            ))
             .child(clic(
                 kit::side_item(
                     "pl-encaisser",
@@ -930,7 +960,7 @@ fn detail(c: &Chiffres, col: &Colonne, t: &Tokens, cx: &mut Context<ReelinApp>) 
 }
 
 /// Une case de tableau : `None` prend la place qui reste.
-fn cellule(w: Option<f32>, el: impl IntoElement) -> Div {
+pub(super) fn cellule(w: Option<f32>, el: impl IntoElement) -> Div {
     match w {
         Some(w) => div().w(px(w)).flex_none().flex().justify_end(),
         None => div().flex_1().min_w_0().flex().truncate(),
@@ -938,7 +968,7 @@ fn cellule(w: Option<f32>, el: impl IntoElement) -> Div {
     .child(el)
 }
 
-fn rangee(t: &Tokens, titre: bool) -> Div {
+pub(super) fn rangee(t: &Tokens, titre: bool) -> Div {
     div()
         .h(px(34.))
         .flex()
@@ -1506,6 +1536,18 @@ impl ReelinApp {
                 if let Some(s) = a.session() {
                     let v = pages.into_iter().map(|p| p.c()).collect();
                     s.billing.ui.choisis = Some((nom, v));
+                }
+            });
+        }
+    }
+
+    /// Une facture fournisseur, ouverte dans la liste des achats.
+    pub fn voir_achat(&mut self, id: reelin_core::facturation::DocId, cx: &mut Context<Self>) {
+        self.voir_liste_filtree(View::Purchases, Liste::Tout, Some(Bought::All), cx);
+        if let Some(c) = &self.cleis {
+            c.update(cx, |a, _| {
+                if let Some(s) = a.session() {
+                    s.billing.ui.purchase = Some(id);
                 }
             });
         }

@@ -228,12 +228,34 @@ pub enum Attente {
         client: String,
         personnes: usize,
     },
+    /// Une facture impayée à relancer (F8).
+    Relance {
+        facture: reelin_core::facturation::DocId,
+        numero: String,
+        client: String,
+        reste: String,
+        retard: i64,
+        niveau: reelin_core::relance::Niveau,
+    },
+    /// Une facture fournisseur dont l'échéance approche.
+    APayer {
+        achat: reelin_core::facturation::DocId,
+        fournisseur: String,
+        numero: String,
+        montant: String,
+        /// Jours avant l'échéance (négatif : passée).
+        dans: i64,
+    },
 }
 
-/// Les devis à accorder (administrateurs), puis le temps à valider des dossiers terminés : le
-/// sien, ou celui de l'équipe pour qui en est responsable.
+/// Une facture fournisseur est rappelée cette semaine-là.
+const RAPPEL_ACHAT: i64 = 7;
+
+/// Les devis à accorder (administrateurs), les factures à relancer et à payer (selon les droits),
+/// puis le temps à valider des dossiers terminés : le sien, ou celui de l'équipe pour qui en est
+/// responsable.
 pub fn attentes(s: &reelin_socle::app::Session) -> Vec<Attente> {
-    use reelin_core::marges;
+    use reelin_core::{droits::Droit, marges};
     use reelin_socle::billing::{self as b, VersCleis};
     let mut v = vec![];
     if b::is_admin(s) {
@@ -253,6 +275,35 @@ pub fn attentes(s: &reelin_socle::app::Session) -> Vec<Attente> {
                     .join(" ; "),
             });
         }
+    }
+    if b::peut(s, Droit::Facturer) {
+        for x in reelin_socle::screens::bill_relance::a_relancer(s) {
+            v.push(Attente::Relance {
+                facture: x.facture.id,
+                numero: x.facture.number.clone(),
+                client: x.facture.client.shown_name().to_owned(),
+                reste: b::whole(x.facture.eur(x.reste), "EUR"),
+                retard: x.retard,
+                niveau: x.niveau,
+            });
+        }
+    }
+    if b::peut(s, Droit::Achats) {
+        let jour = reelin_socle::screens::commun::today();
+        let mut a: Vec<_> = b::purchases(s)
+            .into_iter()
+            .filter(|p| p.due())
+            .filter_map(|p| Some((p.echeance? - jour, p)))
+            .filter(|(dans, _)| *dans <= RAPPEL_ACHAT)
+            .collect();
+        a.sort_by_key(|(dans, _)| *dans);
+        v.extend(a.into_iter().map(|(dans, p)| Attente::APayer {
+            achat: p.id,
+            fournisseur: p.supplier_name.clone(),
+            numero: p.number.clone(),
+            montant: b::whole(p.excl + p.vat, "EUR"),
+            dans,
+        }));
     }
     let moi = b::me(s);
     if moi.is_none() {

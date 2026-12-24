@@ -31,11 +31,13 @@ pub mod numerotation;
 pub mod parcours;
 pub mod pilotage;
 pub mod prospection;
+pub mod relance;
 pub mod rgpd;
 pub mod rules;
 pub mod simulation;
 pub mod temps;
 pub mod texte;
+pub mod tresorerie;
 
 pub use base::Base;
 pub use model::*;

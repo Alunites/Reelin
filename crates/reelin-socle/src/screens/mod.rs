@@ -10,6 +10,7 @@ pub mod bill_frais;
 pub mod bill_modeles;
 pub mod bill_projects;
 pub mod bill_rates;
+pub mod bill_relance;
 pub mod billing;
 pub mod calendar;
 pub mod columns;

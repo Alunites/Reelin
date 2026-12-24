@@ -858,14 +858,19 @@ impl SocleApp {
     /// La zone de texte du dialogue « Descriptif », faite quand il s'ouvre.
     pub fn bill_zone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
-        let Some(Dialog::Descriptif(id, i)) = s.billing.ui.dialog else {
-            s.billing.ui.zone = None;
-            return;
+        let texte = match s.billing.ui.dialog {
+            Some(Dialog::Descriptif(..) | Dialog::Relance(..)) if s.billing.ui.zone.is_some() => {
+                return;
+            }
+            Some(Dialog::Descriptif(id, i)) => texte_ligne(s, id, i).unwrap_or_default(),
+            Some(Dialog::Relance(id, n)) => super::bill_relance::texte(s, id, n)
+                .map(|x| x.1)
+                .unwrap_or_default(),
+            _ => {
+                s.billing.ui.zone = None;
+                return;
+            }
         };
-        if s.billing.ui.zone.is_some() {
-            return;
-        }
-        let texte = texte_ligne(s, id, i).unwrap_or_default();
         let zone = cx.new(|cx| {
             let mut z = TextareaState::new(window, cx).auto_grow(5, 14);
             z.set_value(texte, window, cx);

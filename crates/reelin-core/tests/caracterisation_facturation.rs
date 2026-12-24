@@ -1133,6 +1133,7 @@ fn formats(r: &mut String) {
         supplier_name: "Prestataire Exemple".into(),
         number: "FA-1".into(),
         date: 5,
+        echeance: None,
         excl: 120_000,
         vat: 24_000,
         description: "Cadreur".into(),

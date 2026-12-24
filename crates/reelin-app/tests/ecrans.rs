@@ -430,7 +430,11 @@ fn un_devis_demande_un_accord(cx: &mut TestAppContext) {
     cliquer(h, "bq-accord", cx);
     session(&app, cx, |s| {
         assert!(b::quote(s, id).unwrap().accord.as_ref().unwrap().donne);
-        assert!(reelin_app::facturation::attentes(s).is_empty());
+        assert!(
+            !reelin_app::facturation::attentes(s)
+                .iter()
+                .any(|a| matches!(a, reelin_app::facturation::Attente::Accord { .. }))
+        );
     });
     socle.update(cx, |a, cx| a.bill_quote_status(id, QuoteStatus::Sent, cx));
     session(&app, cx, |s| {
@@ -1583,4 +1587,69 @@ fn une_sauvegarde_rend_ce_qui_manque(cx: &mut TestAppContext) {
                 .is_empty()
         );
     });
+}
+
+/// Ma journée propose la relance ; le texte relu est copié et la relance notée, une seule fois.
+#[gpui_kit::test]
+fn une_facture_en_retard_se_relance(cx: &mut TestAppContext) {
+    use reelin_core::relance::Niveau;
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::bill_relance::a_relancer;
+    let (h, app) = ouvrir("journee", cx);
+    let id = session(&app, cx, |s| {
+        let v = a_relancer(s);
+        assert!(v.iter().all(|x| x.niveau == Niveau::Rappel));
+        v.first().expect("une facture en retard").facture.id
+    });
+    let ligne: &'static str = Box::leak(format!("jr-{id}").into_boxed_str());
+    cliquer(h, ligne, cx);
+    cx.run_until_parked();
+    let zone = session(&app, cx, |s| s.billing.ui.zone.clone().expect("le texte"));
+    cx.update_window(h, |_, w, cx| {
+        zone.update(cx, |z, cx| {
+            assert!(z.value().contains("reste à régler"));
+            z.set_value("Relu. Bien à vous.", w, cx)
+        });
+    })
+    .unwrap();
+    cliquer(h, "relance-copier", cx);
+    session(&app, cx, |s| {
+        let v: Vec<_> = b::relances(s).collect();
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].facture, v[0].niveau), (id, Niveau::Rappel));
+        assert!(a_relancer(s).iter().all(|x| x.facture.id != id));
+    });
+    let copie = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
+    assert!(copie.contains("Bien à vous."), "{copie}");
+    // La suivante monte d'un cran.
+    cliquer(h, "binv-relancer", cx);
+    session(&app, cx, |s| {
+        assert_eq!(
+            s.billing.ui.dialog,
+            Some(reelin_socle::screens::billing::Dialog::Relance(
+                id,
+                Niveau::Ferme
+            ))
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn la_tresorerie_part_du_solde_saisi(cx: &mut TestAppContext) {
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("pilotage", cx);
+    cliquer(h, "pl-tresorerie", cx);
+    cliquer(h, "tr-solde", cx);
+    let champ = app.read_with(cx, |a, _| {
+        a.pilotage.tresorerie.saisie.as_ref().unwrap().champ()
+    });
+    ecrire_dans(h, &champ, "12 500", cx);
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    session(&app, cx, |s| {
+        assert_eq!(b::cout_interne(s).unwrap().solde, Some(1_250_000));
+        let v = reelin_app::screens::tresorerie::attendus(s);
+        assert!(v.iter().any(|x| x.cents > 0) && v.iter().any(|x| x.cents < 0));
+    });
+    cliquer(h, "tr-mois-1", cx);
 }

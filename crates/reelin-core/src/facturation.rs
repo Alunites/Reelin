@@ -1118,6 +1118,9 @@ pub struct Purchase {
     pub supplier_name: String,
     pub number: String,
     pub date: i64,
+    /// Reelin : à payer avant ce jour, quand la facture le dit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub echeance: Option<i64>,
     pub excl: i64,
     pub vat: i64,
     pub description: String,
@@ -1146,6 +1149,13 @@ impl Purchase {
     /// A cost of the project (a disputed one is not counted).
     pub fn counts(&self) -> bool {
         self.status != PurchaseStatus::Disputed
+    }
+    /// Pas encore payée ; une facture contestée attend.
+    pub fn due(&self) -> bool {
+        matches!(
+            self.status,
+            PurchaseStatus::Received | PurchaseStatus::Approved
+        )
     }
 }
 

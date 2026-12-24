@@ -43,6 +43,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.terms` | `reelin_core::devises::Conditions` | Facturation | Conditions d'un client (sous l'identifiant du contact) : pays, régime de TVA, mention, devise, langue des documents |
 | `r.transmission` | `reelin_core::electronique::Envoi` | Facturation | Transmission d'une facture (une par facture, sous son identifiant) : plateforme (vide : suivi noté à la main), étape, flux, empreinte du fichier, essais, historique des statuts (codes 200 à 213) |
 | `r.received` | `reelin_core::electronique::Recue` | Facturation | Facture reçue : ce que dit son XML, fichier d'origine scellé, tri, achat qu'elle est devenue, historique. Identifiant tiré du flux (ou du fichier) : relevée par deux postes, elle reste une |
+| `r.reminder` | `reelin_core::relance::Relance` | Facturation | Une relance d'une facture impayée : facture, jour, niveau (`rappel`, `ferme`, `demeure`), qui. La facture émise ne change pas |
 
 
 ## Archive d'une entreprise (export complet)
@@ -59,6 +60,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **24/12/2026, relances et trésorerie** : nouvelle sorte `r.reminder` ; `echeance` sur `bpurchase` (jour, depuis 1970) ; `solde`, `solde_jour` et `charges` sur `r.costs` (espace des administrateurs), écrits seulement quand ils servent.
 - **24/12/2026, profils** : nouvelle sorte `r.profiles` ; `signature` sur `r.member`, écrite seulement quand elle est remplie. Un droit inconnu d'une version plus ancienne y est lu « inconnu » et ne donne rien.
 - **24/12/2026, frais et pilotage** : `frais` sur `bpurchase` (qui a payé, lignes : libellé, TTC, taux, TVA récupérable ou non) et `objectifs_marge` sur `r.settings` (points de base, mêmes clés que `objectifs`), écrits seulement quand ils servent.
 - **24/12/2026, lot du devis** : nouvelle sorte `r.terms`. Sur `bquote` et `binvoice` : `devise`, `cours` (dix-millièmes d'unité pour 1 €), `langue` ; sur leur client : `pays`, `regime`, `mention_tva` ; sur `bquote` : `deplacement` ; sur une ligne : `accord`, `provision`. Sur `r.catalog`, une activité : `accords` (client, prix, du, au) et `provision`. Tous écrits seulement quand ils servent.
