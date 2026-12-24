@@ -21,14 +21,15 @@ pub fn render(
         .base
         .pistes
         .values()
-        .filter(|l| l.statut.ouverte())
+        .filter(|l| app.piste_permise(l, cx) && l.statut.ouverte())
         .count();
     let miennes = app
         .base
         .pistes
         .values()
         .filter(|l| {
-            l.statut.ouverte()
+            app.piste_permise(l, cx)
+                && l.statut.ouverte()
                 && app
                     .base
                     .qui()
@@ -43,8 +44,18 @@ pub fn render(
         .filter(|p| p.opposee.is_some())
         .count();
 
-    let reserve = app.base.pistes.values().filter(|l| l.en_reserve()).count();
-    let a_verifier = app.base.pistes.values().filter(|l| l.a_verifier).count();
+    let reserve = app
+        .base
+        .pistes
+        .values()
+        .filter(|l| app.piste_permise(l, cx) && l.en_reserve())
+        .count();
+    let a_verifier = app
+        .base
+        .pistes
+        .values()
+        .filter(|l| app.piste_permise(l, cx) && l.a_verifier)
+        .count();
     let sans_suite = rules::sans_suite(&app.base, Some(app.base.qui()));
     let a_effacer = app.base.a_effacer_bientot(&app.aujourdhui);
 
@@ -138,7 +149,7 @@ pub fn render(
             .base
             .pistes
             .values()
-            .filter(|l| l.statut.ouverte() && l.marque == m.id)
+            .filter(|l| app.piste_permise(l, cx) && l.statut.ouverte() && l.marque == m.id)
             .count();
         let f = FiltrePistes::Marque(m.id.clone());
         let active = app.filtre_pistes == f;

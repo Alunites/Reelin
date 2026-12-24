@@ -24,6 +24,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.mapping` | `reelin_core::importation::Correspondances` | Reelin | Une seule fiche (`import`) : colonnes, statuts, marques et personnes appris aux imports précédents |
 | `r.goal` | `reelin_core::prospection::Objectif` | Reelin | Objectif de prospection : pour qui, par qui, nombre, critères, dates, proposition en attente, anciens termes. L'app ne le montre qu'aux deux personnes (ou à l'équipe si elles partagent) ; comme toute fiche, il est chiffré pour l'organisation entière |
 | `r.member` | `reelin_core::prospection::Membre` | Reelin | Choix d'une personne : avancement partagé, compte LinkedIn Premium |
+| `r.profiles` | `reelin_core::droits::Profils` | Reelin | Une seule fiche : les profils, leurs droits, qui a lequel, et celui de qui n'est pas nommé |
 | `r.rights` | `reelin_core::prospection::Droits` | Reelin | Une seule fiche : qui donne des objectifs, qui utilise l'IA, IA reliées et leurs plafonds, ordre par tâche, application d'IA de chacun |
 | `r.rules` | `reelin_core::prospection::Regles` | Reelin | Une seule fiche : consignes communes et par marque, règles vérifiées, versions précédentes |
 | `r.key` | `reelin_core::ia::Cle` | Reelin | Clé d'une IA reliée ; jamais affichée, jamais dans une archive |
@@ -58,6 +59,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **24/12/2026, profils** : nouvelle sorte `r.profiles` ; `signature` sur `r.member`, écrite seulement quand elle est remplie. Un droit inconnu d'une version plus ancienne y est lu « inconnu » et ne donne rien.
 - **24/12/2026, frais et pilotage** : `frais` sur `bpurchase` (qui a payé, lignes : libellé, TTC, taux, TVA récupérable ou non) et `objectifs_marge` sur `r.settings` (points de base, mêmes clés que `objectifs`), écrits seulement quand ils servent.
 - **24/12/2026, lot du devis** : nouvelle sorte `r.terms`. Sur `bquote` et `binvoice` : `devise`, `cours` (dix-millièmes d'unité pour 1 €), `langue` ; sur leur client : `pays`, `regime`, `mention_tva` ; sur `bquote` : `deplacement` ; sur une ligne : `accord`, `provision`. Sur `r.catalog`, une activité : `accords` (client, prix, du, au) et `provision`. Tous écrits seulement quand ils servent.
 - **23/12/2026, modèles et facture électronique** : nouvelles sortes `r.template`, `r.transmission` et `r.received`. `escompte` sur `bset` (mention d'escompte), écrit seulement quand il est rempli. Aucune autre fiche ne change.

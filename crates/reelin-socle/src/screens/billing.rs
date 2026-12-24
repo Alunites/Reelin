@@ -17,6 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, Entity, Hsla, SharedString, Stateful, Subscription, Window, div, px,
 };
+use reelin_core::droits::Droit;
 use reelin_core::facturation::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -323,6 +324,9 @@ pub struct BillingUi {
     pub reelin_demande: Option<crate::reelin::Demande>,
     /// Reelin : où en est chaque dossier (identifiant de page).
     pub suites: std::collections::HashMap<String, crate::reelin::Suite>,
+    /// Reelin : ce que la personne peut faire, et la signature de ses e-mails.
+    pub droits: Option<std::collections::BTreeSet<Droit>>,
+    pub signature: String,
     /// Reelin : tri de la liste des dossiers (colonne, décroissant) ; aucun : numéro décroissant.
     pub tri: Option<(&'static str, bool)>,
     /// Reelin, catalogue (D-43) : dossier choisi (aucun : toutes ; `catalogue::ARCHIVES`),
@@ -694,6 +698,17 @@ impl SocleApp {
 
     /// Shows a Billing view (the menus closed).
     pub fn bill_go(&mut self, v: View, cx: &mut Context<Self>) {
+        let demande: &[Droit] = match v {
+            View::Invoices => &[Droit::VoirFactures, Droit::Facturer],
+            View::Purchases | View::Orders | View::Recues | View::Freelancers => {
+                &[Droit::VoirFactures, Droit::Achats]
+            }
+            View::Rates => &[Droit::VoirCatalogue],
+            _ => &[],
+        };
+        if !demande.is_empty() && self.bill_refuse(demande, cx) {
+            return;
+        }
         // The projects are the Library's.
         self.load_pages();
         // Émissions de factures restées en attente (D-57, A6).
@@ -2288,6 +2303,8 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         .test_support()
     };
     let droit = b::is_admin(s);
+    let cote_client = b::peut(s, Droit::VoirFactures) || b::peut(s, Droit::Facturer);
+    let cote_fourn = b::peut(s, Droit::VoirFactures) || b::peut(s, Droit::Achats);
     let pk = |p: Pick| v == View::Projects(p);
     let lv = |vv: View, l: Liste| v == vv && liste == l;
     let pv = |l: Liste, bt: Bought| v == View::Purchases && liste == l && bought == bt;
@@ -2694,7 +2711,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         } else {
             None
         };
-        if droit {
+        if cote_client {
             liste = liste
                 .child(attente(
                     fold_head(
@@ -2717,7 +2734,10 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
                     "bill-client+",
                     ferme("bill-client+"),
                     client,
-                ))
+                ));
+        }
+        if cote_fourn {
+            liste = liste
                 .child(attente(
                     fold_head(
                         "bill-g-fourn",
@@ -2750,37 +2770,38 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         .flex_col()
         .gap(px(2.))
         .child(liste)
+        .when(open && b::peut(s, Droit::VoirCatalogue), |d| {
+            d.child(div().h(px(1.)).my(px(4.)).bg(t.line)).child(item(
+                "bill-rates",
+                "tag",
+                "Catalogue et marges",
+                None,
+                v == View::Rates,
+                View::Rates,
+                Liste::Tout,
+                None,
+                cx,
+            ))
+        })
         .when(open && droit, |d| {
-            d.child(div().h(px(1.)).my(px(4.)).bg(t.line))
-                .child(item(
-                    "bill-rates",
-                    "tag",
-                    "Catalogue et marges",
+            d.child(
+                side_item(
+                    "bill-settings",
+                    t,
+                    Some("gear"),
+                    tr("Billing settings").to_owned(),
                     None,
-                    v == View::Rates,
-                    View::Rates,
-                    Liste::Tout,
-                    None,
-                    cx,
-                ))
-                .child(
-                    side_item(
-                        "bill-settings",
-                        t,
-                        Some("gear"),
-                        tr("Billing settings").to_owned(),
-                        None,
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(s) = this.session() {
-                            s.tab = Tab::Settings;
-                            s.settings_page = "Billing";
-                        }
-                        cx.notify();
-                    }))
-                    .test_support(),
+                    false,
                 )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(s) = this.session() {
+                        s.tab = Tab::Settings;
+                        s.settings_page = "Billing";
+                    }
+                    cx.notify();
+                }))
+                .test_support(),
+            )
         })
 }
 
@@ -3179,7 +3200,17 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                         t,
                         "Message",
                         field_box(s, "dlg.body", tr("Please find it attached."), "", t, false),
-                    )),
+                    ))
+                    .when(!s.billing.ui.signature.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id("bill-send-signature")
+                                .text_size(TEXT_SM)
+                                .text_color(t.text_faint)
+                                .child(s.billing.ui.signature.clone())
+                                .tooltip(tip("Votre signature, réglée dans Mon profil")),
+                        )
+                    }),
                 "Send",
                 "bill-dlg-ok",
                 false,

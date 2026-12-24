@@ -9,6 +9,7 @@ pub mod journee;
 pub mod objectifs;
 pub mod palette;
 pub mod pilotage;
+pub mod profils;
 pub mod prospection;
 pub mod reglages;
 pub mod reglages_ia;

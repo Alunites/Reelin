@@ -131,6 +131,7 @@ pub fn reglages(
     cleis: &Entity<SocleApp>,
     corps: Option<AnyElement>,
     versions: gpui_kit::Div,
+    admin: bool,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> AnyElement {
@@ -156,14 +157,19 @@ pub fn reglages(
             ("target", crate::screens::reglages::PAGE),
             ("book", crate::screens::reglages::REGLES),
         ];
-        if reelin_socle::billing::is_admin(s) {
+        if admin {
             pages.push(("sparkle", crate::screens::reglages::IA));
         }
-        pages.extend([
-            ("palette", crate::screens::reglages::MARQUES),
-            ("image", crate::screens::reglages::HABILLAGE),
-            ("calendar", crate::screens::reglages::EXERCICE),
-        ]);
+        if reelin_socle::billing::peut(s, reelin_core::droits::Droit::Marques) {
+            pages.extend([
+                ("palette", crate::screens::reglages::MARQUES),
+                ("image", crate::screens::reglages::HABILLAGE),
+                ("calendar", crate::screens::reglages::EXERCICE),
+            ]);
+        }
+        if admin {
+            pages.push(("shield", crate::screens::reglages::DROITS));
+        }
         let extra = reelin_socle::screens::settings::ReelinExtra {
             // Maquette « Réglages » du 22/12.
             account: vec![("user", crate::screens::reglages::PROFIL)],

@@ -15,7 +15,7 @@ impl ReelinApp {
                 etat(self.lieu, c, cx),
                 Etat::BacASable | Etat::Ouverte { .. }
             ) && !verrouille(c, o, cx)
-        })
+        }) && self.onglet_permis(o, cx)
     }
 
     /// L'onglet montré est ouvert, sans Réglages ni fenêtre par-dessus.

@@ -3,9 +3,10 @@
 
 use crate::app::{Dialogue, ReelinApp};
 use crate::kit::{self, clic};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind};
 
@@ -15,6 +16,8 @@ pub const PAGE: &str = "Prospection";
 pub const REGLES: &str = "Consignes et règles";
 /// Droits de prospection et IA reliées, pour les administrateurs.
 pub const IA: &str = "IA et droits";
+/// Ce que chaque profil peut faire, et le profil de chacun.
+pub const DROITS: &str = "Profils et droits";
 pub const PROFIL: &str = "Mon profil";
 pub const MARQUES: &str = "Marques";
 pub const HABILLAGE: &str = "Habillage des marques";
@@ -44,6 +47,8 @@ pub fn render(
         Some(super::reglages_ia::regles(app, t, window, cx).into_any_element())
     } else if page == IA {
         Some(super::reglages_ia::administration(app, t, cx).into_any_element())
+    } else if page == DROITS {
+        Some(super::profils::page(app, t, cx).into_any_element())
     } else if page == AJOUTER {
         Some(ajouter(app, t, window, cx).into_any_element())
     } else if page == HABILLAGE {
@@ -70,7 +75,9 @@ pub fn render(
                 .flex_col()
                 .gap(px(16.))
                 .child(ui::page_heading(page))
-                .child(ui::section(t).child(d))
+                .when(page != PAGE || app.droit(Droit::Marques, cx), |x| {
+                    x.child(ui::section(t).child(d))
+                })
                 .when(page == PAGE, |d| {
                     d.child(super::reglages_ia::personnel(app, t, cx))
                 })
@@ -78,7 +85,8 @@ pub fn render(
         })
     };
     let maj = carte_versions(app, t, cx);
-    crate::facturation::reglages(&cleis, corps, maj, window, cx)
+    let admin = app.facturation_admin(cx);
+    crate::facturation::reglages(&cleis, corps, maj, admin, window, cx)
 }
 
 /// Ajouter une organisation : l'adresse de son serveur et le code, comme dans Cleis. Le serveur
@@ -561,11 +569,78 @@ fn carte_versions(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> D
         )
 }
 
+/// La suite de « Mon profil » : le compte, le profil, la signature, l'onglet du démarrage.
+fn profil(
+    app: &ReelinApp,
+    c: Div,
+    signature: &gpui_kit::Entity<gpui_kit::component::input::TextareaState>,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let ligne = |nom: &'static str, el: gpui_kit::AnyElement| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .child(
+                div()
+                    .w(px(170.))
+                    .flex_none()
+                    .pt(px(3.))
+                    .text_size(TEXT_SM)
+                    .text_color(t.text_muted)
+                    .child(nom),
+            )
+            .child(div().flex_1().min_w_0().child(el))
+    };
+    let compte = app
+        .session(cx)
+        .and_then(|s| s.org.as_ref()?.me().map(|m| m.email.clone()))
+        .filter(|e| !e.is_empty());
+    let nom_profil = if app.vrai_admin(cx) {
+        Some("Admin".to_owned())
+    } else {
+        app.base.profils.de(app.base.qui()).map(|p| p.nom.clone())
+    };
+    let choisi = crate::app::Onglet::depuis(&crate::store::lire_demarrage())
+        .unwrap_or(crate::app::Onglet::Journee);
+    let mut onglets = div().flex().flex_wrap().gap(px(4.));
+    for o in crate::app::Onglet::TOUS {
+        if !app.onglet_permis(o, cx) {
+            continue;
+        }
+        onglets = onglets.child(clic(
+            kit::pastille(format!("rg-dem-{}", o.cle()), t, o == choisi, o.libelle()),
+            cx,
+            move |_, _, cx| {
+                crate::store::ecrire_demarrage(o.cle());
+                cx.notify();
+            },
+        ));
+    }
+    let texte = |x: String| div().pt(px(3.)).child(x).into_any_element();
+    c.when_some(compte, |d, e| d.child(ligne("E-mail du compte", texte(e))))
+        .when_some(nom_profil, |d, p| d.child(ligne("Profil", texte(p))))
+        .child(ligne(
+            "Signature des e-mails",
+            div()
+                .id("rg-signature")
+                .max_w(px(420.))
+                .child(Textarea::new(signature))
+                .tooltip(ui::tip(
+                    "Ajoutée sous les devis et factures envoyés depuis Reelin",
+                ))
+                .into_any_element(),
+        ))
+        .child(ligne("Onglet au démarrage", onglets.into_any_element()))
+}
+
 fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
     let Dialogue::Reglages {
         premier,
         dormant,
         moi,
+        signature,
         marques,
         nouvelle,
         debut,
@@ -634,6 +709,7 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
                 moi,
                 200.,
             ));
+            c = profil(app, c, signature, t, cx);
         }
         MARQUES => {
             c = c.child(mq);

@@ -482,6 +482,9 @@ pub struct Membre {
     pub partage: bool,
     /// Compte LinkedIn payant : l'invitation peut porter une note plus longue.
     pub premium: bool,
+    /// Ajoutée sous les e-mails envoyés depuis Reelin.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub signature: String,
     pub modifie: i64,
 }
 

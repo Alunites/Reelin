@@ -3,6 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Subscription, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::{Base, Refus};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, NoDrag, W_MEDIUM};
@@ -247,6 +248,7 @@ pub enum Dialogue {
         premier: Entity<InputState>,
         dormant: Entity<InputState>,
         moi: Entity<InputState>,
+        signature: Entity<TextareaState>,
         marques: Vec<(String, Entity<InputState>)>,
         nouvelle: Entity<InputState>,
         /// Mois de début d'exercice (1 à 12).
@@ -275,6 +277,9 @@ pub enum Dialogue {
 
 pub struct ReelinApp {
     pub base: Base,
+    /// Le profil qu'un administrateur essaie, et celui ouvert dans les Réglages.
+    pub essai_profil: Option<String>,
+    pub profil_ui: Option<crate::screens::profils::ProfilUi>,
     /// Démonstration : coffre neuf et jetable.
     pub demo: bool,
     /// L'entreprise ouverte : bac à sable ou vrai coffre (D-55).
@@ -482,6 +487,7 @@ impl ReelinApp {
                 .onglet
                 .as_deref()
                 .and_then(Onglet::depuis)
+                .or_else(|| Onglet::depuis(&crate::store::lire_demarrage()).filter(|_| !o.demo))
                 .unwrap_or(Onglet::Journee),
             aujourdhui,
             annee,
@@ -529,6 +535,8 @@ impl ReelinApp {
             tic: false,
             habillage_ui: None,
             habillage_cache: Default::default(),
+            essai_profil: None,
+            profil_ui: None,
             _subs: subs,
         };
         if let Some(c) = app.cleis.clone()
@@ -1270,6 +1278,11 @@ impl ReelinApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.droit(Droit::CreerDossier, cx) {
+            self.toast = Some(Droit::CreerDossier.refus());
+            cx.notify();
+            return;
+        }
         // Depuis une piste : sa société comme client, sa marque.
         let (societe, marque) = piste
             .as_ref()
@@ -1579,10 +1592,17 @@ impl ReelinApp {
                 cx.notify();
             });
         }
+        let signature = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Nom, fonction, téléphone")
+                .auto_grow(2, 5)
+                .default_value(self.base.mes_choix().signature)
+        });
         self.reglages = Some(Dialogue::Reglages {
             premier,
             dormant,
             moi,
+            signature,
             marques,
             nouvelle,
             debut,
@@ -1597,6 +1617,7 @@ impl ReelinApp {
             premier,
             dormant,
             moi,
+            signature,
             marques,
             nouvelle,
             debut,
@@ -1608,6 +1629,7 @@ impl ReelinApp {
         let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
         let (p, d, m, n) = (val(premier), val(dormant), val(moi), val(nouvelle));
         let mois = val(debut);
+        let signature = signature.read(cx).value().trim().to_string();
         let noms: Vec<(String, String)> =
             marques.iter().map(|(id, e)| (id.clone(), val(e))).collect();
         let quand = maintenant();
@@ -1683,6 +1705,10 @@ impl ReelinApp {
                     crate::store::ecrire_moi(&m);
                     reelin_core::demo::rafraichir(&mut self.base, maintenant());
                 }
+                if signature != self.base.mes_choix().signature {
+                    self.base
+                        .regler_mes_choix(|x| x.signature = signature, quand);
+                }
                 if let Some(Dialogue::Reglages { erreur, .. }) = &mut self.reglages {
                     *erreur = None;
                 }
@@ -1698,6 +1724,9 @@ impl ReelinApp {
     }
 
     pub fn piste_visible(&self, l: &reelin_core::Piste, cx: &Context<Self>) -> bool {
+        if !self.piste_permise(l, cx) {
+            return false;
+        }
         let q = reelin_core::texte::fold(&self.recherche.read(cx).value());
         let ok_filtre = match &self.filtre_pistes {
             FiltrePistes::Ajouts(lot) => l.lot.as_ref() == Some(lot),
@@ -1758,6 +1787,7 @@ impl Render for ReelinApp {
             self.aujourdhui = jour;
         }
         self.rafraichir_fiche(window, cx);
+        self.droits_pour_socle(cx);
         let veut_reglages = self.reglages.is_none()
             && self.cleis.as_ref().is_some_and(|c| {
                 matches!(&c.read(cx).phase, reelin_socle::app::Phase::Main(s)
@@ -1952,6 +1982,7 @@ impl Render for ReelinApp {
                         )
                     }),
             )
+            .children(crate::screens::profils::bandeau(self, &t, cx))
             .child(ui::title_bar(&t, window, topbar(self, &t, cx)))
             .when_some(dialogue, |d, dlg| d.relative().child(dlg))
             .when_some(palette, |d, p| d.relative().child(p))
@@ -2255,6 +2286,9 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     for &o in &app.ordre_onglets {
         if ferme {
             break;
+        }
+        if !app.onglet_permis(o, cx) {
+            continue;
         }
         let cadenas = !terne
             && app

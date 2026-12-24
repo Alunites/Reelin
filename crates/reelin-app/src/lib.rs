@@ -10,6 +10,7 @@ pub mod clients;
 pub mod connexion;
 pub mod contacts;
 pub mod dates;
+pub mod droits;
 pub mod entreprise;
 pub mod export;
 pub mod export_facturation;

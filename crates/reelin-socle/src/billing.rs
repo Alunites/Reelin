@@ -9,6 +9,7 @@ use cleis_store::SpaceInfo;
 use gpui_kit::Context;
 use reelin_core::couts::CoutInterne;
 use reelin_core::devises::Conditions;
+use reelin_core::droits::Droit;
 use reelin_core::electronique::{Envoi, Recue};
 use reelin_core::facturation::*;
 use reelin_core::modeles::ModeleDevis;
@@ -421,6 +422,57 @@ pub fn is_admin(s: &Session) -> bool {
         .is_some_and(|o| o.can(cleis_core::org::Perm::Manage))
 }
 
+/// Ce que la personne connectée peut faire (`reelin_core::droits`), donné par l'app.
+pub fn peut(s: &Session, d: Droit) -> bool {
+    match &s.billing.ui.droits {
+        Some(v) => v.contains(&d),
+        None => is_admin(s) || Droit::sans_profil().contains(&d),
+    }
+}
+
+/// Le refus à dire, si aucun de ces droits n'est ouvert.
+pub fn exiger(s: &Session, un_de: &[Droit]) -> Result<(), String> {
+    match un_de.iter().any(|d| peut(s, *d)) {
+        true => Ok(()),
+        false => Err(un_de.first().map(|d| d.refus()).unwrap_or_default()),
+    }
+}
+
+/// Le droit d'écrire ou d'effacer une fiche, contrôlé à un seul endroit pour tous les écrans.
+/// Les fiches écrites sans geste de la personne (émissions, transmissions) n'en demandent pas.
+fn permis(s: &Session, sorte: &str, fiche: &serde_json::Value) -> Result<(), String> {
+    use Droit::*;
+    match sorte {
+        "bquote" | "r.terms" => exiger(s, &[Devis]),
+        // Un brouillon se prépare ; l'émettre est un autre droit.
+        "binvoice" => match serde_json::from_value::<Invoice>(fiche.clone()) {
+            Ok(f) if !f.issued() => exiger(s, &[Facturer, Devis]),
+            _ => exiger(s, &[Facturer]),
+        },
+        // Chacun saisit ses propres frais ; un autre les valide.
+        "bpurchase" => {
+            let a_moi = me(s).is_some_and(|m| {
+                fiche
+                    .pointer("/frais/paye_par")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|p| p == m.to_string())
+            });
+            let recue = serde_json::from_value::<PurchaseStatus>(fiche["status"].clone())
+                .unwrap_or_default()
+                == PurchaseStatus::Received;
+            if a_moi && recue {
+                Ok(())
+            } else {
+                exiger(s, &[Achats])
+            }
+        }
+        "r.order" | "r.received" => exiger(s, &[Achats]),
+        "r.catalog" | "r.template" => exiger(s, &[Catalogue]),
+        "bproj" => exiger(s, &[CreerDossier, Devis, Achats, Facturer]),
+        _ => Ok(()),
+    }
+}
+
 pub fn me(s: &Session) -> Option<MemberId> {
     s.org.as_ref().and_then(|o| o.me()).map(|m| m.id)
 }
@@ -661,7 +713,7 @@ pub fn lead_of(s: &Session, p: &Project) -> Option<MemberId> {
 
 /// Whether this member sees a project's margins (70i).
 pub fn sees_margin(s: &Session, page: PageId) -> bool {
-    if is_admin(s) {
+    if peut(s, Droit::Marges) {
         return true;
     }
     match rates(s).visibility.margins {
@@ -827,6 +879,7 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
         return Err(crate::i18n::tr("An issued invoice is corrected by a credit note").to_owned());
     }
     let mut v = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+    permis(s, R::KIND, &v)?;
     if let (Some(o), Some(plus)) = (v.as_object_mut(), s.billing.surplus.get(&(R::KIND, n))) {
         for (k, x) in plus {
             o.entry(k.clone()).or_insert_with(|| x.clone());
@@ -854,6 +907,13 @@ pub fn write<R: Rec>(s: &mut Session, mut r: R) -> Result<(), String> {
 }
 
 fn erase<R: Rec>(s: &mut Session, key: &str, space: SpaceId) -> Result<(), String> {
+    if let Some(v) = R::list(&s.billing)
+        .iter()
+        .find(|x| x.key() == key && x.space() == space)
+        .and_then(|x| serde_json::to_value(x).ok())
+    {
+        permis(s, R::KIND, &v)?;
+    }
     if R::KIND.starts_with("r.") {
         s.vault.purge_reelin(R::KIND, &R::range(key, space, 0).0)
     } else {

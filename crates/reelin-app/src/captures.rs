@@ -89,6 +89,8 @@ pub fn ouvrir(
         "ia" => app.ouvrir_page_reglages(reglages::IA, window, cx),
         "entreprises" => app.ouvrir_page_reglages(reglages::ORGANISATIONS, window, cx),
         "habillage" => app.ouvrir_page_reglages(reglages::HABILLAGE, window, cx),
+        "droits" => app.ouvrir_page_reglages(reglages::DROITS, window, cx),
+        "mon-profil" => app.ouvrir_page_reglages(reglages::PROFIL, window, cx),
         "exercice" => app.ouvrir_page_reglages(reglages::EXERCICE, window, cx),
         "reglages-facturation" => app.ouvrir_page_reglages("Billing", window, cx),
         "ajouter-organisation" => app.ajouter_organisation(window, cx),

@@ -436,7 +436,7 @@ pub fn render(
     let Some((c, ex, page)) = preparer(app, cx) else {
         return div().size_full();
     };
-    let droit = app.facturation_admin(cx);
+    let droit = app.droit(reelin_core::droits::Droit::Objectifs, cx);
     let side = colonne(app, &c, droit, t, cx);
     if app.exports.ouvert {
         return div()
@@ -1508,14 +1508,6 @@ impl ReelinApp {
                     s.billing.ui.choisis = Some((nom, v));
                 }
             });
-        }
-    }
-
-    /// Droit Facturation dans la session Cleis (administrateur de l'espace Facturation).
-    pub fn facturation_admin(&self, cx: &Context<Self>) -> bool {
-        match self.cleis.as_ref().map(|c| &c.read(cx).phase) {
-            Some(reelin_socle::app::Phase::Main(s)) => reelin_socle::billing::is_admin(s),
-            _ => false,
         }
     }
 

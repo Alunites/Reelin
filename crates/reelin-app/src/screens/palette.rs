@@ -125,13 +125,19 @@ impl ReelinApp {
             }
         }
         if ouvert(Onglet::Dossiers) {
-            for (nom, l) in [
-                ("Devis", View::Quotes),
-                ("Factures", View::Invoices),
-                ("Achats", View::Purchases),
-                ("Commandes", View::Orders),
-                ("Catalogue", View::Rates),
+            use reelin_core::droits::Droit::{
+                Achats, Devis, Facturer, VoirCatalogue, VoirFactures,
+            };
+            for (nom, l, droits) in [
+                ("Devis", View::Quotes, [Devis, VoirFactures]),
+                ("Factures", View::Invoices, [Facturer, VoirFactures]),
+                ("Achats", View::Purchases, [Achats, VoirFactures]),
+                ("Commandes", View::Orders, [Achats, VoirFactures]),
+                ("Catalogue", View::Rates, [VoirCatalogue; 2]),
             ] {
+                if !droits.iter().any(|d| self.droit(*d, cx)) {
+                    continue;
+                }
                 voir("Écran", nom.into(), "Dossiers".into(), Cible::Liste(l));
             }
         }
@@ -142,7 +148,9 @@ impl ReelinApp {
         if ouvert(Onglet::Prospection) || ouvert(Onglet::Contacts) {
             let pistes = ouvert(Onglet::Prospection);
             for p in base.personnes.values() {
-                let piste = base.piste_ouverte(&p.id).filter(|_| pistes);
+                let piste = base
+                    .piste_ouverte(&p.id)
+                    .filter(|l| pistes && self.piste_permise(l, cx));
                 let cible = match (piste, crate::contacts::id_contact(&p.id)) {
                     (Some(l), _) => Cible::Faire(Demande::Piste(l.id.clone())),
                     (None, Some(c)) => Cible::Contact(c),

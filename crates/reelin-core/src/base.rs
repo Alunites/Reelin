@@ -28,6 +28,7 @@ pub struct Base {
     pub objectifs: BTreeMap<String, Objectif>,
     pub membres: BTreeMap<String, Membre>,
     pub droits: Droits,
+    pub profils: crate::droits::Profils,
     pub regles: Regles,
     /// IA : clés, dépenses, recherches en cours.
     pub cles: BTreeMap<String, Cle>,
@@ -111,6 +112,7 @@ impl Base {
             "r.search" => put(&mut self.recherches, &v),
             "r.export" => put(&mut self.modeles, &v),
             "r.rights" => seule(&mut self.droits, &v),
+            "r.profiles" => seule(&mut self.profils, &v),
             "r.rules" => seule(&mut self.regles, &v),
             "r.settings" => seule(&mut self.reglages, &v),
             _ => return,
@@ -134,7 +136,7 @@ impl Base {
         }
     }
 
-    pub const SORTES: [&'static str; 19] = [
+    pub const SORTES: [&'static str; 20] = [
         "r.settings",
         "r.brand",
         "r.company",
@@ -149,6 +151,7 @@ impl Base {
         "r.goal",
         "r.member",
         "r.rights",
+        "r.profiles",
         "r.rules",
         "r.key",
         "r.usage",

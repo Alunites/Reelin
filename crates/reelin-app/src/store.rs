@@ -185,6 +185,28 @@ fn fichier_onglets() -> Option<PathBuf> {
         .map(|d| d.config_dir().join("onglets.txt"))
 }
 
+fn fichier_demarrage() -> Option<PathBuf> {
+    directories::ProjectDirs::from("fr", "Alunites", "Reelin")
+        .map(|d| d.config_dir().join("demarrage.txt"))
+}
+
+/// L'onglet ouvert au démarrage sur ce poste (vide : Ma journée).
+pub fn lire_demarrage() -> String {
+    fichier_demarrage()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map(|t| t.trim().to_owned())
+        .unwrap_or_default()
+}
+
+pub fn ecrire_demarrage(cle: &str) {
+    if let Some(f) = fichier_demarrage() {
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, cle);
+    }
+}
+
 /// L'ordre des onglets du haut sur ce poste (vide : l'ordre habituel).
 pub fn lire_onglets() -> String {
     fichier_onglets()

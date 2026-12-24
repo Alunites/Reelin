@@ -12,6 +12,7 @@ pub mod couts;
 pub mod demo;
 pub mod deplacement;
 pub mod devises;
+pub mod droits;
 pub mod electronique;
 pub mod export;
 pub mod facturation;

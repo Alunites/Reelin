@@ -15,6 +15,7 @@ use crate::ui::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Stateful, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::facturation::{Activity, Unit, uid};
 
 /// Une case du catalogue à valider : Échap annule ; tant que la valeur diffère de celle
@@ -195,7 +196,7 @@ pub(crate) fn menu_dossier(
     cx: &mut Context<SocleApp>,
 ) -> Option<()> {
     use super::ctx::{act, item};
-    if !b::is_admin(s) {
+    if !b::peut(s, Droit::Catalogue) {
         return None;
     }
     let c = k::catalogue(s);
@@ -432,7 +433,7 @@ pub fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<
     let choix = s.billing.ui.cat_choix.clone();
     let r = b::rates(s);
     let c = k::catalogue(s);
-    let admin = b::is_admin(s);
+    let admin = b::peut(s, Droit::Catalogue);
     let sur_catalogue = v == View::Rates;
     let total = r.activities.iter().filter(|a| !c.archivee(&a.id)).count();
     let archivees = r.activities.iter().filter(|a| c.archivee(&a.id)).count();
@@ -792,7 +793,7 @@ fn unite(u: Unit) -> &'static str {
 pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let ui = &s.billing.ui;
     let cur = b::settings(s).currency;
-    let admin = b::is_admin(s);
+    let admin = b::peut(s, Droit::Catalogue);
     let r = b::rates(s);
     let c = k::catalogue(s);
     let choix = ui.cat_choix.clone();
@@ -1512,7 +1513,7 @@ fn prix_encadre(
     cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     let cur = b::settings(s).currency;
-    let admin = b::is_admin(s);
+    let admin = b::peut(s, Droit::Catalogue);
     if !admin && !f.encadree() {
         return None;
     }
@@ -1562,7 +1563,7 @@ fn options_prix(
     cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     let cur = b::settings(s).currency;
-    let admin = b::is_admin(s);
+    let admin = b::peut(s, Droit::Catalogue);
     if !admin && f.options.is_empty() {
         return None;
     }
@@ -1672,7 +1673,7 @@ fn accords(
     cx: &mut Context<SocleApp>,
 ) -> Option<Div> {
     let cur = b::settings(s).currency;
-    let admin = b::is_admin(s);
+    let admin = b::peut(s, Droit::Catalogue);
     // Une activité à options n'a pas un prix, mais un par option.
     if !f.options.is_empty() || (!admin && f.accords.is_empty()) {
         return None;
@@ -1828,7 +1829,7 @@ fn panneau(
     cx: &mut Context<SocleApp>,
 ) -> Stateful<Div> {
     let cur = b::settings(s).currency;
-    let admin = b::is_admin(s);
+    let admin = b::peut(s, Droit::Catalogue);
     let f = c.fiche(&a.id).cloned().unwrap_or_default();
     let id = a.id.clone();
     let label = |l: &'static str| {

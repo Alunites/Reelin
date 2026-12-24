@@ -62,6 +62,7 @@ pub fn exporter(s: &Session, base: &Base, entreprise: &str, maintenant: i64) -> 
     reelin(&mut a, base.objectifs.values());
     reelin(&mut a, base.membres.values());
     reelin(&mut a, std::iter::once(&base.droits));
+    reelin(&mut a, std::iter::once(&base.profils));
     reelin(&mut a, std::iter::once(&base.regles));
     reelin(&mut a, base.recherches.values());
     reelin(&mut a, base.depenses.values());

@@ -1460,3 +1460,53 @@ fn le_pilotage_se_regle_et_ouvre_ses_dossiers(cx: &mut TestAppContext) {
     cliquer(h, "bill-choisis", cx);
     assert!(session(&app, cx, |s| s.billing.ui.choisis.is_none()));
 }
+
+/// Les profils mis en service, puis Reelin vu comme un stagiaire : les onglets, les écritures.
+#[gpui_kit::test]
+fn un_profil_ferme_ce_qu_il_ne_donne_pas(cx: &mut TestAppContext) {
+    use reelin_app::app::Onglet;
+    use reelin_core::droits::Droit;
+    use reelin_socle::billing as b;
+    let (h, app) = ouvrir("dossiers", cx);
+    cx.update_window(h, |_, w, cx| {
+        app.update(cx, |a, cx| {
+            a.ouvrir_page_reglages(reelin_app::screens::reglages::DROITS, w, cx)
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
+    cliquer(h, "pr-service", cx);
+    cliquer(h, "pr-membre-Devis", cx);
+    app.read_with(cx, |a, _| {
+        let m = a
+            .base
+            .profils
+            .profils
+            .iter()
+            .find(|p| p.id == "membre")
+            .unwrap();
+        assert!(m.droits.contains(&Droit::Devis));
+    });
+    cliquer(h, "pr-nom-stagiaire", cx);
+    cliquer(h, "pr-essayer", cx);
+    app.read_with(cx, |a, cx| {
+        assert!(!a.facturation_admin(cx) && a.vrai_admin(cx));
+        assert!(a.onglet_permis(Onglet::Dossiers, cx) && !a.onglet_permis(Onglet::Pilotage, cx));
+        assert!(!a.droit(Droit::Devis, cx));
+    });
+    let refus = app.update(cx, |a, cx| {
+        a.cleis.as_ref().unwrap().update(cx, |c, _| {
+            let s = c.session().unwrap();
+            let q = b::quotes(s)[0].clone();
+            let avant = q.title.clone();
+            let mut change = q.clone();
+            change.title = "Autre titre".into();
+            let r = b::save(s, change, "essai");
+            assert_eq!(b::quote(s, q.id).unwrap().title, avant);
+            r
+        })
+    });
+    assert!(refus.unwrap_err().contains("devis"));
+    cliquer(h, "pr-revenir", cx);
+    app.read_with(cx, |a, cx| assert!(a.droit(Droit::Devis, cx)));
+}

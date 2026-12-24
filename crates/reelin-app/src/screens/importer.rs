@@ -46,6 +46,20 @@ pub struct ImportUi {
 
 impl ReelinApp {
     /// L'équipe : les membres de l'organisation, sinon ceux que citent les pistes.
+    /// Les administrateurs de l'organisation, par identifiant.
+    pub fn admins(&self, cx: &gpui_kit::App) -> Vec<String> {
+        self.session(cx)
+            .and_then(|s| s.org.as_ref()?.state.as_ref())
+            .map(|st| {
+                st.members
+                    .iter()
+                    .filter(|m| cleis_core::org::is_admin_role(&m.role))
+                    .map(|m| m.id.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn equipe(&self, cx: &gpui_kit::App) -> Vec<Membre> {
         let membres = self.cleis.as_ref().and_then(|c| match &c.read(cx).phase {
             reelin_socle::app::Phase::Main(s) if self.lieu == crate::entreprise::Lieu::Reel => {

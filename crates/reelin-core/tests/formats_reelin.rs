@@ -8,6 +8,7 @@
 
 use reelin_core::catalogue::{Catalogue, DossierCat, Fiche as FicheCat, OptionPrix, Prix};
 use reelin_core::couts::CoutInterne;
+use reelin_core::droits::{Droit, Profil, Profils};
 use reelin_core::electronique as el;
 use reelin_core::export::{Contenu, Modele, Periode};
 use reelin_core::ia::{
@@ -336,6 +337,7 @@ fn prospection(r: &mut String) {
             membre: membre.clone(),
             partage: true,
             premium: true,
+            signature: "Alex, Studio Exemple".into(),
             modifie: 19,
         },
     );
@@ -361,6 +363,23 @@ fn prospection(r: &mut String) {
             mcp: true,
             mcp_echanges: true,
             modifie: 20,
+        },
+    );
+    ligne(
+        r,
+        &Profils {
+            id: "profils".into(),
+            profils: vec![Profil {
+                id: "membre".into(),
+                nom: "Membre".into(),
+                droits: Droit::tous().collect(),
+                personnes: vec![Personnel {
+                    nom: "Alex".into(),
+                    id: membre.clone(),
+                }],
+            }],
+            defaut: "membre".into(),
+            modifie: 21,
         },
     );
     ligne(

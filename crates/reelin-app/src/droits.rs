@@ -1,0 +1,88 @@
+//! Les droits de la personne connectée dans l'app (`reelin_core::droits`), donnés au socle, et
+//! l'essai d'un profil par un administrateur.
+
+use crate::app::{Onglet, ReelinApp, maintenant};
+use gpui_kit::Context;
+use reelin_core::droits::{Droit, Profils};
+use reelin_socle::billing as b;
+
+impl ReelinApp {
+    pub fn droit(&self, d: Droit, cx: &gpui_kit::App) -> bool {
+        self.session(cx).is_some_and(|s| b::peut(s, d))
+    }
+
+    /// Les droits du profil essayé, sinon les siens ; et la signature de ses e-mails.
+    pub(crate) fn droits_pour_socle(&mut self, cx: &mut Context<Self>) {
+        let droits = match self.profil_essaye() {
+            Some(p) => p.droits.clone(),
+            None => self.base.mes_droits(self.vrai_admin(cx)),
+        };
+        let signature = self.base.mes_choix().signature;
+        let Some(c) = &self.cleis else { return };
+        // Écrire à chaque dessin ferait dessiner sans fin.
+        let pareil = self.session(cx).is_none_or(|s| {
+            s.billing.ui.droits.as_ref() == Some(&droits) && s.billing.ui.signature == signature
+        });
+        if !pareil {
+            c.update(cx, |a, _| {
+                if let Some(s) = a.session() {
+                    s.billing.ui.droits = Some(droits);
+                    s.billing.ui.signature = signature;
+                }
+            });
+        }
+        if !self.onglet_permis(self.onglet, cx) {
+            self.onglet = Onglet::Journee;
+        }
+    }
+
+    pub fn profil_essaye(&self) -> Option<&reelin_core::droits::Profil> {
+        let id = self.essai_profil.as_ref()?;
+        self.base.profils.profils.iter().find(|p| p.id == *id)
+    }
+
+    /// Montre Reelin comme ce profil le voit, sur ce poste, jusqu'à « Revenir ».
+    pub fn essayer_profil(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if id.is_none() || self.vrai_admin(cx) {
+            self.essai_profil = id;
+            self.reglages = None;
+            self.droits_pour_socle(cx);
+        }
+    }
+
+    /// Administrateur de l'organisation, quel que soit le profil essayé.
+    pub fn vrai_admin(&self, cx: &gpui_kit::App) -> bool {
+        self.session(cx).is_some_and(b::is_admin)
+    }
+
+    /// Administrateur, et pas en train d'essayer un autre profil.
+    pub fn facturation_admin(&self, cx: &gpui_kit::App) -> bool {
+        self.essai_profil.is_none() && self.vrai_admin(cx)
+    }
+
+    /// Un onglet que le profil ne donne pas n'est pas montré.
+    pub fn onglet_permis(&self, o: Onglet, cx: &gpui_kit::App) -> bool {
+        match o {
+            Onglet::Journee | Onglet::Contacts => true,
+            Onglet::Prospection => self.droit(Droit::Prospection, cx),
+            Onglet::Dossiers => self.droit(Droit::VoirDossiers, cx),
+            Onglet::Pilotage => self.droit(Droit::Pilotage, cx),
+        }
+    }
+
+    /// La piste d'un autre ne se voit qu'avec le droit ; celle de personne est à tous.
+    pub fn piste_permise(&self, l: &reelin_core::Piste, cx: &gpui_kit::App) -> bool {
+        l.responsable.is_empty()
+            || self
+                .base
+                .qui()
+                .est(&l.responsable, l.responsable_id.as_deref())
+            || self.droit(Droit::PistesDesAutres, cx)
+    }
+
+    pub fn regler_profils(&mut self, f: impl FnOnce(&mut Profils), cx: &mut Context<Self>) {
+        let admin = self.facturation_admin(cx);
+        let r = self.base.regler_profils(admin, f, maintenant());
+        self.apres(r, cx);
+    }
+}

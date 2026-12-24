@@ -13,6 +13,7 @@ use cleis_core::PageId;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ExternalPaths, SharedString, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::facturation as rf;
 use reelin_core::facturation::*;
 use reelin_core::marges;
@@ -22,6 +23,7 @@ use reelin_core::marges;
 /// Une remise ou un prix hors des règles demande l'accord d'un responsable avant que le devis
 /// parte (L-05, L-07). Un responsable qui l'envoie lui-même donne le sien.
 fn laisser_partir(s: &Session, q: &mut Quote) -> Result<(), String> {
+    b::exiger(s, &[Droit::EnvoyerDevis])?;
     if q.status != QuoteStatus::Draft {
         return Ok(());
     }
@@ -396,6 +398,9 @@ impl SocleApp {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, DocId, &mut Context<Self>) + 'static,
     ) {
+        if self.bill_refuse(&[Droit::Devis], cx) {
+            return;
+        }
         let Some(s) = self.session() else {
             return;
         };
@@ -528,6 +533,16 @@ impl SocleApp {
         });
     }
 
+    /// Le profil ne permet pas ce geste : le dit, et rend vrai. À demander avant de tirer un
+    /// numéro au serveur, qui serait perdu.
+    pub fn bill_refuse(&mut self, un_de: &[Droit], cx: &mut Context<Self>) -> bool {
+        let Some(e) = self.session().and_then(|s| b::exiger(s, un_de).err()) else {
+            return false;
+        };
+        self.toast(e, cx);
+        true
+    }
+
     /// Un devis qui attend l'accord d'un responsable ne sort pas : le dit, et rend vrai.
     pub fn bill_retenu(&mut self, id: DocId, cx: &mut Context<Self>) -> bool {
         let Some(e) = self.session().and_then(|s| {
@@ -639,6 +654,9 @@ impl SocleApp {
     /// numéro vient du compteur du serveur, en deux temps (D-57, A6) : l'émission est notée,
     /// puis le numéro demandé ; une coupure laisse l'émission en attente, reprise ensuite.
     pub fn bill_issue(&mut self, id: DocId, cx: &mut Context<Self>) {
+        if self.bill_refuse(&[Droit::Facturer], cx) {
+            return;
+        }
         if !self.reelin_en_organisation() {
             self.bill_issue_local(id, cx);
             return;
@@ -903,6 +921,9 @@ impl SocleApp {
 
     /// A credit note for an issued invoice, as a draft (70d: an invoice is never deleted).
     pub fn bill_credit(&mut self, id: DocId, cx: &mut Context<Self>) {
+        if self.bill_refuse(&[Droit::Facturer], cx) {
+            return;
+        }
         let mut made = None;
         self.billing_do(cx, |s| {
             let Some(inv) = b::invoice(s, id).cloned() else {
@@ -1026,6 +1047,10 @@ impl SocleApp {
             self.toast("Organisation d'essai : aucun envoi", cx);
             return;
         }
+        let body = match s.billing.ui.signature.trim() {
+            "" => body,
+            g => format!("{}\n\n{g}", body.trim_end()),
+        };
         let Some(m) = crate::mailbox::of_shown(s) else {
             self.toast(tr("Sign in with a work account in Settings › Server"), cx);
             return;
@@ -3401,7 +3426,7 @@ fn totals_block(
 fn voit_objectif(s: &Session, q: &Quote) -> bool {
     match q.project {
         Some(p) => b::sees_margin(s, p.c()),
-        None => b::is_admin(s) || b::rates(s).visibility.margins != Who::Admins,
+        None => b::peut(s, Droit::Marges) || b::rates(s).visibility.margins != Who::Admins,
     }
 }
 
