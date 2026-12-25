@@ -2356,8 +2356,10 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .child(tab_shape(t))
                 .child(libelle)
         } else {
+            // Arrondi aussi en bas : le fond du survol ne mord pas sur l'évasement de l'onglet ouvert
+            // à côté (retour du 25/12/2026).
             base.text_color(t.text_muted)
-                .rounded_t(px(8.))
+                .rounded(px(8.))
                 .hover(|d| d.text_color(t.text).bg(t.surface_hover))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _window, cx| {

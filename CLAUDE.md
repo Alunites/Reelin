@@ -212,6 +212,9 @@ Fait le 25/12 (premiers retours d'essai) :
 - **Nombres** : `num_box` (chiffres à droite, sans marge) pour les cases d'un tableau.
 - **Marge nette du Pilotage** : `Chiffres::marge_nette(période)` ; un dossier soldé compte au mois de sa dernière facture.
 - **Plateforme de facturation électronique** : `reelin_core::plateformes::CATALOGUE` (nom, dépôt à la main, accès demandés) ; en ajouter une, c'est y ajouter une entrée. Choix dans les réglages de facturation (administrateur). `Envoi::plateforme` reste vide pour un suivi à la main ; le nom va dans `Evenement::lu_sur`. Aucune liaison n'est écrite.
+- **Catalogue rangé par dossier au centre** : `catalogue::rangees` (titres repliables, préférence `cat-plie:<id>`) ; recherche, tri par prix, coût, marge ou unité et archives : liste d'un seul tenant.
+- **Codes** : `codes_a_corriger` dit ce qui cloche (`SouciCode`) ; à l'import, les codes du fichier sont réservés d'avance. Marges arrondies au plus proche.
+- **Espaces de l'organisation** : créés en français ; `i18n::space` traduit les noms d'origine restés en anglais, sans les renommer sur le serveur.
 
 Suite :
 1. Rapprochement bancaire : dans Sage tant que la comptabilité y est.

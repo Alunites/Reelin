@@ -2048,3 +2048,54 @@ fn le_client_mene_a_tous_ses_dossiers(cx: &mut TestAppContext) {
         }
     });
 }
+
+/// Retour du 25/12/2026 : les dossiers du catalogue se voient au centre et se replient ; un tri par
+/// prix rend une liste d'un seul tenant, et une activité ajoutée déplie son dossier.
+#[gpui_kit::test]
+fn le_catalogue_se_range_par_dossier_au_centre(cx: &mut TestAppContext) {
+    use reelin_socle::screens::billing::View;
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let (dossier, activite) = cleis.update(cx, |a, cx| {
+        a.bill_go(View::Rates, cx);
+        let s = a.session().unwrap();
+        let cat = reelin_socle::catalogue::catalogue(s);
+        // Le premier dossier : son titre est en haut de la liste.
+        let d = cat.arbre()[0].0.id.clone();
+        let x = reelin_socle::billing::rates(s)
+            .activities
+            .into_iter()
+            .find(|x| {
+                cat.fiche(&x.id)
+                    .is_some_and(|f| f.dossier.as_ref() == Some(&d) && !f.archivee)
+            })
+            .unwrap();
+        (d, x.id)
+    });
+    let id = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let titre = id(format!("cat-t-{dossier}"));
+    let ligne = id(format!("cat-l-{activite}"));
+    let voit = |quoi: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find(quoi).is_some()
+        })
+        .unwrap()
+    };
+    assert!(voit(titre, cx) && voit(ligne, cx));
+    cliquer(h, titre, cx);
+    assert!(voit(titre, cx) && !voit(ligne, cx));
+    // Trié par prix : plus de titres, tout se voit ; trié par nom, le repli est retrouvé.
+    cliquer(h, "cat-tri-prix", cx);
+    assert!(!voit(titre, cx) && voit(ligne, cx));
+    cliquer(h, "cat-tri-nom", cx);
+    assert!(voit(titre, cx) && !voit(ligne, cx));
+    // Une activité ajoutée dans ce dossier le déplie.
+    cleis.update(cx, |a, cx| {
+        a.session().unwrap().billing.ui.cat_choix = Some(dossier.clone());
+        a.cat_nouvelle_activite(cx);
+        a.session().unwrap().billing.ui.cat_choix = None;
+        cx.notify();
+    });
+    assert!(voit(titre, cx) && voit(ligne, cx));
+}

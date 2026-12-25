@@ -9,7 +9,7 @@ use super::contacts::side_item;
 use crate::app::{Session, SocleApp};
 use crate::billing as b;
 use crate::billing::VersCleis;
-use crate::catalogue::{self as k, ARCHIVES, Catalogue, DossierCat};
+use crate::catalogue::{self as k, ARCHIVES, Catalogue, DossierCat, Rangee, SouciCode};
 use crate::theme::*;
 use crate::ui::*;
 use gpui_kit::TestSupportExt;
@@ -829,8 +829,28 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         .and_then(|d| c.dossier(d))
         .cloned();
     let sel = ui.cat_sel.clone();
-    let sans_code = c.sans_code(&r);
-    let tous_coches = !acts.is_empty() && acts.iter().all(|a| sel.contains(&a.id));
+    let soucis = c.codes_a_corriger(&r);
+    let a_corriger = soucis.len();
+    // Retour du 25/12/2026 : les dossiers se voient au centre. Une recherche, un tri par prix, coût,
+    // marge ou unité, et les archives gardent une liste d'un seul tenant.
+    let par_dossier =
+        q.is_empty() && choix.as_deref() != Some(ARCHIVES) && matches!(cle, "nom" | "code");
+    let rangees: Vec<Rangee> = if par_dossier {
+        k::rangees(&c, choix.as_deref(), &acts, |d| {
+            s.prefs.folded_sections.contains(&cle_repli(d))
+        })
+    } else {
+        acts.iter().copied().map(Rangee::Activite).collect()
+    };
+    // Cocher tout ne prend que ce qui se voit : rien sous un dossier replié.
+    let visibles: Vec<String> = rangees
+        .iter()
+        .filter_map(|x| match x {
+            Rangee::Activite(a) => Some(a.id.clone()),
+            Rangee::Titre { .. } => None,
+        })
+        .collect();
+    let tous_coches = !visibles.is_empty() && visibles.iter().all(|i| sel.contains(i));
 
     // En-tête : nom du dossier (modifiable), nombre, actions sur le dossier.
     let mut tete = div()
@@ -907,16 +927,17 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         })
         .child(search(s, "cat", "Nom, code, texte du devis", t, cx))
         .child(div().flex_1())
-        .when(admin && sans_code > 0, |d| {
+        .when(admin && a_corriger > 0, |d| {
             // D-74 : les activités d'avant les codes, ou au code saisi à la main.
             d.child(
                 button("cat-codes", t, BtnKind::Ghost, true)
                     .child(icon("tag", 14., t.text_muted))
                     .child(format!(
-                        "{sans_code} sans code · Donner les codes"
+                        "{a_corriger} code{} à corriger",
+                        if a_corriger > 1 { "s" } else { "" }
                     ))
                     .tooltip(tip(
-                        "Codes donnés par Reelin, à la suite dans chaque dossier ; annulable par Ctrl+Z",
+                        "Codes absents, en double ou hors règle, archives comprises : Reelin en donne de nouveaux ; annulable par Ctrl+Z",
                     ))
                     .on_click(cx.listener(|this, _, _, cx| this.cat_donner_codes(cx)))
                     .test_support(),
@@ -1005,7 +1026,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             continue;
         }
         if cle_col.is_empty() {
-            let ids: Vec<String> = acts.iter().map(|a| a.id.clone()).collect();
+            let ids = visibles.clone();
             tete_liste = tete_liste.child(cell(
                 cc,
                 div()
@@ -1071,7 +1092,21 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         ));
     }
     let mut lignes = div().flex().flex_col().child(tete_liste);
-    for a in &acts {
+    for x in &rangees {
+        let a = match x {
+            Rangee::Activite(a) => *a,
+            Rangee::Titre {
+                dossier,
+                nombre,
+                replie,
+            } => {
+                lignes = lignes.child(
+                    titre_dossier(*dossier, *nombre, *replie, admin, &c, t, cx).test_support(),
+                );
+                continue;
+            }
+        };
+        let souci = soucis.iter().find(|(i, _)| *i == a.id).map(|(_, x)| x);
         let f = c.fiche(&a.id);
         let p = k::prix(a);
         let cout = f.and_then(|f| f.cout);
@@ -1140,9 +1175,23 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                 COLS[1].1,
                 // D-74 : le code est donné par Reelin, jamais saisi.
                 div()
+                    .id(SharedString::from(format!("cat-code-{}", a.id)))
                     .w_full()
                     .text_color(t.text_muted)
-                    .child(f.map(|f| f.code.clone()).unwrap_or_default()),
+                    .child(
+                        f.map(|f| f.code.clone())
+                            .filter(|c| !c.is_empty())
+                            .unwrap_or_else(|| "—".into()),
+                    )
+                    .when_some(souci, |d, x| {
+                        d.text_color(t.warning_text).tooltip(tip(match x {
+                            SouciCode::Absent => "Sans code".to_owned(),
+                            SouciCode::HorsRegle => "Code hors règle".to_owned(),
+                            SouciCode::Double(autre) => {
+                                format!("Code en double, déjà celui de « {autre} »")
+                            }
+                        }))
+                    }),
             ))
             .child(cell(
                 COLS[2].1,
@@ -1175,7 +1224,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                                 div().child(a.name.clone()).into_any_element()
                             }),
                     )
-                    .when(choix.is_none() || choix.as_deref() == Some(ARCHIVES), |d| {
+                    .when(!par_dossier, |d| {
                         d.child(
                             div()
                                 .when(admin, |d| d.pl(px(10.)))
@@ -1293,7 +1342,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             ));
         lignes = lignes.child(l.test_support());
     }
-    if acts.is_empty() {
+    if rangees.is_empty() {
         lignes = lignes.child(
             div()
                 .p(px(24.))
@@ -1353,6 +1402,88 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             .child("Aucune activité ouverte")
     });
     div().flex_1().min_h_0().flex().child(liste).child(fiche)
+}
+
+/// Le repli d'un dossier au centre, gardé sur le poste (vide : les activités sans dossier).
+fn cle_repli(dossier: &str) -> String {
+    format!("cat-plie:{dossier}")
+}
+
+/// Le titre d'un dossier dans la liste : replie ses activités, et reçoit celles qu'on y glisse.
+fn titre_dossier(
+    dossier: Option<&DossierCat>,
+    nombre: usize,
+    replie: bool,
+    admin: bool,
+    c: &Catalogue,
+    t: &Tokens,
+    cx: &mut Context<SocleApp>,
+) -> Stateful<Div> {
+    let id = dossier.map(|d| d.id.clone());
+    let sous = dossier.is_some_and(|d| d.parent.is_some());
+    let cle = cle_repli(id.as_deref().unwrap_or(""));
+    let rang = id
+        .as_ref()
+        .and_then(|i| c.dossiers.iter().position(|x| x.id == *i));
+    let (lit, bord) = (t.accent_soft, t.focus);
+    div()
+        .id(SharedString::from(format!(
+            "cat-t-{}",
+            id.as_deref().unwrap_or("sans")
+        )))
+        .h(px(34.))
+        .px(px(8.))
+        .when(sous, |d| d.pl(px(28.)))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .border_b_1()
+        .border_color(t.line)
+        .when(!sous, |d| d.bg(t.surface))
+        .cursor_pointer()
+        .hover(|d| d.bg(t.surface_hover))
+        .child(icon(
+            if replie { "chevronR" } else { "chevron" },
+            12.,
+            t.text_muted,
+        ))
+        .child(icon("folder", 14., t.text_muted))
+        .child(
+            div()
+                .font_weight(if sous { W_MEDIUM } else { W_STRONG })
+                .child(dossier.map_or_else(|| "Sans dossier".into(), |d| d.nom.clone())),
+        )
+        .child(
+            div()
+                .text_size(TEXT_SM)
+                .text_color(t.text_faint)
+                .child(nombre.to_string()),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let k = cle.clone();
+            this.update_prefs(
+                |p| {
+                    if !p.folded_sections.remove(&k) {
+                        p.folded_sections.insert(k);
+                    }
+                },
+                cx,
+            );
+        }))
+        .when(admin, |d| {
+            d.drag_over::<ActivitesGlissees>(move |d, _, _, _| {
+                d.bg(lit).border_1().border_color(bord)
+            })
+            .on_drop(cx.listener(move |this, g: &ActivitesGlissees, _, cx| {
+                this.cat_deplacer(g.ids.clone(), id.clone(), cx)
+            }))
+            .when_some(rang, |d, rang| {
+                d.on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    on_right(BillTarget::CatDossier(rang), cx),
+                )
+            })
+        })
 }
 
 /// Les points de couleur des marques d'une activité (toutes : aucun point).
@@ -2445,6 +2576,11 @@ impl SocleApp {
     pub fn cat_nouvelle_activite(&mut self, cx: &mut Context<Self>) {
         let id = uid();
         let id2 = id.clone();
+        let ici = self
+            .session()
+            .and_then(|s| s.billing.ui.cat_choix.clone())
+            .filter(|d| d != ARCHIVES);
+        self.cat_deplier(ici, cx);
         self.billing_do(cx, move |s| {
             let dossier = s.billing.ui.cat_choix.clone().filter(|d| d != ARCHIVES);
             let mut r = b::rates(s);
@@ -2479,6 +2615,21 @@ impl SocleApp {
             s.billing.ui.cat_fiche = Some(id2);
         }
         cx.notify();
+    }
+
+    /// Déplie un dossier et celui qui le contient, pour que l'activité ajoutée se voie.
+    fn cat_deplier(&mut self, dossier: Option<String>, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let parent = dossier
+            .as_deref()
+            .and_then(|d| k::catalogue(s).dossier(d)?.parent.clone());
+        let cles = [cle_repli(dossier.as_deref().unwrap_or(""))]
+            .into_iter()
+            .chain(parent.map(|p| cle_repli(&p)))
+            .collect::<Vec<_>>();
+        if cles.iter().any(|k| s.prefs.folded_sections.contains(k)) {
+            self.update_prefs(|p| p.folded_sections.retain(|k| !cles.contains(k)), cx);
+        }
     }
 
     pub fn cat_nouveau_dossier(&mut self, parent: Option<String>, cx: &mut Context<Self>) {
@@ -2651,6 +2802,10 @@ impl SocleApp {
     pub fn cat_dupliquer(&mut self, id: String, cx: &mut Context<Self>) {
         let neuf = uid();
         let neuf2 = neuf.clone();
+        let ici = self
+            .session()
+            .and_then(|s| k::catalogue(s).fiche(&id)?.dossier.clone());
+        self.cat_deplier(ici, cx);
         self.billing_do(cx, |s| {
             let mut r = b::rates(s);
             let Some(a) = r.activities.iter().find(|a| a.id == id).cloned() else {

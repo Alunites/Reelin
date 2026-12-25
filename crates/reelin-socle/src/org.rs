@@ -840,7 +840,7 @@ impl OrgSession {
     pub fn space_name(&self, id: SpaceId) -> String {
         self.names
             .get(&id)
-            .cloned()
+            .map(|n| crate::i18n::space(n))
             .unwrap_or_else(|| tr("Space").into())
     }
 
@@ -2640,7 +2640,7 @@ impl SocleApp {
     /// whoever its maker adds (Settings › Spaces); the maker alone at first.
     pub fn org_new_billing_space(&mut self, cx: &mut Context<Self>) -> Option<SpaceId> {
         self.org_create_space_for(
-            "Billing".into(),
+            tr("Billing").into(),
             SpaceMode::EndToEnd,
             false,
             (false, false, false),
@@ -2689,7 +2689,7 @@ impl SocleApp {
     /// members' published calendars; everyone's, like "Uncategorized".
     pub fn org_new_calendar_space(&mut self, cx: &mut Context<Self>) -> Option<SpaceId> {
         self.org_create_space(
-            "Calendar".into(),
+            tr("Calendar").into(),
             // 01/12/2026: end-to-end by default; only members hold the key.
             SpaceMode::EndToEnd,
             false,

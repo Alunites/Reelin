@@ -411,14 +411,11 @@ impl Catalogue {
     /// (la première garde le sien). Dans l'ordre du catalogue, dossier par dossier ; rend le
     /// nombre de codes donnés.
     pub fn donner_codes(&mut self, r: &Rates) -> usize {
-        let mut vus = std::collections::BTreeSet::new();
-        let mut a_donner = vec![];
-        for a in &r.activities {
-            match self.fiche(&a.id).map(|f| f.code.clone()) {
-                Some(c) if code_valide(&c) && vus.insert(c.clone()) => {}
-                _ => a_donner.push(a.id.clone()),
-            }
-        }
+        let a_donner: Vec<String> = self
+            .codes_a_corriger(r)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         // Les codes à remplacer ne comptent plus pour les numéros qui suivent.
         for id in &a_donner {
             if let Some(f) = self.fiches.iter_mut().find(|f| &f.id == id) {
@@ -453,16 +450,25 @@ impl Catalogue {
         }
         n
     }
-    /// Les activités sans code valable (voir `donner_codes`).
-    pub fn sans_code(&self, r: &Rates) -> usize {
-        let mut vus = std::collections::BTreeSet::new();
-        r.activities
-            .iter()
-            .filter(|a| {
-                !matches!(self.fiche(&a.id).map(|f| f.code.clone()),
-                    Some(c) if code_valide(&c) && vus.insert(c.clone()))
-            })
-            .count()
+    /// Les activités dont `donner_codes` changera le code, et pourquoi.
+    pub fn codes_a_corriger(&self, r: &Rates) -> Vec<(String, SouciCode)> {
+        let mut vus: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut v = vec![];
+        for a in &r.activities {
+            let code = self.fiche(&a.id).map_or("", |f| f.code.as_str());
+            let souci = if code.is_empty() {
+                SouciCode::Absent
+            } else if !code_valide(code) {
+                SouciCode::HorsRegle
+            } else if let Some(autre) = vus.get(code) {
+                SouciCode::Double((*autre).to_owned())
+            } else {
+                vus.insert(code, &a.name);
+                continue;
+            };
+            v.push((a.id.clone(), souci));
+        }
+        v
     }
     /// L'activité qui porte ce code.
     pub fn par_code(&self, code: &str) -> Option<&Fiche> {
@@ -528,6 +534,16 @@ impl Catalogue {
     pub fn archivee(&self, id: &str) -> bool {
         self.fiche(id).is_some_and(|f| f.archivee)
     }
+}
+
+/// Ce qui ne va pas dans le code d'une activité.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SouciCode {
+    Absent,
+    /// Saisi à la main, « -2 » d'une ancienne copie…
+    HorsRegle,
+    /// Déjà porté par cette activité (son nom).
+    Double(String),
 }
 
 /// Un code donné par Reelin : trois lettres majuscules, un tiret, au moins trois chiffres
@@ -597,7 +613,8 @@ pub fn prix(a: &Activity) -> Option<i64> {
 /// Marge sur le prix, en pour cent.
 pub fn marge(prix: Option<i64>, cout: Option<i64>) -> Option<i64> {
     match (prix, cout) {
-        (Some(p), Some(c)) if p > 0 => Some((p - c) * 100 / p),
+        // Au pour cent le plus proche : 900 et 750 donnent 17 %.
+        (Some(p), Some(c)) if p > 0 => Some(((p - c) * 200 + p).div_euclid(2 * p)),
         _ => None,
     }
 }
@@ -640,6 +657,83 @@ pub fn montrees<'a>(
             }
         })
         .collect()
+}
+
+/// Une rangée de la liste du catalogue : le titre d'un dossier, ou une activité.
+#[derive(Debug, PartialEq)]
+pub enum Rangee<'a> {
+    Titre {
+        /// Aucun : les activités sans dossier.
+        dossier: Option<&'a DossierCat>,
+        /// Sous-dossiers compris.
+        nombre: usize,
+        replie: bool,
+    },
+    Activite(&'a Activity),
+}
+
+/// Les activités rangées par dossier et sous-dossier, dans leur ordre. `choix` : le dossier
+/// ouvert (`None` : tout le catalogue) ; ses propres activités viennent alors sans titre.
+/// `replie` reçoit l'identifiant du dossier (vide : sans dossier).
+pub fn rangees<'a>(
+    c: &'a Catalogue,
+    choix: Option<&str>,
+    acts: &[&'a Activity],
+    replie: impl Fn(&str) -> bool,
+) -> Vec<Rangee<'a>> {
+    // Un dossier disparu compte comme aucun.
+    let dossier_de = |a: &Activity| {
+        c.fiche(&a.id)
+            .and_then(|f| f.dossier.as_deref())
+            .and_then(|d| c.dossier(d))
+    };
+    let de = |d: Option<&str>| -> Vec<&'a Activity> {
+        acts.iter()
+            .copied()
+            .filter(|a| dossier_de(a).map(|x| x.id.as_str()) == d)
+            .collect()
+    };
+    let mut v: Vec<Rangee> = vec![];
+    if choix.is_some() {
+        v.extend(de(choix).into_iter().map(Rangee::Activite));
+    }
+    for (d, sous) in c.arbre() {
+        if choix.is_some() && d.parent.as_deref() != choix {
+            continue;
+        }
+        // Rien sous un dossier replié, pas même les titres de ses sous-dossiers.
+        if choix.is_none() && sous && d.parent.as_deref().is_some_and(&replie) {
+            continue;
+        }
+        let arbre = c.sous_arbre(&d.id);
+        let ferme = replie(&d.id);
+        v.push(Rangee::Titre {
+            dossier: Some(d),
+            nombre: acts
+                .iter()
+                .filter(|a| dossier_de(a).is_some_and(|x| arbre.contains(&x.id)))
+                .count(),
+            replie: ferme,
+        });
+        if !ferme {
+            v.extend(de(Some(&d.id)).into_iter().map(Rangee::Activite));
+        }
+    }
+    let sans = de(None);
+    if choix.is_none() && !sans.is_empty() {
+        let ferme = !c.dossiers.is_empty() && replie("");
+        if !c.dossiers.is_empty() {
+            v.push(Rangee::Titre {
+                dossier: None,
+                nombre: sans.len(),
+                replie: ferme,
+            });
+        }
+        if !ferme {
+            v.extend(sans.into_iter().map(Rangee::Activite));
+        }
+    }
+    v
 }
 
 /// Nombre d'activités non archivées d'un dossier et de ses sous-dossiers.
@@ -1215,6 +1309,29 @@ mod tests {
         assert_eq!(ids(montrees(&r, &c, None, "trn")), ["a"]);
         assert_eq!(compte(&r, &c, "t"), 2);
         assert_eq!(marge(Some(95000), Some(52000)), Some(45));
+        // Au plus proche, pas vers le bas.
+        assert_eq!(marge(Some(90_000), Some(75_000)), Some(17));
+        assert_eq!(marge(Some(85_000), Some(75_000)), Some(12));
+        assert_eq!(marge(Some(75_000), Some(90_000)), Some(-20));
+        assert_eq!(marge(Some(3), Some(4)), Some(-33));
+        // Rangées par dossier : le titre, ses activités, puis ses sous-dossiers.
+        let dire = |choix: Option<&str>, plie: &[&str]| {
+            let acts = montrees(&r, &c, choix, "");
+            rangees(&c, choix, &acts, |d| plie.contains(&d))
+                .into_iter()
+                .map(|x| match x {
+                    Rangee::Titre {
+                        dossier, nombre, ..
+                    } => format!("{}:{nombre}", dossier.map_or("-", |d| &d.id)),
+                    Rangee::Activite(a) => a.id.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(dire(None, &[]), ["t:2", "b", "e:1", "a"]);
+        assert_eq!(dire(None, &["t"]), ["t:2"]);
+        assert_eq!(dire(None, &["e"]), ["t:2", "b", "e:1"]);
+        assert_eq!(dire(Some("t"), &["t"]), ["b", "e:1", "a"]);
+        assert_eq!(dire(Some("e"), &[]), ["a"]);
     }
 }
 

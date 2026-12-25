@@ -432,6 +432,16 @@ pub fn planifier(
     // Les codes à donner aux ajouts : un catalogue de travail où ils sont notés au fur et à
     // mesure.
     let mut travail = c.clone();
+    // Ceux que le fichier porte plus bas sont pris d'avance : un numéro donné en chemin à une
+    // activité sans code ne tombe jamais sur l'un d'eux. Un tableau n'apporte aucun code nouveau.
+    for (n, a) in activites {
+        if let Ok(a) = a
+            && source == Source::Json
+            && code_valide(&a.code)
+        {
+            travail.fiche_mut(&format!("__fichier:{n}")).code = a.code.clone();
+        }
+    }
     let mut nouveaux: Vec<String> = vec![];
     let mut dossier_de = |chemin: &str, travail: &mut Catalogue| -> Option<String> {
         if chemin.is_empty() {
@@ -786,6 +796,7 @@ pub fn marge_ligne(a: &ActiviteEchange) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalogue::SouciCode;
 
     fn catalogue() -> (Rates, Catalogue) {
         let r = Rates {
@@ -1002,12 +1013,62 @@ mod tests {
             ..Default::default()
         });
         c.fiche_mut("main").code = "cadreur".into();
-        assert_eq!(c.sans_code(&r), 3);
+        assert_eq!(
+            c.codes_a_corriger(&r),
+            [
+                ("cad".to_owned(), SouciCode::Absent),
+                ("copie".to_owned(), SouciCode::HorsRegle),
+                ("main".to_owned(), SouciCode::HorsRegle),
+            ]
+        );
         assert_eq!(c.donner_codes(&r), 3);
         assert_eq!(c.fiche("cad").unwrap().code, "TOU-002");
         assert_eq!(c.fiche("copie").unwrap().code, "POS-002");
         assert_eq!(c.fiche("main").unwrap().code, "ACT-001");
         assert_eq!(c.fiche("chef").unwrap().code, "TOU-001");
-        assert_eq!(c.sans_code(&r), 0);
+        assert!(c.codes_a_corriger(&r).is_empty());
+        // Deux fois le même : la première garde le sien.
+        c.fiche_mut("cad").code = "TOU-001".into();
+        assert_eq!(c.codes_a_corriger(&r).len(), 1);
+        assert!(matches!(c.codes_a_corriger(&r)[0].1, SouciCode::Double(_)));
+    }
+
+    /// Retour du 25/12/2026 : une activité sans code, placée avant une autre qui en a un, ne prend
+    /// pas le numéro de celle-ci.
+    #[test]
+    fn un_import_ne_donne_jamais_un_code_du_fichier() {
+        let ligne = |n: usize, nom: &str, code: &str| {
+            (
+                n,
+                Ok(ActiviteEchange {
+                    nom: nom.into(),
+                    code: code.into(),
+                    dossier: "Tournage".into(),
+                    ..Default::default()
+                }),
+            )
+        };
+        let lignes = [
+            ligne(1, "Un", "TOU-001"),
+            ligne(2, "Sans code", ""),
+            ligne(3, "Deux", "TOU-002"),
+        ];
+        let mut r = Rates {
+            activities: vec![],
+            ..Default::default()
+        };
+        let mut c = Catalogue::default();
+        let plan = planifier(&r, &c, &lignes, &[], Source::Json);
+        let mut n = 0;
+        appliquer(&mut r, &mut c, &plan, &[true; 3], 1, "essai", &mut || {
+            n += 1;
+            format!("i{n}")
+        });
+        let codes: Vec<&str> = r
+            .activities
+            .iter()
+            .map(|a| c.fiche(&a.id).unwrap().code.as_str())
+            .collect();
+        assert_eq!(codes, ["TOU-001", "TOU-003", "TOU-002"]);
     }
 }

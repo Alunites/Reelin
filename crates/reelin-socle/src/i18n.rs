@@ -179,9 +179,14 @@ fn matches<'a>(template: &str, s: &'a str) -> Option<Vec<&'a str>> {
     Some(parts)
 }
 
-/// A space's name as shown: the default names of the personal vault and contacts are translated.
+/// A space's name as shown: the default names of the personal vault and contacts, and those an
+/// organization's own spaces were made with in English (Cleis, Reelin before 25/12/2026), are
+/// translated.
 pub fn space(name: &str) -> String {
-    if name == "My vault" || name == "My contacts" {
+    if matches!(
+        name,
+        "My vault" | "My contacts" | "Billing" | "Calendar" | "Admins"
+    ) {
         tr_owned(name)
     } else {
         name.to_owned()
@@ -203,6 +208,15 @@ macro_rules! trf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn les_espaces_d_origine_se_lisent_en_francais() {
+        let _fr = super::scoped("fr");
+        assert_eq!(super::space("Billing"), "Facturation");
+        assert_eq!(super::space("Calendar"), "Calendrier");
+        // Un nom choisi par quelqu'un reste tel quel.
+        assert_eq!(super::space("Billing 2027"), "Billing 2027");
+    }
+
     #[test]
     fn a_document_in_its_own_language() {
         let fr = super::scoped("fr");
