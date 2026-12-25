@@ -211,6 +211,12 @@ pub struct Settings {
     /// des anciennes fiches ; vides, absentes de la fiche.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub escompte: String,
+    /// La plateforme agréée choisie (`crate::plateformes`) ; vide : aucune.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plateforme: String,
+    /// Son nom, quand elle n'est pas au catalogue.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plateforme_nom: String,
     pub quote_pattern: String,
     pub invoice_pattern: String,
     pub credit_pattern: String,
@@ -247,6 +253,8 @@ impl Default for Settings {
             payment_terms: "30 days, transfer".into(),
             penalties: "3 × legal rate + €40 flat fee".into(),
             escompte: String::new(),
+            plateforme: String::new(),
+            plateforme_nom: String::new(),
             quote_pattern: "D-{YYYY}-{###}".into(),
             invoice_pattern: "F-{YYYY}-{####}".into(),
             credit_pattern: "A-{YYYY}-{###}".into(),

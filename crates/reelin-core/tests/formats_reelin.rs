@@ -270,6 +270,7 @@ fn facturation(r: &mut String) {
         },
     );
     let statut = el::Evenement {
+        lu_sur: "P".into(),
         statut: el::Statut::REFUSEE,
         quand: 3,
         motif: "TVA erronée".into(),

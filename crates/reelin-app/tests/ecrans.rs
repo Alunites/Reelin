@@ -962,6 +962,28 @@ fn sans_plateforme_le_statut_se_note(cx: &mut TestAppContext) {
     .unwrap();
     socle.update(cx, |a, cx| a.bill_confier(id, cx));
     assert!(session(&app, cx, |s| b::envoi(s, id).is_none()));
+    // La plateforme choisie donne sa marche à suivre, et son nom au statut noté.
+    use reelin_socle::screens::billing::Field;
+    let marche = |cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("el-marche").is_some()
+        })
+        .unwrap()
+    };
+    assert!(!marche(cx));
+    cx.update_window(h, |_, w, cx| {
+        socle.update(cx, |a, cx| {
+            a.bill_choose(Field::Plateforme, "b2brouter".into(), w, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        session(&app, cx, |s| b::settings(s).plateforme),
+        "b2brouter"
+    );
+    assert!(marche(cx));
     cliquer(h, "el-noter", cx);
     cliquer(h, "bpick-0", cx);
     session(&app, cx, |s| {
@@ -970,6 +992,7 @@ fn sans_plateforme_le_statut_se_note(cx: &mut TestAppContext) {
         let x = &e.historique[0];
         assert_eq!((x.statut, x.origine), (Statut::DEPOSEE, Origine::Main));
         assert!(!x.a_transmettre);
+        assert_eq!(x.lu_sur, "B2Brouter");
     });
     socle.update(cx, |a, cx| {
         a.billing_undo(false, cx);

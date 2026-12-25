@@ -33,6 +33,7 @@ pub mod money;
 pub mod numerotation;
 pub mod parcours;
 pub mod pilotage;
+pub mod plateformes;
 pub mod prospection;
 pub mod relance;
 pub mod rgpd;

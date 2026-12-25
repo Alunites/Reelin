@@ -204,6 +204,7 @@ pub enum Field {
     ModeleDevis(DocId),
     /// Reelin, facture électronique (`bill_electronique.rs`).
     StatutElectronique(DocId),
+    Plateforme,
     RecueCommande(DocId),
     RecueDossier(DocId),
     RefusRecue(DocId),
@@ -952,6 +953,10 @@ fn commit_settings(s: &mut Session, f: &str, v: &str) -> Result<(), String> {
         "payment_terms" => st.payment_terms = v,
         "penalties" => st.penalties = v,
         "escompte" => st.escompte = v,
+        "plateforme_nom" => {
+            super::bill_electronique::seul_un_administrateur(s)?;
+            st.plateforme_nom = v
+        }
         "hours_a_day" => {
             st.hours_a_day = v
                 .parse::<u32>()
@@ -1816,6 +1821,7 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
         }
         Field::ModeleDevis(_)
         | Field::StatutElectronique(_)
+        | Field::Plateforme
         | Field::RecueCommande(_)
         | Field::RecueDossier(_)
         | Field::RefusRecue(_) => super::bill_electronique::options(s, f),
@@ -2035,6 +2041,7 @@ impl SocleApp {
             }
             Field::ModeleDevis(_)
             | Field::StatutElectronique(_)
+            | Field::Plateforme
             | Field::RecueCommande(_)
             | Field::RecueDossier(_)
             | Field::RefusRecue(_) => {

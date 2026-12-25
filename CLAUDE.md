@@ -211,6 +211,7 @@ Fait le 25/12 (premiers retours d'essai) :
 - **Descriptif** : celui d'une activité (`Fiche.texte`, `texte_en`) entre dans le devis avec elle, dans sa langue, sans écraser un texte déjà écrit ; il s'écrit en grand dans la fiche du catalogue et depuis un bouton de la ligne.
 - **Nombres** : `num_box` (chiffres à droite, sans marge) pour les cases d'un tableau.
 - **Marge nette du Pilotage** : `Chiffres::marge_nette(période)` ; un dossier soldé compte au mois de sa dernière facture.
+- **Plateforme de facturation électronique** : `reelin_core::plateformes::CATALOGUE` (nom, dépôt à la main, accès demandés) ; en ajouter une, c'est y ajouter une entrée. Choix dans les réglages de facturation (administrateur). `Envoi::plateforme` reste vide pour un suivi à la main ; le nom va dans `Evenement::lu_sur`. Aucune liaison n'est écrite.
 
 Suite :
 1. Rapprochement bancaire : dans Sage tant que la comptabilité y est.

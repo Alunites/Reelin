@@ -5,7 +5,7 @@
 use super::billing::*;
 use crate::app::{Session, SocleApp};
 use crate::billing as b;
-use crate::billing::VersCleis;
+use crate::billing::{VersCleis, VersReelin};
 use crate::plateforme as pf;
 use crate::theme::*;
 use crate::ui::*;
@@ -14,8 +14,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ExternalPaths, SharedString, div, px};
 use reelin_core::electronique::{self as el, Circuit, Envoi, Etape, Evenement, Recue, Statut, Tri};
 use reelin_core::facturation::{DocId, Invoice};
+use reelin_core::plateformes::{self, CATALOGUE};
 
-/// Les statuts qu'on peut lire dans Sage et noter ici.
+/// Les statuts qu'on peut lire sur la plateforme et noter ici.
 const A_NOTER: [Statut; 7] = [
     Statut::DEPOSEE,
     Statut::RECUE,
@@ -43,6 +44,15 @@ pub fn options(s: &Session, f: Field) -> Options {
             A_NOTER
                 .iter()
                 .map(|x| (x.0.to_string(), x.libelle(), None, Some(*x) == actuel))
+                .collect()
+        }
+        Field::Plateforme => {
+            let choix = b::settings(s).plateforme;
+            [("", "Aucune")]
+                .into_iter()
+                .chain(CATALOGUE.iter().map(|p| (p.id, p.nom)))
+                .chain([(plateformes::AUTRE, "Autre plateforme…")])
+                .map(|(k, n)| (k.to_owned(), n.to_owned(), None, k == choix))
                 .collect()
         }
         Field::RefusRecue(_) => REFUS
@@ -114,6 +124,17 @@ impl SocleApp {
                     self.bill_noter_statut(id, statut, String::new(), cx);
                 }
             }
+            Field::Plateforme => {
+                let k = k.to_owned();
+                self.billing_do(cx, |s| {
+                    seul_un_administrateur(s)?;
+                    let Some(sp) = b::space(s) else { return Ok(()) };
+                    let mut st = b::settings(s);
+                    st.space = sp.r();
+                    st.plateforme = k;
+                    b::save(s, st, "Plateforme de facturation électronique")
+                });
+            }
             Field::RefusRecue(id) if k.is_empty() => {
                 self.bill_dialog(Some(Dialog::RefusRecue(id)), cx)
             }
@@ -178,7 +199,10 @@ fn historique(t: &Tokens, h: &[Evenement], cur: &str) -> Div {
         detail.extend((!e.motif.is_empty()).then(|| e.motif.clone()));
         detail.extend(e.a_transmettre.then(|| "à transmettre".to_owned()));
         if e.origine == el::Origine::Main {
-            detail.push("noté à la main".into());
+            detail.push(match e.lu_sur.as_str() {
+                "" => "noté à la main".into(),
+                n => format!("noté à la main, d'après {n}"),
+            });
         }
         d = d.child(
             div()
@@ -203,6 +227,143 @@ fn historique(t: &Tokens, h: &[Evenement], cur: &str) -> Div {
         );
     }
     d
+}
+
+/// La marche à suivre, numérotée.
+fn etapes(t: &Tokens, v: &[String]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .children(v.iter().enumerate().map(|(n, x)| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(petit(t, format!("{}.", n + 1)).flex_none())
+                .child(petit(t, x.clone()).flex_1().min_w_0())
+        }))
+}
+
+pub fn seul_un_administrateur(s: &Session) -> Result<(), String> {
+    b::is_admin(s)
+        .then_some(())
+        .ok_or_else(|| "Seul un administrateur choisit la plateforme".to_owned())
+}
+
+/// Réglages : la plateforme agréée, et ce qui dépend d'elle.
+pub fn reglages(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
+    let st = b::settings(s);
+    let admin = b::is_admin(s);
+    let choix = plateformes::choisie(&st);
+    let autre = st.plateforme == plateformes::AUTRE;
+    let ligne = |nom: &'static str, el: AnyElement| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .min_h(px(44.))
+            .border_b_1()
+            .border_color(t.line)
+            .child(nom)
+            .child(div().w(px(280.)).child(el))
+    };
+    let nom = match choix {
+        Some(p) => p.nom,
+        None if autre => "Autre plateforme",
+        None => "Aucune",
+    };
+    let mut c = section(t)
+        .child(section_title(t, "Facturation électronique"))
+        .child(ligne(
+            "Plateforme agréée",
+            if admin {
+                select(
+                    "bset-plateforme",
+                    s,
+                    t,
+                    nom.to_owned(),
+                    Field::Plateforme,
+                    cx,
+                )
+            } else {
+                div().text_color(t.text_muted).child(nom).into_any_element()
+            },
+        ));
+    if autre {
+        c = c.child(ligne(
+            "Nom",
+            if admin {
+                field_box(
+                    s,
+                    "set.plateforme_nom",
+                    &st.plateforme_nom,
+                    "Nom de la plateforme",
+                    t,
+                    false,
+                )
+            } else {
+                st.plateforme_nom.clone().into_any_element()
+            },
+        ));
+    }
+    let marche = plateformes::marche(&st);
+    if marche.is_empty() {
+        return c.child(
+            petit(
+                t,
+                "Reelin prépare et contrôle la facture, sans la transmettre.",
+            )
+            .pt(px(10.)),
+        );
+    }
+    c = c.child(
+        div()
+            .py(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().font_weight(W_MEDIUM).child("Pour chaque facture"))
+            .child(etapes(t, &marche)),
+    );
+    // La liaison automatique n'existe pas encore : rien ne s'y tape, aucune clé n'est demandée.
+    let (acces, ou) = choix.map_or((&[][..], "Selon la plateforme"), |p| (p.acces, p.ou));
+    c.child(
+        div()
+            .id("bset-liaison")
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(t.line)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .tooltip(tip(format!("Demandera un compte d'essai. {ou}")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_color(t.text_faint).child("Liaison automatique"))
+                    .child(chip(t, Tone::Set, "Pas encore disponible", false)),
+            )
+            .children(acces.iter().map(|a| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .opacity(0.5)
+                    .child(*a)
+                    .child(
+                        div()
+                            .w(px(280.))
+                            .h(CONTROL_SM)
+                            .rounded(RADIUS_MD)
+                            .border_1()
+                            .border_color(t.line),
+                    )
+            }))
+            .test_support(),
+    )
 }
 
 /// Où en est l'envoi, d'un mot.
@@ -242,7 +403,7 @@ pub fn carte(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -
     if el::circuit(i) == Circuit::Declaration && envoi.is_none() {
         return c.child(petit(
             t,
-            "Client particulier ou étranger : pas de facture électronique. Ces ventes se déclarent à part, dans Sage pour l'instant.",
+            "Client particulier ou étranger : pas de facture électronique. Ces ventes se déclarent à part, avec la comptabilité.",
         ));
     }
     let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
@@ -254,7 +415,9 @@ pub fn carte(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -
                 button("el-noter", t, BtnKind::Default, true)
                     .child("Noter un statut")
                     .child(icon("chevron", 12., t.text_muted))
-                    .tooltip(tip("Un statut lu dans Sage, gardé dans l'historique"))
+                    .tooltip(tip(
+                        "Un statut lu sur votre plateforme, gardé dans l'historique",
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.bill_menu(Menu::Pick(Field::StatutElectronique(id)), cx)
@@ -339,10 +502,15 @@ pub fn carte(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -
                         ));
                 }
                 None => {
-                    c = c.child(petit(
-                        t,
-                        "Aucune plateforme reliée : enregistrez le Factur-X, déposez-le dans Sage, puis notez ici ce que Sage indique.",
-                    ));
+                    let marche = plateformes::marche(&st);
+                    c = if marche.is_empty() {
+                        c.child(petit(
+                            t,
+                            "Aucune plateforme choisie : elle se choisit dans Entreprise et mentions.",
+                        ))
+                    } else {
+                        c.child(etapes(t, &marche).id("el-marche").test_support())
+                    };
                     actions = actions.child(bouton_noter(cx));
                 }
             }
@@ -573,7 +741,7 @@ pub fn recues(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                 .child(icon("upload", 14., t.text_muted))
                 .child("Ajouter un fichier…")
                 .tooltip(tip(
-                    "Un Factur-X (PDF) ou son XML, reçu par Sage ou par e-mail",
+                    "Un Factur-X (PDF) ou son XML, reçu sur votre plateforme ou par e-mail",
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.bill_choisir_recues(cx)))
                 .test_support(),

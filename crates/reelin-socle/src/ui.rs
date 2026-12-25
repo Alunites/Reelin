@@ -352,6 +352,7 @@ pub fn sub_icon(title: &str) -> &'static str {
         }
         "Tout garder dans un fichier" => "download",
         "Reprendre une sauvegarde" => "upload",
+        "Facturation électronique" => "send",
         "Ce que chaque profil peut faire" => "shield",
         "Le profil de chacun" => "users",
         "Rejoindre une organisation" => "plus",

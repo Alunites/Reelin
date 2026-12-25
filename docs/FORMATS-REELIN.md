@@ -61,6 +61,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **25/12/2026, plateforme agréée** : `plateforme` (identifiant de `reelin_core::plateformes`, ou `autre`) et `plateforme_nom` sur `bset` ; `lu_sur` sur un statut noté à la main de `r.transmission` et `r.received`. Écrits seulement quand ils sont remplis.
 - **24/12/2026, doublons** : `fusion` sur `bproj` (page du dossier gardé), écrit seulement pour un doublon fusionné. Fusions croisées ou en chaîne : `reelin_core::fusions::finales` donne le même dossier restant sur tous les postes ; pistes et échanges gardent leur dossier d'origine.
 - **24/12/2026, reprise d'une sauvegarde** : une fiche effacée du serveur revient sous un identifiant tiré de l'ancien (`archive::renouveler`), toujours le même.
 - **24/12/2026, journal et mise en service** : nouvelle sorte `r.journal` ; `en_service` sur `r.settings`, écrit seulement quand il sert.

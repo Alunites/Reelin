@@ -213,6 +213,8 @@ fn libelle(k: &str) -> &str {
         "devise" | "currency" => "Devise",
         "iban" => "IBAN",
         "bic" => "BIC",
+        "plateforme" => "Plateforme de facturation électronique",
+        "plateforme_nom" => "Nom de la plateforme",
         "quote_pattern" => "Numéros des devis",
         "invoice_pattern" => "Numéros des factures",
         "credit_pattern" => "Numéros des avoirs",

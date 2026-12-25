@@ -638,8 +638,17 @@ impl SocleApp {
             if par_plateforme && montant.is_none() {
                 return Ok(());
             }
+            let lu_sur = if par_plateforme {
+                String::new()
+            } else {
+                let st = b::settings(s);
+                reelin_core::plateformes::nom(&st)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
             let x = Evenement {
                 statut,
+                lu_sur,
                 quand: cleis_core::now(),
                 motif: motif.trim().to_owned(),
                 origine: if par_plateforme {
@@ -802,6 +811,7 @@ impl SocleApp {
             par_plateforme = !r.flux.is_empty();
             r.tri = Tri::Refusee;
             r.noter(Evenement {
+                lu_sur: String::new(),
                 statut: Statut::REFUSEE,
                 quand: cleis_core::now(),
                 motif: motif.trim().to_owned(),

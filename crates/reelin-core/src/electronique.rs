@@ -80,7 +80,7 @@ pub enum Origine {
     Plateforme,
     /// Posé dans Reelin, à transmettre à la plateforme.
     Reelin,
-    /// Noté à la main, d'après une autre application (Sage).
+    /// Noté à la main, d'après la plateforme.
     Main,
 }
 
@@ -92,6 +92,9 @@ pub struct Evenement {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub motif: String,
     pub origine: Origine,
+    /// Noté à la main : le nom de la plateforme où il a été lu.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub lu_sur: String,
     /// Montant encaissé (centimes), avec le statut 212.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub montant: Option<i64>,
