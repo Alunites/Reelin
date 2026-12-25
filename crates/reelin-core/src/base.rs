@@ -213,8 +213,8 @@ impl Base {
             texte,
             auteur: self.moi.clone(),
             auteur_id: self.moi_id.clone(),
-            envoi: None,
             modifie: quand,
+            ..Default::default()
         };
         note(&mut self.a_ecrire, &e);
         self.echanges.insert(e.id.clone(), e);

@@ -10,6 +10,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Div, SharedString, div, px};
+use reelin_core::courriel;
 use reelin_core::facturation::{DocId, Invoice};
 use reelin_core::relance::{self, Niveau, Relance};
 
@@ -186,8 +187,23 @@ impl SocleApp {
         s.billing.ui.dialog = None;
         s.billing.ui.zone = None;
         if e_mail && !essai {
-            cx.open_url(&relance::brouillon(&vers, &objet, &corps));
-            self.toast("Relance notée, à envoyer depuis votre messagerie", cx);
+            let (lien, long) = courriel::lien(&courriel::Brouillon {
+                adresse: vers,
+                objet,
+                corps: corps.clone(),
+            });
+            if long {
+                cx.write_to_clipboard(ClipboardItem::new_string(corps));
+            }
+            cx.open_url(&lien);
+            self.toast(
+                if long {
+                    "Relance notée ; texte copié, à coller dans votre messagerie"
+                } else {
+                    "Relance notée, à envoyer depuis votre messagerie"
+                },
+                cx,
+            );
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(corps));
             self.toast(

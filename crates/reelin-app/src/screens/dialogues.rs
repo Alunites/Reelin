@@ -293,6 +293,7 @@ pub fn render(
         }
         Dialogue::Objectif(ui) => super::objectifs::corps(app, ui, t, cx),
         Dialogue::Suite(ui) => super::suites::suite(app, ui, t, cx),
+        Dialogue::Courriel(ui) => super::courriel::corps(app, ui, t, cx),
         Dialogue::Exclure(ui) => super::suites::exclure(app, ui, t, cx),
         Dialogue::Effacer(ids) => super::suites::effacer(app, ids, t, cx),
         Dialogue::Lot(ui) => super::suites::lot(app, ui, t, cx),

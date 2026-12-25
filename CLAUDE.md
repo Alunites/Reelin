@@ -216,6 +216,8 @@ Fait le 25/12 (premiers retours d'essai) :
 - **Ordre des activités** : `Fiche::rang` (place dans le dossier), `Catalogue::ordonner` et `ranger` ; glisser une ligne entre deux autres, sans tri actif. Le menu d'ajout du devis et l'export suivent cet ordre.
 - **Codes** : `codes_a_corriger` dit ce qui cloche (`SouciCode`) ; à l'import, les codes du fichier sont réservés d'avance. Marges arrondies au plus proche.
 - **Espaces de l'organisation** : créés en français ; `i18n::space` traduit les noms d'origine restés en anglais, sans les renommer sur le serveur.
+- **E-mails de prospection** : `reelin_core::courriel` (modèles par marque dans `Regles::courriels`, brouillon, envoi noté, `Base::ranger_message` pour une boîte reliée plus tard ; aucune liaison n'est écrite). Écran `screens/courriel.rs`. Reelin n'est pas une messagerie : seuls les échanges avec une personne suivie se rangent, sans objet ni texte sauf partage ; jamais de pixel de suivi ni d'envoi automatique. `courriel::lien` ouvre tous les brouillons, relances comprises.
+- **Boîte mail de l'organisation** : en organisation d'essai, aucun envoi et aucun contact synchronisé.
 
 Suite :
 1. Rapprochement bancaire : dans Sage tant que la comptabilité y est.

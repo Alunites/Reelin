@@ -82,7 +82,7 @@ r.rights: {"ias":[{"id":"ia1","modele":"claude-opus-5-6","nom":"Claude","plafond
 r.rights vide: {"ias":[],"id":"prospection","mcp":false,"mcp_echanges":false,"modifie":0,"objectifs":[],"plafond_personne":1000,"priorites":{},"recherches":[],"total_equipe":true}
 r.profiles: {"defaut":"membre","id":"profils","modifie":21,"profils":[{"droits":["voir_dossiers","creer_dossier","devis","envoyer_devis","achats","facturer","voir_factures","voir_catalogue","catalogue","marges","prospection","pistes_des_autres","pilotage","objectifs","marques"],"id":"membre","nom":"Membre","personnes":[{"id":"00000000-0000-0000-0000-000000000007","nom":"Alex"}]}]}
 r.profiles vide: {"defaut":"","id":"","modifie":0,"profils":[]}
-r.rules: {"communes":"Vouvoyer","grande":[5,9],"id":"regles","invitation_gratuit":0,"invitation_max":290,"marques":{"m1":{"jamais":"Prix","propose":"Films","signaux":"Salon","ton":"Simple","viser":"PME"}},"message_max":600,"modifie":21,"pme":[2,4],"relance_jours":8,"versions":[{"par":"Alex","quand":20,"regles":{"communes":"Tutoyer"}}]}
+r.rules: {"communes":"Vouvoyer","courriels":{"m1":[{"corps":"Bonjour {prénom}","nom":"Relance","objet":"Suite"}]},"grande":[5,9],"id":"regles","invitation_gratuit":0,"invitation_max":290,"marques":{"m1":{"jamais":"Prix","propose":"Films","signaux":"Salon","ton":"Simple","viser":"PME"}},"message_max":600,"modifie":21,"pme":[2,4],"relance_jours":8,"versions":[{"par":"Alex","quand":20,"regles":{"communes":"Tutoyer"}}]}
 r.rules vide: {"communes":"","grande":[8,12],"id":"prospection","invitation_gratuit":0,"invitation_max":300,"marques":{},"message_max":500,"modifie":0,"pme":[3,5],"relance_jours":7,"versions":[]}
 r.key: {"id":"ia1","modifie":22,"secret":"valeur-fictive"}
 r.key vide: {"id":"","modifie":0,"secret":""}
@@ -93,6 +93,8 @@ r.search vide: {"close":false,"cree":0,"criteres":{"cible":null,"marque":"","mot
 r.lead: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l11","marque":"","message":"","modifie":0,"objectif":"o1","personne":"","responsable":"","statut":"a_inviter"}
 r.lead vide: {"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"","marque":"","message":"","modifie":0,"personne":"","responsable":"","statut":"a_inviter"}
 r.activity: {"auteur":"","date":"","dossier":null,"envoi":"a_inviter","id":"e11","modifie":0,"personne":null,"piste":null,"texte":""}
+r.activity vide: {"auteur":"","date":"","dossier":null,"id":"","modifie":0,"personne":null,"piste":null,"texte":""}
+r.activity: {"auteur":"","courriel":{"message":"<1@exemple.fr>","sens":"recu"},"date":"","dossier":null,"id":"e12","modifie":0,"personne":null,"piste":null,"texte":""}
 r.activity vide: {"auteur":"","date":"","dossier":null,"id":"","modifie":0,"personne":null,"piste":null,"texte":""}
 r.export: {"colonnes":["ht"],"contenu":"achats","cree":1,"csv":true,"etats":["Payé"],"id":"x","justificatifs":true,"marques":["m"],"modifie":2,"nom":"Comptable","periode":"mois_dernier"}
 r.export vide: {"colonnes":[],"contenu":"dossiers","cree":0,"csv":false,"etats":[],"id":"","justificatifs":false,"marques":[],"modifie":0,"nom":"","periode":"tout"}

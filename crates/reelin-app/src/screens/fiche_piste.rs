@@ -310,7 +310,19 @@ pub fn centre(
                             },
                         )
                         .tooltip(ui::tip("Note l'envoi dans le suivi et prévoit la suite ; une seule relance")),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .when(!opposee, |d| {
+                        let pid = piste.to_owned();
+                        d.child(
+                            clic(
+                                crate::app::bouton("ecrire-mail", t, BtnKind::Default, "Écrire un mail"),
+                                cx,
+                                move |this, window, cx| this.dialogue_courriel(&pid, window, cx),
+                            )
+                            .tooltip(ui::tip("Un modèle de la marque, relu puis ouvert dans votre messagerie")),
+                        )
+                    }),
             );
     }
 

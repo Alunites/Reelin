@@ -2129,3 +2129,94 @@ fn le_catalogue_se_range_par_dossier_au_centre(cx: &mut TestAppContext) {
         assert_eq!(ordre(a), avant);
     });
 }
+
+/// « Écrire un mail » (25/12/2026) : le modèle de la marque est rempli ; en organisation d'essai
+/// rien ne s'ouvre, le texte est copié ; l'envoi n'entre au suivi qu'une fois confirmé.
+#[gpui_kit::test]
+fn ecrire_un_mail_depuis_une_piste(cx: &mut TestAppContext) {
+    use reelin_core::courriel::Modele;
+    let (h, app) = ouvrir("prospection", cx);
+    let piste = cx
+        .update_window(h, |_, w, cx| {
+            app.update(cx, |a, cx| {
+                let l = a
+                    .base
+                    .pistes
+                    .values()
+                    .find(|l| {
+                        l.statut == reelin_core::Statut::Connectee
+                            && a.base.personnes[&l.personne].opposee.is_none()
+                    })
+                    .unwrap()
+                    .clone();
+                let mut p = a.base.personnes[&l.personne].clone();
+                p.email = "essai@exemple.fr".into();
+                a.base.enregistrer_personne(p, 1).unwrap();
+                a.base.regles.courriels.insert(
+                    l.marque.clone(),
+                    vec![Modele {
+                        nom: "Premier contact".into(),
+                        objet: "Pour {société}".into(),
+                        corps: "Bonjour {prénom}".into(),
+                    }],
+                );
+                a.ouvrir_piste(&l.id, w, cx);
+                l.id
+            })
+        })
+        .unwrap();
+    let mails = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, _| {
+            a.base
+                .echanges
+                .values()
+                .filter(|e| e.piste.as_deref() == Some(&piste) && e.courriel.is_some())
+                .count()
+        })
+    };
+    cliquer(h, "ecrire-mail", cx);
+    cliquer(h, "cr-m-0", cx);
+    cliquer(h, "dlg-ok", cx);
+    let copie = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|c| c.text())
+        .unwrap();
+    assert!(
+        copie.starts_with("Bonjour ") && !copie.contains('{'),
+        "{copie}"
+    );
+    assert_eq!(mails(cx), 0);
+    cliquer(h, "cr-pas-encore", cx);
+    assert_eq!(mails(cx), 0);
+    cliquer(h, "dlg-ok", cx);
+    cliquer(h, "cr-noter", cx);
+    assert_eq!(mails(cx), 1);
+    app.read_with(cx, |a, _| assert!(a.dialogue.is_none()));
+}
+
+/// Les modèles d'e-mails se règlent marque par marque, dans « Consignes et règles ».
+#[gpui_kit::test]
+fn les_modeles_d_e_mails_se_reglent(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir_sur("prospection", Some("regles"), cx);
+    cliquer(h, "mm-exemples", cx);
+    cliquer(h, "mm-ajouter", cx);
+    cliquer(h, "mm-x-0", cx);
+    cliquer(h, "rr-ok", cx);
+    app.read_with(cx, |a, _| {
+        let v = &a.base.regles.courriels[""];
+        assert_eq!(v.len(), 1, "la case vide n'est pas gardée");
+        assert_eq!(v[0].nom, "Relance");
+    });
+}
+
+/// En organisation d'essai, la page de la boîte mail dit que rien n'en sort ni n'y entre.
+#[gpui_kit::test]
+fn la_boite_mail_est_bloquee_en_essai(cx: &mut TestAppContext) {
+    let (h, _) = ouvrir_sur("prospection", Some("boite-mail"), cx);
+    cx.update_window(h, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("mbox-essai").is_some());
+        assert!(w.try_find("mbox-connect").is_some());
+    })
+    .unwrap();
+}

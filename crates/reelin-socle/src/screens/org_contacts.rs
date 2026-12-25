@@ -40,7 +40,23 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                 t,
                 "The organization's contacts kept in this mailbox: a contact made or changed on one side shows on the other at the next sync (every few minutes); deleted on one side, it goes to the other side's trash. Its fields are copied as they are; Outlook's categories are the labels. Its sign-in is kept sealed in the organization: any admin's Cleis syncs it.",
             )),
-    );
+    )
+    .child(
+        div()
+            .text_size(TEXT_SM)
+            .text_color(t.text_muted)
+            .child("La boîte commune de l'organisation : elle envoie les devis et les factures avec leur PDF (Outlook), et partage ses contacts avec Reelin. Reelin ne lit pas les messages."),
+    )
+    .when(s.essai, |d| {
+        d.child(
+            div()
+                .id("mbox-essai")
+                .text_size(TEXT_SM)
+                .text_color(t.warning_text)
+                .child("Organisation d'essai : aucun envoi, aucun contact synchronisé.")
+                .test_support(),
+        )
+    });
     let Some(m) = m else {
         let menu = menu_box(t)
             .top(px(32.))
@@ -75,7 +91,11 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                         .flex_1()
                         .text_size(TEXT_SM)
                         .text_color(t.text_muted)
-                        .child(tr(if ui.busy { "Signing in…" } else { "None" })),
+                        .child(if ui.busy {
+                            tr("Signing in…")
+                        } else {
+                            "Aucune boîte mail reliée"
+                        }),
                 )
                 .child(
                     div()

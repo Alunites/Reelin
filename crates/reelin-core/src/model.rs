@@ -333,6 +333,9 @@ pub struct Echange {
     /// Un message parti : l'étape où en était la piste à ce moment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envoi: Option<Statut>,
+    /// L'échange est un e-mail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub courriel: Option<crate::courriel::Courriel>,
     pub modifie: i64,
 }
 fiche!(Echange, "r.activity");

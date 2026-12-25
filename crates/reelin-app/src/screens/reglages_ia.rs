@@ -23,6 +23,7 @@ pub struct ReglesUi {
     marque: Option<String>,
     communes: Entity<TextareaState>,
     marques: Vec<(String, [Entity<TextareaState>; 5])>,
+    pub modeles: super::courriel::ModelesUi,
     /// PME (de, à), grande entreprise (de, à), invitation Premium, gratuite, message, relance.
     chiffres: [Entity<InputState>; 8],
     historique: bool,
@@ -66,6 +67,7 @@ impl ReglesUi {
                 (m.clone(), champs)
             })
             .collect();
+        let modeles = super::courriel::ModelesUi::neuve(app, window, cx);
         let chiffres = [
             r.pme.0,
             r.pme.1,
@@ -82,6 +84,7 @@ impl ReglesUi {
             marque: None,
             communes,
             marques,
+            modeles,
             chiffres,
             historique: false,
             erreur: None,
@@ -118,6 +121,7 @@ impl ReglesUi {
                 r.marques.insert(m.clone(), c);
             }
         }
+        self.modeles.lire(&mut r, cx);
         Ok(r)
     }
 }
@@ -178,7 +182,12 @@ pub fn regles(
     // Les administrateurs écrivent, les autres lisent.
     let admin = app.facturation_admin(cx);
     let mut onglets = div().flex().flex_wrap().gap(px(4.)).child(clic(
-        kit::pastille("rr-communes".into(), t, ui.marque.is_none(), "Communes"),
+        kit::pastille(
+            "rr-communes".into(),
+            t,
+            ui.marque.is_none(),
+            "Toutes les marques",
+        ),
         cx,
         |this, _, _| {
             if let Some(ui) = &mut this.regles_ui {
@@ -203,9 +212,7 @@ pub fn regles(
             },
         ));
     }
-    let mut consignes = ui::section(t)
-        .child(ui::section_title(t, "Consignes données à l'IA"))
-        .child(onglets);
+    let mut consignes = ui::section(t).child(ui::section_title(t, "Consignes données à l'IA"));
     let montree = ui
         .marque
         .as_ref()
@@ -224,6 +231,10 @@ pub fn regles(
             }))
         }
     };
+
+    let modeles = ui
+        .modeles
+        .section(ui.marque.as_deref().unwrap_or_default(), admin, t, cx);
 
     let [pme0, pme1, gr0, gr1, inv, gratuit, msg, relance] = &ui.chiffres;
     let nombre = |c: &Entity<InputState>| {
@@ -286,7 +297,9 @@ pub fn regles(
                 "Un administrateur de l'organisation modifie ces consignes.",
             ))
         })
+        .child(onglets)
         .child(consignes)
+        .child(modeles)
         .child(verifiees)
         .when_some(ui.erreur.clone(), |d, e| {
             d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e))

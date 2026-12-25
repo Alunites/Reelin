@@ -1464,18 +1464,18 @@ pub fn billing(s: &mut crate::app::Session) {
         ],
         true,
     );
-    // Employer brand: late by three days.
-    let mut late = invoice(
+    // Employer brand: late by three days, counted from the real day (the demo's is already Monday
+    // on a weekend).
+    let age = 33 + today - crate::screens::commun::today();
+    invoice(
         s,
         &q_employer,
         InvoiceKind::Full,
         q_employer.lines.clone(),
-        33,
-        vec![(InvoiceState::Sent, 33, "accounts@example-hosting.com")],
+        age,
+        vec![(InvoiceState::Sent, age, "accounts@example-hosting.com")],
         false,
     );
-    late.due = today - 3;
-    let _ = crate::billing::write(s, late);
     invoice(
         s,
         &q_social,

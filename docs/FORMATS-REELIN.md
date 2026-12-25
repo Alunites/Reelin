@@ -61,6 +61,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **25/12/2026, e-mails** : `courriel` sur `r.activity` (`sens` : `envoye` ou `recu` ; `message` : identifiant du message, absent s'il est noté à la main) et `courriels` sur `r.rules` (marque, vide pour toutes, puis ses modèles : `nom`, `objet`, `corps`), écrits seulement quand ils servent. Le texte et l'objet n'entrent dans l'échange que si leur auteur les partage.
 - **25/12/2026, ordre du catalogue** : `rang` sur une activité de `r.catalog` (sa place dans son dossier) et dans le fichier JSON du catalogue ; écrit seulement quand l'ordre a été rangé à la main.
 - **25/12/2026, plateforme agréée** : `plateforme` (identifiant de `reelin_core::plateformes`, ou `autre`) et `plateforme_nom` sur `bset` ; `lu_sur` sur un statut noté à la main de `r.transmission` et `r.received`. Écrits seulement quand ils sont remplis.
 - **24/12/2026, doublons** : `fusion` sur `bproj` (page du dossier gardé), écrit seulement pour un doublon fusionné. Fusions croisées ou en chaîne : `reelin_core::fusions::finales` donne le même dossier restant sur tous les postes ; pistes et échanges gardent leur dossier d'origine.

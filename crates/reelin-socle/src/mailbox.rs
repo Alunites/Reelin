@@ -600,6 +600,9 @@ impl SocleApp {
     /// Links several folders at once (mockup 73d: Contacts → Organization contacts links every
     /// folder of the organization), then syncs.
     pub fn mailbox_link_all(&mut self, spaces: Vec<SpaceId>, cx: &mut Context<Self>) {
+        if self.contacts_en_essai(cx) {
+            return;
+        }
         let Some(s) = self.session() else { return };
         let Some(m) = of_shown(s) else { return };
         let infos: Vec<_> = spaces
@@ -674,7 +677,7 @@ impl SocleApp {
         let crate::app::Phase::Main(s) = &self.phase else {
             return false;
         };
-        if self.demo || self.no_shortcuts || s.mailbox.busy {
+        if self.demo || self.no_shortcuts || s.mailbox.busy || s.essai {
             return false;
         }
         let Some(o) = s.org.as_ref() else {
@@ -698,8 +701,21 @@ impl SocleApp {
         })
     }
 
+    /// Organisation d'essai (D-60) : les vrais contacts d'une boîte n'y entrent pas, et les siens
+    /// n'en sortent pas.
+    fn contacts_en_essai(&mut self, cx: &mut Context<Self>) -> bool {
+        let essai = self.session().is_some_and(|s| s.essai);
+        if essai {
+            self.toast("Organisation d'essai : contacts non synchronisés", cx);
+        }
+        essai
+    }
+
     /// Syncs the mailbox of the organization shown with its folders.
     pub fn mailbox_sync(&mut self, cx: &mut Context<Self>) {
+        if self.contacts_en_essai(cx) {
+            return;
+        }
         let Some(s) = self.session() else { return };
         let Some(m) = of_shown(s) else { return };
         let Some(key) = s.org.as_ref().map(|o| o.m.key()) else {

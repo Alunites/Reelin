@@ -299,11 +299,7 @@ impl Base {
         if p.opposee.is_some() {
             return Err(Refus::NePlusContacter);
         }
-        let relance = rules::est_relance(&l.action)
-            || self
-                .echanges
-                .values()
-                .any(|e| e.piste.as_deref() == Some(piste) && e.envoi == Some(l.statut));
+        let relance = self.deja_ecrit(&l);
         // Seule une réponse, notée par la personne, fait passer « En discussion ».
         let suivant = match l.statut {
             Statut::AInviter => Statut::Invitee,
@@ -316,8 +312,6 @@ impl Base {
         } else {
             ("Relancer", "Envoi noté, relance prévue")
         };
-        let jours = i64::from(self.regles.relance_jours.max(1));
-        let echeance = rules::jours_ouvres_apres(aujourdhui, jours).ok_or(Refus::Introuvable)?;
         // Compte LinkedIn gratuit : le message préparé partira une fois l'invitation acceptée.
         let sans_note = self.longueur_max(&l) == 0;
         let e = Echange {
@@ -342,14 +336,35 @@ impl Base {
             self.changer_statut(piste, suivant, quand)?;
         }
         let mut l = self.pistes[piste].clone();
-        l.action = action.into();
-        l.echeance = Some(echeance);
         // Le message parti est dans le suivi ; le suivant s'écrit sur une page blanche.
         if !sans_note {
             l.message.clear();
         }
-        self.modifier_piste(l, quand)?;
+        self.prevoir(l, action, aujourdhui, quand)?;
         Ok(mot.to_owned())
+    }
+
+    /// Un message est déjà parti à cette étape : le prochain est la relance.
+    pub(crate) fn deja_ecrit(&self, l: &Piste) -> bool {
+        rules::est_relance(&l.action)
+            || self
+                .echanges
+                .values()
+                .any(|e| e.piste.as_deref() == Some(l.id.as_str()) && e.envoi == Some(l.statut))
+    }
+
+    /// La suite d'un envoi, au bout du délai de relance.
+    pub(crate) fn prevoir(
+        &mut self,
+        mut l: Piste,
+        action: &str,
+        aujourdhui: &str,
+        quand: i64,
+    ) -> Result<(), Refus> {
+        let jours = i64::from(self.regles.relance_jours.max(1));
+        l.echeance = Some(rules::jours_ouvres_apres(aujourdhui, jours).ok_or(Refus::Introuvable)?);
+        l.action = action.into();
+        self.modifier_piste(l, quand)
     }
 }
 
@@ -575,6 +590,9 @@ pub struct Regles {
     pub communes: String,
     /// Marque → ses consignes.
     pub marques: BTreeMap<String, Consignes>,
+    /// Marque (vide : toutes) → ses modèles d'e-mails.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub courriels: BTreeMap<String, Vec<crate::courriel::Modele>>,
     pub versions: Vec<Version>,
     pub modifie: i64,
 }
@@ -591,6 +609,7 @@ impl Default for Regles {
             relance_jours: 7,
             communes: String::new(),
             marques: Default::default(),
+            courriels: Default::default(),
             versions: vec![],
             modifie: 0,
         }

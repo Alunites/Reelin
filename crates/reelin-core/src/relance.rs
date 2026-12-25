@@ -208,28 +208,6 @@ pub fn texte(n: Niveau, f: &Faits) -> (String, String) {
     }
 }
 
-/// L'adresse qui ouvre un brouillon dans la messagerie de la personne (RFC 6068).
-pub fn brouillon(a: &str, objet: &str, corps: &str) -> String {
-    let code = |s: &str| {
-        s.replace("\r\n", "\n")
-            .replace('\n', "\r\n")
-            .bytes()
-            .map(|b| match b {
-                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'@' => {
-                    (b as char).to_string()
-                }
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
-    format!(
-        "mailto:{}?subject={}&body={}",
-        code(a.trim()),
-        code(objet),
-        code(corps)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,14 +265,5 @@ mod tests {
         f.anglais = false;
         f.entamee = true;
         assert!(texte(Niveau::Ferme, &f).1.contains("le solde de"));
-    }
-
-    #[test]
-    fn le_brouillon_ne_laisse_passer_aucun_champ() {
-        let l = brouillon("a@exemple.fr", "Été & co", "Ligne 1\nLigne 2?cc=x");
-        assert_eq!(
-            l,
-            "mailto:a@exemple.fr?subject=%C3%89t%C3%A9%20%26%20co&body=Ligne%201%0D%0ALigne%202%3Fcc%3Dx"
-        );
     }
 }

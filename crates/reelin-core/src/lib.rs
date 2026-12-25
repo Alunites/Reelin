@@ -8,6 +8,7 @@ pub mod base;
 pub mod catalogue;
 pub mod catalogue_echange;
 pub mod commandes;
+pub mod courriel;
 pub mod couts;
 pub mod demo;
 pub mod deplacement;

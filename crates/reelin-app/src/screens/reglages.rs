@@ -343,7 +343,7 @@ fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
 fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let reel = app.lieu == crate::entreprise::Lieu::Reel;
     let mut sec = ui::section(t).child(ui::section_title(t, "Organisations"));
-    for f in crate::entreprise::entreprises() {
+    for (rang, f) in crate::entreprise::entreprises().into_iter().enumerate() {
         let active = reel && f.id == app.coffre;
         let nom = if active {
             app.nom_entreprise(cx)
@@ -353,21 +353,16 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
         let attend = crate::entreprise::attente(&f.id).is_some();
         let detail = match (f.adresse.is_empty(), active) {
             _ if attend => format!("{} · pas encore ouverte", f.adresse),
-            (true, true) => "Ouverte".to_owned(),
+            (true, true) => "Sur ce poste".to_owned(),
             (true, false) => "Pas encore rejointe".to_owned(),
-            (false, true) => format!("{} · ouverte", f.adresse),
-            (false, false) => f.adresse.clone(),
+            (false, _) => f.adresse.clone(),
         };
         let id = f.id.clone();
         let id_essai = f.id.clone();
         let id_attente = f.id.clone();
         let essai = f.essai;
         sec = sec.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(4.))
+            ui::row(t, rang == 0)
                 .child(
                     div()
                         .flex_1()
@@ -398,6 +393,21 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
                         )
                         .child(kit::faint(t, detail)),
                 )
+                .when(attend && !active, |d| {
+                    d.child(
+                        clic(
+                            crate::app::bouton(
+                                &format!("ent-retirer-{}", f.id),
+                                t,
+                                BtnKind::Ghost,
+                                "Retirer",
+                            ),
+                            cx,
+                            move |_, _, _| crate::entreprise::abandonner(&id_attente),
+                        )
+                        .tooltip(ui::tip("Oublie cette invitation ; il faudra un nouveau code")),
+                    )
+                })
                 .child(
                     div()
                         .id(SharedString::from(format!("ent-essai-{}", f.id)))
@@ -416,41 +426,41 @@ fn liste_entreprises(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -
                             "Organisation d'essai : badge TEST, pour tester sans toucher aux vraies données",
                         )),
                 )
-                .when(attend && !active, |d| {
-                    d.child(
-                        clic(
-                            crate::app::bouton(
-                                &format!("ent-retirer-{}", f.id),
-                                t,
-                                BtnKind::Ghost,
-                                "Retirer",
-                            ),
-                            cx,
-                            move |_, _, _| crate::entreprise::abandonner(&id_attente),
-                        )
-                        .tooltip(ui::tip("Oublie cette invitation ; il faudra un nouveau code")),
-                    )
-                })
-                .when(!active, |d| {
-                    d.child(
-                        clic(
-                            crate::app::bouton(
-                                &format!("ent-ouvrir-{}", f.id),
-                                t,
-                                BtnKind::Default,
-                                "Ouvrir",
-                            ),
-                            cx,
-                            move |this, _, cx| this.ouvrir_coffre(&id, cx),
-                        )
-                        .tooltip(ui::tip("Reelin redémarre sur cette organisation")),
-                    )
-                }),
+                // Une même largeur sur chaque ligne : les interrupteurs restent alignés.
+                .child(
+                    div()
+                        .w(px(84.))
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .child(if active {
+                            div()
+                                .id("ent-ouverte")
+                                .child(ui::chip(t, ui::Tone::Ok, "Ouverte", false))
+                                .tooltip(ui::tip("L'organisation où vous êtes"))
+                                .into_any_element()
+                        } else {
+                            clic(
+                                crate::app::bouton(
+                                    &format!("ent-ouvrir-{}", f.id),
+                                    t,
+                                    BtnKind::Default,
+                                    "Ouvrir",
+                                ),
+                                cx,
+                                move |this, _, cx| this.ouvrir_coffre(&id, cx),
+                            )
+                            .tooltip(ui::tip("Reelin redémarre sur cette organisation"))
+                            .into_any_element()
+                        }),
+                ),
         );
     }
     sec.child(
         div()
-            .pt(px(6.))
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(t.line)
             .flex()
             .items_center()
             .gap(px(8.))

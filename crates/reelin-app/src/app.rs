@@ -259,6 +259,8 @@ pub enum Dialogue {
     },
     /// L'étape, la prochaine action et la chance de signature d'un dossier (O3).
     Suite(Box<crate::screens::suites::SuiteUi>),
+    /// Un e-mail à une personne suivie.
+    Courriel(Box<crate::screens::courriel::CourrielUi>),
     /// Une société à exclure de la prospection.
     Exclure(Box<crate::screens::suites::ExclureUi>),
     /// Des personnes à effacer pour de bon (C16).

@@ -357,6 +357,7 @@ pub fn sub_icon(title: &str) -> &'static str {
         "Le profil de chacun" => "users",
         "Rejoindre une organisation" => "plus",
         "Consignes données à l'IA" => "book",
+        "Modèles d'e-mails" => "mail",
         "Règles vérifiées par Reelin" => "shield",
         "Versions précédentes" => "clock",
         "Mon compte LinkedIn" => "user",

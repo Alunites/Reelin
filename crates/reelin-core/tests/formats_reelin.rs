@@ -7,6 +7,7 @@
 //! `docs/FORMATS-REELIN.md`) : `REELIN_FIGER=1 cargo test -p reelin-core --test formats_reelin`.
 
 use reelin_core::catalogue::{Catalogue, DossierCat, Fiche as FicheCat, OptionPrix, Prix};
+use reelin_core::courriel::{self, Courriel, Sens};
 use reelin_core::couts::CoutInterne;
 use reelin_core::droits::{Droit, Profil, Profils};
 use reelin_core::electronique as el;
@@ -442,6 +443,15 @@ fn prospection(r: &mut String) {
                 },
             )]
             .into(),
+            courriels: [(
+                "m1".to_string(),
+                vec![courriel::Modele {
+                    nom: "Relance".into(),
+                    objet: "Suite".into(),
+                    corps: "Bonjour {prénom}".into(),
+                }],
+            )]
+            .into(),
             versions: vec![Version {
                 quand: 20,
                 par: "Alex".into(),
@@ -537,6 +547,17 @@ fn prospection(r: &mut String) {
             ..Default::default()
         },
     );
+    ligne(
+        r,
+        &Echange {
+            id: "e12".into(),
+            courriel: Some(Courriel {
+                sens: Sens::Recu,
+                message: "<1@exemple.fr>".into(),
+            }),
+            ..Default::default()
+        },
+    );
 }
 
 fn rapport() -> String {
@@ -627,6 +648,7 @@ fn rapport() -> String {
             auteur: "Alex".into(),
             auteur_id: None,
             envoi: None,
+            courriel: None,
             modifie: 7,
         },
     );

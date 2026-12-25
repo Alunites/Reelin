@@ -81,7 +81,11 @@ pub fn ouvrir(
                 .min_by_key(|l| l.cree)
                 .map(|l| l.id.clone())
         };
-        let piste = piste.or_else(|| (menu == Some("fiche")).then(premiere).flatten());
+        let piste = piste.or_else(|| {
+            matches!(menu, Some("fiche" | "courriel"))
+                .then(premiere)
+                .flatten()
+        });
         if let Some(p) = piste {
             app.ouvrir_piste(&p, window, cx);
         }
@@ -103,6 +107,11 @@ pub fn ouvrir(
         "par-marque" => app.pilotage.vue = Vue::Marques,
         "par-client" => app.pilotage.vue = Vue::Clients,
         "reglages" => app.dialogue_reglages(window, cx),
+        "courriel" => {
+            if let Some(p) = app.piste.clone() {
+                app.dialogue_courriel(&p, window, cx);
+            }
+        }
         "regles" => app.ouvrir_page_reglages(reglages::REGLES, window, cx),
         "ia" => app.ouvrir_page_reglages(reglages::IA, window, cx),
         "entreprises" => app.ouvrir_page_reglages(reglages::ORGANISATIONS, window, cx),
@@ -112,6 +121,11 @@ pub fn ouvrir(
         "mon-profil" => app.ouvrir_page_reglages(reglages::PROFIL, window, cx),
         "journal" => app.ouvrir_page_reglages(reglages::JOURNAL, window, cx),
         "exercice" => app.ouvrir_page_reglages(reglages::EXERCICE, window, cx),
+        "boite-mail" => app.ouvrir_page_reglages(
+            reelin_socle::screens::org_contacts::ORG_CONTACTS,
+            window,
+            cx,
+        ),
         "reglages-facturation" => app.ouvrir_page_reglages("Billing", window, cx),
         "ajouter-organisation" => app.ajouter_organisation(window, cx),
         "menu-entreprise" => app.menu_entreprise = true,
