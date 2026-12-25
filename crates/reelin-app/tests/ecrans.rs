@@ -2090,6 +2090,13 @@ fn le_catalogue_se_range_par_dossier_au_centre(cx: &mut TestAppContext) {
     assert!(!voit(titre, cx) && voit(ligne, cx));
     cliquer(h, "cat-tri-nom", cx);
     assert!(voit(titre, cx) && !voit(ligne, cx));
+    // Un sens, l'autre, puis l'ordre du catalogue.
+    for tri in [Some(("nom", true)), None] {
+        cliquer(h, "cat-tri-nom", cx);
+        cleis.update(cx, |a, _| {
+            assert_eq!(a.session().unwrap().billing.ui.cat_tri, tri);
+        });
+    }
     // Une activité ajoutée dans ce dossier le déplie.
     cleis.update(cx, |a, cx| {
         a.session().unwrap().billing.ui.cat_choix = Some(dossier.clone());
@@ -2098,4 +2105,27 @@ fn le_catalogue_se_range_par_dossier_au_centre(cx: &mut TestAppContext) {
         cx.notify();
     });
     assert!(voit(titre, cx) && voit(ligne, cx));
+    // Rangée à la main : la nouvelle passe devant, un pas de Ctrl+Z la remet.
+    cleis.update(cx, |a, cx| {
+        let ordre = |a: &mut reelin_socle::app::SocleApp| {
+            let s = a.session().unwrap();
+            let (r, c) = (
+                reelin_socle::billing::rates(s),
+                reelin_socle::catalogue::catalogue(s),
+            );
+            let mut v = r
+                .activities
+                .iter()
+                .filter(|x| !c.archivee(&x.id))
+                .collect::<Vec<_>>();
+            c.ordonner(&mut v);
+            v.iter().map(|x| x.id.clone()).collect::<Vec<_>>()
+        };
+        let avant = ordre(a);
+        let neuve = a.session().unwrap().billing.ui.cat_fiche.clone().unwrap();
+        a.cat_ranger(vec![neuve.clone()], avant[0].clone(), false, cx);
+        assert_eq!(ordre(a)[0], neuve);
+        a.billing_undo(false, cx);
+        assert_eq!(ordre(a), avant);
+    });
 }

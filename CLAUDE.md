@@ -213,6 +213,7 @@ Fait le 25/12 (premiers retours d'essai) :
 - **Marge nette du Pilotage** : `Chiffres::marge_nette(période)` ; un dossier soldé compte au mois de sa dernière facture.
 - **Plateforme de facturation électronique** : `reelin_core::plateformes::CATALOGUE` (nom, dépôt à la main, accès demandés) ; en ajouter une, c'est y ajouter une entrée. Choix dans les réglages de facturation (administrateur). `Envoi::plateforme` reste vide pour un suivi à la main ; le nom va dans `Evenement::lu_sur`. Aucune liaison n'est écrite.
 - **Catalogue rangé par dossier au centre** : `catalogue::rangees` (titres repliables, préférence `cat-plie:<id>`) ; recherche, tri par prix, coût, marge ou unité et archives : liste d'un seul tenant.
+- **Ordre des activités** : `Fiche::rang` (place dans le dossier), `Catalogue::ordonner` et `ranger` ; glisser une ligne entre deux autres, sans tri actif. Le menu d'ajout du devis et l'export suivent cet ordre.
 - **Codes** : `codes_a_corriger` dit ce qui cloche (`SouciCode`) ; à l'import, les codes du fichier sont réservés d'avance. Marges arrondies au plus proche.
 - **Espaces de l'organisation** : créés en français ; `i18n::space` traduit les noms d'origine restés en anglais, sans les renommer sur le serveur.
 

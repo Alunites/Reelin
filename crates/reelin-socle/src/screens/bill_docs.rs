@@ -3026,11 +3026,11 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> A
             t,
             false,
         )));
-    let acts: Vec<&Activity> = r
-        .activities
-        .iter()
-        .filter(|a| a.unit != Unit::Flat && matches(a))
-        .collect();
+    // Dans l'ordre du catalogue.
+    let mut rangees_cat: Vec<&Activity> = r.activities.iter().filter(|a| matches(a)).collect();
+    cat.ordonner(&mut rangees_cat);
+    let (flats, acts): (Vec<&Activity>, Vec<&Activity>) =
+        rangees_cat.into_iter().partition(|a| a.unit == Unit::Flat);
     if !acts.is_empty() {
         m = m.child(
             div()
@@ -3044,11 +3044,6 @@ fn add_menu(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>) -> A
             m = m.children(rangees(a, cx));
         }
     }
-    let flats: Vec<&Activity> = r
-        .activities
-        .iter()
-        .filter(|a| a.unit == Unit::Flat && matches(a))
-        .collect();
     if !flats.is_empty() {
         m = m.child(
             div()

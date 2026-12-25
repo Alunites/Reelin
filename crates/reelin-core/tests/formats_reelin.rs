@@ -131,6 +131,7 @@ fn facturation(r: &mut String) {
                         au: Some(20_365),
                     }],
                     provision: true,
+                    rang: Some(5),
                 },
                 FicheCat::default(),
             ],

@@ -69,6 +69,10 @@ pub struct ActiviteEchange {
     pub plafond: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<OptionPrix>,
+    /// Sa place dans son dossier, si l'ordre a été rangé à la main. Reprise pour une activité
+    /// ajoutée ; l'ordre d'un catalogue déjà en place ne change pas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rang: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub historique: Vec<Prix>,
 }
@@ -112,12 +116,14 @@ pub fn exporter(
         .map(|(d, _)| Some(d.id.clone()))
         .chain([None])
         .collect();
+    let mut rangees: Vec<&Activity> = r.activities.iter().collect();
+    c.ordonner(&mut rangees);
     let mut activites = vec![];
     for d in &ordre {
         if !dans(d.as_deref()) {
             continue;
         }
-        for a in &r.activities {
+        for &a in &rangees {
             let f = c.fiche(&a.id);
             let dossier = f.and_then(|f| f.dossier.clone());
             // Un dossier disparu compte comme sans dossier.
@@ -167,6 +173,7 @@ fn activite(a: &Activity, f: Option<&Fiche>, c: &Catalogue, historique: bool) ->
         plancher: f.plancher,
         plafond: f.plafond,
         options: f.options,
+        rang: f.rang,
         historique: if historique { f.historique } else { vec![] },
     }
 }
@@ -732,6 +739,7 @@ pub fn appliquer(
                 f.plancher = a.plancher;
                 f.plafond = a.plafond;
                 f.options = a.options.clone();
+                f.rang = a.rang;
                 f.historique = a.historique.clone();
                 bilan.ajouts += 1;
             }
@@ -755,7 +763,9 @@ pub fn appliquer(
                         }
                         Changement::Dossier(_, ch) => {
                             let d = dossier_cree(ch, c, &mut bilan, nouvel_id);
-                            c.fiche_mut(id).dossier = d;
+                            let f = c.fiche_mut(id);
+                            // Sa place était celle de l'ancien dossier.
+                            (f.dossier, f.rang) = (d, None);
                         }
                         Changement::Texte => c.fiche_mut(id).texte = a.texte.clone(),
                         Changement::Anglais => {

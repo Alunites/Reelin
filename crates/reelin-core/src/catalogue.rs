@@ -79,6 +79,9 @@ pub struct Fiche {
     /// D-67 : vendue comme une provision, ajustée sur justificatifs.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub provision: bool,
+    /// Sa place dans son dossier, rangée à la main ; aucune : après les autres, par nom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rang: Option<u32>,
 }
 
 /// Le prix d'une activité pour un client, entre deux dates (vides : sans limite).
@@ -530,6 +533,69 @@ impl Catalogue {
             }
         }
         v
+    }
+    /// Les activités dans l'ordre du catalogue : dossier par dossier (sans dossier à la fin), puis
+    /// la place donnée à la main, puis le nom.
+    pub fn ordonner(&self, acts: &mut [&Activity]) {
+        let dossiers: Vec<&str> = self.arbre().iter().map(|(d, _)| d.id.as_str()).collect();
+        acts.sort_by_cached_key(|a| {
+            let f = self.fiche(&a.id);
+            let d = f.and_then(|f| f.dossier.as_deref());
+            (
+                dossiers
+                    .iter()
+                    .position(|x| Some(*x) == d)
+                    .unwrap_or(usize::MAX),
+                f.and_then(|f| f.rang).unwrap_or(u32::MAX),
+                crate::texte::fold(&a.name),
+            )
+        });
+    }
+    /// Pose des activités avant (ou après) une autre, dans son dossier, en gardant leur ordre entre
+    /// elles ; tout le dossier garde alors l'ordre montré.
+    pub fn ranger(&mut self, r: &Rates, ids: &[String], pres_de: &str, apres: bool) {
+        let dossier = self
+            .fiche(pres_de)
+            .and_then(|f| f.dossier.clone())
+            .filter(|d| self.dossier(d).is_some());
+        let mut tout: Vec<&Activity> = r
+            .activities
+            .iter()
+            .filter(|a| !self.archivee(&a.id))
+            .collect();
+        self.ordonner(&mut tout);
+        let deplacee = |a: &&&Activity| ids.contains(&a.id);
+        let ici: Vec<&Activity> = tout
+            .iter()
+            .copied()
+            .filter(|a| {
+                self.fiche(&a.id)
+                    .and_then(|f| f.dossier.as_deref())
+                    .filter(|d| self.dossier(d).is_some())
+                    == dossier.as_deref()
+            })
+            .collect();
+        let Some(cible) = ici.iter().position(|a| a.id == pres_de) else {
+            return;
+        };
+        let place = ici[..cible + usize::from(apres)]
+            .iter()
+            .filter(|a| !deplacee(a))
+            .count();
+        let mut ordre: Vec<String> = ici
+            .iter()
+            .filter(|a| !deplacee(a))
+            .map(|a| a.id.clone())
+            .collect();
+        ordre.splice(
+            place..place,
+            tout.iter().filter(deplacee).map(|a| a.id.clone()),
+        );
+        for (n, id) in ordre.iter().enumerate() {
+            let f = self.fiche_mut(id);
+            f.dossier = dossier.clone();
+            f.rang = Some(n as u32 + 1);
+        }
     }
     pub fn archivee(&self, id: &str) -> bool {
         self.fiche(id).is_some_and(|f| f.archivee)
@@ -1332,6 +1398,57 @@ mod tests {
         assert_eq!(dire(None, &["e"]), ["t:2", "b", "e:1"]);
         assert_eq!(dire(Some("t"), &["t"]), ["b", "e:1", "a"]);
         assert_eq!(dire(Some("e"), &[]), ["a"]);
+    }
+
+    /// 25/12/2026 : l'ordre des activités se range à la main.
+    #[test]
+    fn activites_rangees_a_la_main() {
+        let acte = |id: &str| Activity {
+            id: id.into(),
+            name: id.to_uppercase(),
+            ..Default::default()
+        };
+        let mut r = Rates {
+            activities: ["d", "b", "x", "a", "c"].map(acte).to_vec(),
+            ..Default::default()
+        };
+        let mut c = Catalogue::default();
+        c.dossiers.push(DossierCat {
+            id: "t".into(),
+            nom: "Tournage".into(),
+            parent: None,
+            part: None,
+        });
+        for i in ["a", "b", "c", "d"] {
+            c.fiche_mut(i).dossier = Some("t".into());
+        }
+        let ordre = |r: &Rates, c: &Catalogue| {
+            let mut v: Vec<&Activity> = r.activities.iter().collect();
+            c.ordonner(&mut v);
+            v.iter().map(|a| a.id.as_str()).collect::<String>()
+        };
+        let ids = |x: &[&str]| x.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        // Rien de rangé : par nom, sans dossier à la fin.
+        assert_eq!(ordre(&r, &c), "abcdx");
+        c.ranger(&r, &ids(&["d"]), "b", false);
+        assert_eq!(ordre(&r, &c), "adbcx");
+        c.ranger(&r, &ids(&["a"]), "c", true);
+        assert_eq!(ordre(&r, &c), "dbcax");
+        // Plusieurs, cochées dans le désordre : elles gardent leur ordre entre elles.
+        c.ranger(&r, &ids(&["a", "d"]), "b", true);
+        assert_eq!(ordre(&r, &c), "bdacx");
+        // Lâchée sur elle-même, ou sur une ligne qui bouge aussi : rien ne change.
+        c.ranger(&r, &ids(&["d"]), "d", true);
+        c.ranger(&r, &ids(&["d", "a"]), "a", false);
+        assert_eq!(ordre(&r, &c), "bdacx");
+        // D'un autre dossier : elle entre dans celui-ci, à sa place.
+        c.ranger(&r, &ids(&["x"]), "d", false);
+        assert_eq!(ordre(&r, &c), "bxdac");
+        assert_eq!(c.fiche("x").unwrap().dossier.as_deref(), Some("t"));
+        // Une nouvelle arrive à la fin.
+        r.activities.push(acte("0"));
+        c.fiche_mut("0").dossier = Some("t".into());
+        assert_eq!(ordre(&r, &c), "bxdac0");
     }
 }
 

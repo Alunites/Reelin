@@ -764,7 +764,12 @@ fn section_titre(t: &Tokens, s: &str) -> Div {
 const COLS: [(&str, Col, &str, &str); 8] = [
     ("", col(34.), "", ""),
     ("code", col(104.), "Code", ""),
-    ("nom", FILL, "Activité", ""),
+    (
+        "nom",
+        FILL,
+        "Activité",
+        "Trier par nom ; un troisième clic revient à l'ordre du catalogue",
+    ),
     ("unite", col(76.), "Unité", ""),
     (
         "prix",
@@ -800,7 +805,9 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let choix = ui.cat_choix.clone();
     let q = query(s, "cat", cx);
     let mut acts = k::montrees(&r, &c, choix.as_deref(), &q);
-    let (cle, desc) = ui.cat_tri.unwrap_or(("nom", false));
+    // Sans tri : l'ordre du catalogue, rangé à la main (25/12/2026).
+    let (cle, desc) = ui.cat_tri.unwrap_or_default();
+    c.ordonner(&mut acts);
     acts.sort_by(|a, z| {
         let fa = c.fiche(&a.id);
         let fz = c.fiche(&z.id);
@@ -814,7 +821,8 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             "marge" => k::marge(k::prix(a), fa.and_then(|f| f.cout))
                 .cmp(&k::marge(k::prix(z), fz.and_then(|f| f.cout))),
             "unite" => unite(a.unit).cmp(unite(z.unit)),
-            _ => cleis_core::text::fold(&a.name).cmp(&cleis_core::text::fold(&z.name)),
+            "nom" => cleis_core::text::fold(&a.name).cmp(&cleis_core::text::fold(&z.name)),
+            _ => std::cmp::Ordering::Equal,
         };
         if desc { o.reverse() } else { o }
     });
@@ -834,7 +842,8 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     // Retour du 25/12/2026 : les dossiers se voient au centre. Une recherche, un tri par prix, coût,
     // marge ou unité, et les archives gardent une liste d'un seul tenant.
     let par_dossier =
-        q.is_empty() && choix.as_deref() != Some(ARCHIVES) && matches!(cle, "nom" | "code");
+        q.is_empty() && choix.as_deref() != Some(ARCHIVES) && matches!(cle, "" | "nom" | "code");
+    let rangeable = admin && par_dossier && cle.is_empty();
     let rangees: Vec<Rangee> = if par_dossier {
         k::rangees(&c, choix.as_deref(), &acts, |d| {
             s.prefs.folded_sections.contains(&cle_repli(d))
@@ -1075,15 +1084,15 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                 .when(triable, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(s) = this.session() {
-                            let (k0, d0) = s.billing.ui.cat_tri.unwrap_or(("nom", false));
-                            s.billing.ui.cat_tri = Some((
-                                cle_col,
-                                if k0 == cle_col {
-                                    !d0
-                                } else {
-                                    matches!(cle_col, "prix" | "cout" | "marge")
-                                },
-                            ));
+                            // Un sens, l'autre, puis l'ordre du catalogue.
+                            let premier = matches!(cle_col, "prix" | "cout" | "marge");
+                            s.billing.ui.cat_tri = match s.billing.ui.cat_tri {
+                                Some((k, d)) if k == cle_col && d == premier => {
+                                    Some((cle_col, !premier))
+                                }
+                                Some((k, _)) if k == cle_col => None,
+                                _ => Some((cle_col, premier)),
+                            };
                         }
                         cx.notify();
                     }))
@@ -1150,6 +1159,26 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                     let g = g.clone();
                     cx.new(|_| FantomeActivites(g, decalage))
                 })
+            })
+            .when(rangeable, |d| {
+                // La poignée, au survol : le nom est une case, il ne se tire pas.
+                let g = SharedString::from(format!("cat-g-{}", a.id));
+                d.relative()
+                    .group(g.clone())
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(-3.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .invisible()
+                            .group_hover(g, |d| d.visible())
+                            .child(icon("grip", 12., t.text_faint)),
+                    )
+                    .child(zone_rang(&a.id, false, t, cx))
+                    .child(zone_rang(&a.id, true, t, cx))
             })
             .child(cell(
                 COLS[0].1,
@@ -1402,6 +1431,35 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             .child("Aucune activité ouverte")
     });
     div().flex_1().min_h_0().flex().child(liste).child(fiche)
+}
+
+/// La moitié haute (ou basse) d'une ligne, pendant qu'on en glisse une : un trait à son bord montre
+/// où elle se posera.
+fn zone_rang(id: &str, bas: bool, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div> {
+    let trait_ = t.accent_text;
+    let pres_de = id.to_owned();
+    div()
+        .id(SharedString::from(format!(
+            "cat-z{}-{id}",
+            if bas { "b" } else { "h" }
+        )))
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(gpui_kit::relative(0.5))
+        .when(bas, |d| d.bottom_0())
+        .when(!bas, |d| d.top_0())
+        .drag_over::<ActivitesGlissees>(move |d, _, _, _| {
+            if bas {
+                d.border_b_2().border_color(trait_)
+            } else {
+                d.border_t_2().border_color(trait_)
+            }
+        })
+        .on_drop(cx.listener(move |this, g: &ActivitesGlissees, _, cx| {
+            cx.stop_propagation();
+            this.cat_ranger(g.ids.clone(), pres_de.clone(), bas, cx)
+        }))
 }
 
 /// Le repli d'un dossier au centre, gardé sur le poste (vide : les activités sans dossier).
@@ -2689,6 +2747,25 @@ impl SocleApp {
         cx.notify();
     }
 
+    /// Pose des activités avant ou après une autre, dans son dossier : l'ordre de tous.
+    pub fn cat_ranger(
+        &mut self,
+        ids: Vec<String>,
+        pres_de: String,
+        apres: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.billing_do(cx, |s| {
+            let avant = k::catalogue(s);
+            let mut c = avant.clone();
+            c.ranger(&b::rates(s), &ids, &pres_de, apres);
+            if c == avant {
+                return Ok(());
+            }
+            k::enregistrer(s, c, "Ordre des activités")
+        });
+    }
+
     pub fn cat_deplacer(
         &mut self,
         ids: Vec<String>,
@@ -2698,7 +2775,11 @@ impl SocleApp {
         self.billing_do(cx, |s| {
             let mut c = k::catalogue(s);
             for i in &ids {
-                c.fiche_mut(i).dossier = dossier.clone();
+                let f = c.fiche_mut(i);
+                // Dans un autre dossier, elle arrive à la fin.
+                if f.dossier != dossier {
+                    (f.dossier, f.rang) = (dossier.clone(), None);
+                }
             }
             s.billing.ui.menu = None;
             s.billing.ui.cat_sel.clear();
