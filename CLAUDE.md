@@ -207,6 +207,11 @@ Fait le 24/12 (go du propriétaire pour toute la liste, codé sans maquette) :
 - **Factures reçues** : `electronique::lire_facture` lit le CII (Factur-X) et l'UBL.
 - **Pilotage** (maquette « Pilotage2 ») : `reelin_core::pilotage` rend des mouvements (dossier, client, responsable, mois, couche, marge) que l'écran groupe ; par marque, client et responsable (ordre alphabétique : personne n'est classé) ; objectifs de CA et de marge saisis sur place (plus dans les Réglages) ; `pilotage_export.rs` écrit l'image et le PDF à partir de la même `pilotage::Page` que l'écran.
 
+Fait le 25/12 (premiers retours d'essai) :
+- **Descriptif** : celui d'une activité (`Fiche.texte`, `texte_en`) entre dans le devis avec elle, dans sa langue, sans écraser un texte déjà écrit ; il s'écrit en grand dans la fiche du catalogue et depuis un bouton de la ligne.
+- **Nombres** : `num_box` (chiffres à droite, sans marge) pour les cases d'un tableau.
+- **Marge nette du Pilotage** : `Chiffres::marge_nette(période)` ; un dossier soldé compte au mois de sa dernière facture.
+
 Suite :
 1. Rapprochement bancaire : dans Sage tant que la comptabilité y est.
 2. Serveur : espace des coûts, robot.

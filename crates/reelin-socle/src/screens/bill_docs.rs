@@ -123,6 +123,7 @@ pub fn ligne_activite(s: &Session, id: &str, option: &str) -> Option<Line> {
         price: option.map_or(a.price(), |o| o.prix),
         vat: b::settings(s).charged_rate(),
         provision: f.is_some_and(|f| f.provision),
+        texte: f.map(|f| f.texte.clone()).unwrap_or_default(),
         ..Default::default()
     })
 }
@@ -1431,20 +1432,6 @@ impl SocleApp {
         });
     }
 
-    /// Montre la case du descriptif d'une ligne, même vide.
-    pub fn bill_descriptif(&mut self, id: DocId, i: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.session() else { return };
-        let ligne = b::quote(s, id)
-            .and_then(|q| q.lines.get(i).map(|l| l.id.clone()))
-            .or_else(|| b::invoice(s, id).and_then(|f| f.lines.get(i).map(|l| l.id.clone())));
-        if let Some(l) = ligne {
-            s.billing.ui.descriptifs.insert(l);
-            let key = if b::quote(s, id).is_some() { "q" } else { "i" };
-            s.billing.ui.focus_box = Some(format!("{key}.{id}.l.{i}.texte"));
-        }
-        cx.notify();
-    }
-
     /// Choisit la section dont le panneau s'ouvre à droite (aucune : le panneau se ferme).
     pub fn bill_section_choisir(
         &mut self,
@@ -2377,7 +2364,7 @@ fn lines_table(
     cx: &mut Context<SocleApp>,
 ) -> Div {
     let cur = super::bill_devis::devise_de(s, id);
-    let cols = [FILL, col(80.), num(70.), num(110.), num(90.), num(130.)];
+    let cols = [FILL, col(96.), num(84.), num(120.), num(84.), num(130.)];
     let mut d = div().flex().flex_col().child(head_row(
         t,
         &cols,
@@ -2511,43 +2498,33 @@ fn lines_table(
             });
         let ouvrir_zone = {
             let app = cx.entity().downgrade();
-            std::rc::Rc::new(
-                move |_: &gpui_kit::MouseDownEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                    app.update(cx, |this, cx| {
-                        this.bill_dialog(Some(Dialog::Descriptif(id, i)), cx)
-                    })
-                    .ok();
-                },
-            )
-        };
-        let descriptif = |s: &Session, decalage: f32| -> Option<AnyElement> {
-            let montre = !l.texte.is_empty() || s.billing.ui.descriptifs.contains(&l.id);
-            if !montre {
-                return None;
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                cx.stop_propagation();
+                app.update(cx, |this, cx| {
+                    this.bill_dialog(Some(Dialog::Descriptif(id, i)), cx)
+                })
+                .ok();
             }
-            Some(
+        };
+        // Toujours en entier : dans une case d'une ligne, un texte long serait coupé.
+        let descriptif = |decalage: f32| -> Option<AnyElement> {
+            (!l.texte.is_empty()).then(|| {
                 div()
+                    .id(SharedString::from(format!("bl-texte-{i}")))
                     .pl(retrait + px(decalage))
                     .pr(px(8.))
                     .pb(px(6.))
                     .text_size(TEXT_SM)
                     .text_color(t.text_muted)
                     .whitespace_normal()
-                    // Une case d'une ligne perdrait les retours : le texte s'ouvre en grand.
-                    .when(edit && l.texte.contains('\n'), |d| {
+                    .when(edit, |d| {
                         d.cursor_pointer()
-                            .on_mouse_down(gpui_kit::MouseButton::Left, {
-                                let f = ouvrir_zone.clone();
-                                move |e: &_, w: &mut _, c: &mut _| f(e, w, c)
-                            })
+                            .tooltip(tip("Modifier le descriptif"))
+                            .on_click(ouvrir_zone.clone())
                     })
-                    .child(if edit && !l.texte.contains('\n') {
-                        bare_box(s, k("texte"), &l.texte, "Descriptif", t)
-                    } else {
-                        l.texte.clone().into_any_element()
-                    })
-                    .into_any_element(),
-            )
+                    .child(l.texte.clone())
+                    .into_any_element()
+            })
         };
         match l.kind {
             LineKind::Section => {
@@ -2685,7 +2662,7 @@ fn lines_table(
                             ))
                         }),
                 );
-                if let Some(x) = descriptif(s, 30.) {
+                if let Some(x) = descriptif(30.) {
                     d = d.child(x);
                 }
             }
@@ -2731,7 +2708,7 @@ fn lines_table(
                             .w_full()
                             .flex()
                             .justify_end()
-                            .child(bare_box(s, k(f), &v, ph, t))
+                            .child(num_box(s, k(f), &v, ph, t))
                             .into_any_element()
                     } else {
                         div().child(v).into_any_element()
@@ -2845,6 +2822,19 @@ fn lines_table(
                                                 .text_color(t.text_faint)
                                                 .child(c),
                                         )
+                                    })
+                                    .when(edit && l.texte.is_empty(), |d| {
+                                        d.child(
+                                            icon_button(
+                                                SharedString::from(format!("bl-descr-{i}")),
+                                                t,
+                                                "text",
+                                                true,
+                                            )
+                                            .tooltip(tip("Ajouter un descriptif"))
+                                            .on_click(ouvrir_zone.clone())
+                                            .test_support(),
+                                        )
                                     }),
                             )
                             .whitespace_normal(),
@@ -2881,7 +2871,7 @@ fn lines_table(
                         ))
                         .child(cell(cols[5], total)),
                 );
-                if let Some(x) = descriptif(s, 24.) {
+                if let Some(x) = descriptif(24.) {
                     d = d.child(x);
                 }
             }

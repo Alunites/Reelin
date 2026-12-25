@@ -252,6 +252,8 @@ pub enum Dialog {
     Frais,
     /// Reelin : le descriptif d'une ligne, sur plusieurs lignes.
     Descriptif(DocId, usize),
+    /// Reelin : le descriptif de l'activité ouverte dans le catalogue ; `true` : en anglais.
+    DescriptifActivite(bool),
     /// Reelin : l'en-tête d'un devis, avec sa fiche projet.
     Entete(DocId),
     /// Reelin : relancer une facture impayée (F8).
@@ -386,9 +388,8 @@ pub struct BillingUi {
     /// sinon, hors Aperçu, Édition seule, le mode d'ouverture (demande du 19/12/2026).
     pub cote_a_cote: bool,
     /// Reelin (maquette « DevisEditeur2 ») : la section dont le panneau est ouvert (document,
-    /// identifiant de la ligne), et les lignes dont la case du descriptif est montrée même vide.
+    /// identifiant de la ligne).
     pub section: Option<(DocId, String)>,
-    pub descriptifs: std::collections::HashSet<String>,
     /// La page montrée par l'aperçu (0 : la première).
     pub apercu_page: usize,
     /// Projects grouped by client, or by status.
@@ -440,6 +441,7 @@ pub fn field_box(
         Some(st) => Input::new(&st)
             .id(SharedString::from(format!("bx-{key}")))
             .text_size(TEXT_MD)
+            .when(right, |i| i.text_right())
             .into_any_element(),
         None => div()
             .h(CONTROL_SM)
@@ -551,6 +553,26 @@ pub fn bare_box(
                 value.to_owned()
             })
             .into_any_element(),
+    }
+}
+
+/// Le même pour un nombre : les chiffres à droite, sans marge, pour qu'aucun ne soit coupé.
+pub fn num_box(
+    s: &Session,
+    key: String,
+    value: &str,
+    placeholder: &'static str,
+    t: &Tokens,
+) -> AnyElement {
+    match s.billing.ui.boxes.get(&key, value, placeholder) {
+        Some(st) => Input::new(&st)
+            .id(SharedString::from(format!("bx-{key}")))
+            .appearance(false)
+            .text_size(TEXT_MD)
+            .text_right()
+            .px(px(0.))
+            .into_any_element(),
+        None => bare_box(s, key, value, placeholder, t),
     }
 }
 
@@ -3329,6 +3351,17 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::DescriptifActivite(en) => (
+            if en {
+                "Descriptif en anglais".to_owned()
+            } else {
+                "Descriptif".to_owned()
+            },
+            super::bill_catalogue::corps_descriptif(s, t)?,
+            "Save",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Deplacement(id) => (
             "Déplacement".to_owned(),
             super::bill_devis::corps_deplacement(s, t, cx),
@@ -3395,6 +3428,8 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                             .w(px(match d {
                                 Dialog::Frais => 740.,
                                 Dialog::Entete(_)
+                                | Dialog::Descriptif(..)
+                                | Dialog::DescriptifActivite(_)
                                 | Dialog::Relance(..)
                                 | Dialog::Journal(_)
                                 | Dialog::Fusion(..) => 560.,
@@ -3494,6 +3529,7 @@ impl SocleApp {
             Dialog::Entete(id) => return self.bill_entete_ok(id, cx),
             Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
+            Dialog::DescriptifActivite(en) => return self.cat_descriptif_ok(en, cx),
             Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),
             Dialog::Frais => return self.bill_frais_ok(cx),
             Dialog::Delete(id) => super::bill_docs::delete_doc(s, id),
@@ -3700,30 +3736,9 @@ pub fn ctx_menu(
                 r.sep();
                 if l.kind != LineKind::Note {
                     r.row(act(
-                        item(
-                            "cx-bl-zone",
-                            t,
-                            "text",
-                            "Descriptif sur plusieurs lignes…",
-                            None,
-                            false,
-                        ),
+                        item("cx-bl-zone", t, "text", "Descriptif…", None, false),
                         cx,
                         move |this, _, cx| this.bill_dialog(Some(Dialog::Descriptif(id, i)), cx),
-                    ));
-                }
-                if l.texte.is_empty() {
-                    r.row(act(
-                        item(
-                            "cx-bl-texte",
-                            t,
-                            "text",
-                            tr("Add a description"),
-                            None,
-                            false,
-                        ),
-                        cx,
-                        move |this, _, cx| this.bill_descriptif(id, i, cx),
                     ));
                 }
                 match l.kind {

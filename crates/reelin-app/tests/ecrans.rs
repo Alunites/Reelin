@@ -1383,6 +1383,112 @@ fn un_devis_se_tape_et_suit_son_client(cx: &mut TestAppContext) {
     cliquer(h, "bq-devise", cx);
 }
 
+/// Retour du 24/12/2026 : le descriptif écrit dans le catalogue arrive sous la ligne du devis, dans
+/// sa langue ; celui d'une ligne s'ouvre d'un bouton, sans clic droit, et n'est jamais écrasé.
+#[gpui_kit::test]
+fn le_descriptif_du_catalogue_arrive_dans_le_devis(cx: &mut TestAppContext) {
+    use reelin_core::facturation::{LineKind, Quote, QuoteStatus};
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::billing::View;
+    const TEXTE: &str = "Caméra légère, optiques de base,\ntrépied et stabilisateur";
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let dessiner = |cx: &mut TestAppContext| {
+        for _ in 0..3 {
+            cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+        }
+    };
+    // Dans la fiche du catalogue, le descriptif s'écrit en grand.
+    let activite = cleis.update(cx, |a, cx| {
+        let s = a.session().unwrap();
+        let cat = reelin_socle::catalogue::catalogue(s);
+        let x = b::rates(s)
+            .activities
+            .into_iter()
+            .find(|x| {
+                cat.fiche(&x.id)
+                    .is_none_or(|f| f.options.is_empty() && f.texte.is_empty() && !f.archivee)
+            })
+            .unwrap();
+        a.bill_go(View::Rates, cx);
+        let s = a.session().unwrap();
+        s.billing.ui.cat_fiche = Some(x.id.clone());
+        cx.notify();
+        x
+    });
+    dessiner(cx);
+    cliquer(h, "cat-descriptif", cx);
+    dessiner(cx);
+    cx.update_window(h, |_, w, cx| w.input(TEXTE, cx)).unwrap();
+    cx.run_until_parked();
+    cliquer(h, "bill-dlg-ok", cx);
+    let ids = cleis.update(cx, |a, cx| {
+        let s = a.session().unwrap();
+        let mut cat = reelin_socle::catalogue::catalogue(s);
+        assert_eq!(cat.fiche(&activite.id).unwrap().texte, TEXTE);
+        cat.fiche_mut(&activite.id).texte_en = "Light camera kit".into();
+        reelin_socle::catalogue::enregistrer(s, cat, "essai").unwrap();
+        let modele = b::quotes(s)[0].clone();
+        ["", "en"].map(|langue| {
+            let q = Quote {
+                id: reelin_core::facturation::doc_id(),
+                number: format!("D-ESSAI-{langue}"),
+                status: QuoteStatus::Draft,
+                langue: langue.into(),
+                lines: vec![],
+                deplacement: None,
+                ..modele.clone()
+            };
+            let id = q.id;
+            b::save(a.session().unwrap(), q, "essai").unwrap();
+            a.bill_add_line(id, activite.id.clone(), cx);
+            a.bill_add_line(id, "text".into(), cx);
+            id
+        })
+    });
+    cx.run_until_parked();
+    let lignes = |id, cx: &mut TestAppContext| {
+        cleis.update(cx, |a, _| {
+            b::quote(a.session().unwrap(), id).unwrap().lines.clone()
+        })
+    };
+    let de_l_activite = |id, cx: &mut TestAppContext| {
+        lignes(id, cx)
+            .into_iter()
+            .find(|l| matches!(l.kind, LineKind::Activity(_)))
+            .unwrap()
+            .texte
+    };
+    assert_eq!(de_l_activite(ids[0], cx), TEXTE);
+    assert_eq!(de_l_activite(ids[1], cx), "Light camera kit");
+    // Une ligne sans descriptif a son bouton ; le texte écrit reste si la ligne devient une activité.
+    let rang = lignes(ids[0], cx).len() - 1;
+    cleis.update(cx, |a, cx| a.bill_go(View::Quote(ids[0]), cx));
+    dessiner(cx);
+    cliquer(h, format!("bl-descr-{rang}").leak(), cx);
+    dessiner(cx);
+    cx.update_window(h, |_, w, cx| w.input("Écrit à la main", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(lignes(ids[0], cx)[rang].texte, "Écrit à la main");
+    cleis.update(cx, |a, cx| {
+        let s = a.session().unwrap();
+        s.billing.ui.focus_box = Some(format!("q.{}.l.{rang}.desc", ids[0]));
+        cx.notify();
+    });
+    dessiner(cx);
+    cx.update_window(h, |_, w, cx| w.input(&activite.name, cx))
+        .unwrap();
+    dessiner(cx);
+    cx.simulate_keystrokes(h, "enter");
+    cx.run_until_parked();
+    let l = lignes(ids[0], cx)[rang].clone();
+    assert_eq!(l.kind, LineKind::Activity(activite.id.clone()));
+    assert_eq!(l.texte, "Écrit à la main");
+}
+
 /// Une note de frais : saisie en TTC, TVA de l'hôtel, justificatif rangé, validation, liste des
 /// frais à rembourser, puis l'écart avec la provision refacturé une seule fois.
 #[gpui_kit::test]

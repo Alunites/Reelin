@@ -108,6 +108,7 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
     };
     let per = periode(ui.periode);
     let g = c.total(per);
+    let nette = c.marge_nette(per);
     let ce_mois = ex.mois_de(jour).unwrap_or(0);
     let quads: Vec<usize> = match ui.periode {
         0 => vec![1, 2, 3],
@@ -175,14 +176,13 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
         },
         Tuile {
             nom: "Marge nette",
-            valeur: c.marge_nette.map_or("—".into(), |(m, _)| eur(m)),
-            sous: c
-                .marge_nette
+            valeur: nette.map_or("—".into(), |(m, _)| eur(m)),
+            sous: nette
                 .filter(|(_, v)| *v > 0)
-                .map_or("Aucun dossier entièrement facturé".into(), |(m, v)| {
-                    format!("{} % des dossiers soldés", part(m, v))
+                .map_or("Aucun dossier soldé".into(), |(m, v)| {
+                    format!("{} % · dossiers soldés", part(m, v))
                 }),
-            aide: "Le facturé moins les achats et le temps interne, des dossiers entièrement facturés",
+            aide: "Le facturé moins les achats et le temps interne, des dossiers entièrement facturés ; chacun compte au mois de sa dernière facture",
             etat: Etat::Neutre,
         },
         Tuile {

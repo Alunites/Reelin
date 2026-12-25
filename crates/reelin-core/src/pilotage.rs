@@ -7,7 +7,7 @@
 //!   mois après leur date (jamais avant ce mois-ci).
 
 use crate::Base;
-use crate::facturation::{Avoirs, Figures, Invoice, Purchase, Quote};
+use crate::facturation::{Avoirs, Figures, Invoice, InvoiceKind, Purchase, Quote};
 use crate::ids::PageId;
 use crate::jours::{days, ymd};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,8 +117,9 @@ pub struct Chiffres {
     pub en_retard: i64,
     pub a_payer: i64,
     pub nb_a_payer: usize,
-    /// Marge après le temps interne des dossiers entièrement facturés, et leur facturé.
-    pub marge_nette: Option<(i64, i64)>,
+    /// Les dossiers entièrement facturés : le mois de leur dernière facture, leur marge après le
+    /// temps interne, et leur facturé.
+    pub nettes: Vec<(usize, i64, i64)>,
 }
 
 /// Le chiffre d'affaires d'un groupe (une marque, un client, un responsable, une période).
@@ -167,6 +168,16 @@ impl Chiffres {
             g.ajouter(m);
         }
         g
+    }
+    /// La marge nette des dossiers soldés sur les mois `de..a`, et leur facturé ; aucun : `None`.
+    pub fn marge_nette(&self, (de, a): (usize, usize)) -> Option<(i64, i64)> {
+        self.nettes
+            .iter()
+            .filter(|(m, ..)| (de..a).contains(m))
+            .fold(None, |somme, (_, marge, facture)| {
+                let (x, y) = somme.unwrap_or_default();
+                Some((x + marge, y + facture))
+            })
     }
     /// Les dossiers de ce qui tombe sur les mois `de..a` et que `garde` retient.
     pub fn dossiers(
@@ -291,6 +302,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
         });
     };
     let avoirs = Avoirs::de(e.factures.iter().copied());
+    let mut derniere: BTreeMap<PageId, i64> = BTreeMap::new();
     for i in e.factures.iter().copied() {
         if !avoirs.compte(i) {
             continue;
@@ -302,6 +314,12 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
         }
         if !garde(i.project) {
             continue;
+        }
+        if let Some(p) = i.project
+            && !matches!(i.kind, InvoiceKind::Credit(_))
+        {
+            let j = derniere.entry(p).or_insert(i.date);
+            *j = i.date.max(*j);
         }
         // Les lignes d'un avoir sont déjà négatives (`credit_lines`).
         let v = i.totaux_eur().excl;
@@ -318,7 +336,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
             c.facture_n1[m] += v;
         }
     }
-    let mut nette: Option<(i64, i64)> = None;
+    let mut nettes = vec![];
     for pr in e.dossiers.iter().filter(|d| garde(Some(d.page))) {
         let f = &pr.chiffres;
         let signe = f.quote_status == Some(crate::facturation::QuoteStatus::Signed);
@@ -339,10 +357,10 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
         // Un dossier facturé en partie a déjà tous ses coûts : il paraîtrait en perte.
         if f.soldee()
             && pr.voit_marge
-            && let Some(m) = f.reelle()
+            && let Some(marge) = f.reelle()
+            && let Some(mois) = derniere.get(&pr.page).and_then(|j| ex.mois_de(*j))
         {
-            let (a, b) = nette.unwrap_or_default();
-            nette = Some((a + m, b + f.invoiced));
+            nettes.push((mois, marge, f.invoiced));
         }
     }
     for q in e.devis.iter().copied() {
@@ -369,7 +387,7 @@ pub fn calculer(e: &Entrees, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
             c.nb_a_payer += 1;
         }
     }
-    c.marge_nette = nette;
+    c.nettes = nettes;
     c
 }
 
@@ -419,6 +437,63 @@ mod tests {
         assert_eq!(periode(0), (0, 12));
         assert_eq!(periode(2), (4, 8));
         assert_eq!(Chiffres::somme(&[1; 12], periode(3)), 4);
+    }
+
+    /// Retour du 24/12/2026 : la marge nette suit la période, et l'exercice d'avant n'y entre pas.
+    #[test]
+    fn la_marge_nette_suit_la_periode() {
+        use crate::facturation::{InvoiceState, Step};
+        let page = |n: u128| PageId(uuid::Uuid::from_u128(n));
+        let facture = |n: u128, dossier: u128, date: i64| Invoice {
+            id: uuid::Uuid::from_u128(n),
+            project: Some(page(dossier)),
+            date,
+            due: date + 30,
+            steps: vec![Step {
+                state: InvoiceState::Issued,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let solde = |n: u128, facture: i64, achats: i64| DossierChiffre {
+            page: page(n),
+            client: "Client Exemple".into(),
+            responsable: String::new(),
+            echeance: None,
+            chiffres: Figures {
+                quoted: facture,
+                invoiced: facture,
+                purchases: achats,
+                internal_cost: Some(0),
+                ..Default::default()
+            },
+            voit_marge: true,
+        };
+        let mut base = Base::default();
+        base.reglages.debut_exercice = 11;
+        // Le premier dossier a son acompte en novembre et son solde en mars : il compte en mars.
+        let f = [
+            facture(1, 1, days(2026, 11, 20)),
+            facture(2, 1, days(2027, 3, 10)),
+            facture(3, 2, days(2026, 12, 5)),
+            facture(4, 3, days(2026, 10, 5)),
+        ];
+        let e = Entrees {
+            factures: f.iter().collect(),
+            devis: vec![],
+            achats: vec![],
+            dossiers: vec![
+                solde(1, 100_000, 40_000),
+                solde(2, 50_000, 10_000),
+                solde(3, 900_000, 0),
+            ],
+            base: &base,
+        };
+        let c = calculer(&e, days(2027, 4, 1), &Filtre::default());
+        assert_eq!(c.marge_nette(periode(0)), Some((100_000, 150_000)));
+        assert_eq!(c.marge_nette(periode(1)), Some((40_000, 50_000)));
+        assert_eq!(c.marge_nette(periode(2)), Some((60_000, 100_000)));
+        assert_eq!(c.marge_nette(periode(3)), None);
     }
 
     #[test]

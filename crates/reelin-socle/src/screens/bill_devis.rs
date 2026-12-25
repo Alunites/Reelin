@@ -908,12 +908,18 @@ impl SocleApp {
     pub fn bill_zone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session() else { return };
         let texte = match s.billing.ui.dialog {
-            Some(Dialog::Descriptif(..) | Dialog::Relance(..) | Dialog::Entete(_))
-                if s.billing.ui.zone.is_some() =>
-            {
+            Some(
+                Dialog::Descriptif(..)
+                | Dialog::DescriptifActivite(_)
+                | Dialog::Relance(..)
+                | Dialog::Entete(_),
+            ) if s.billing.ui.zone.is_some() => {
                 return;
             }
             Some(Dialog::Descriptif(id, i)) => texte_ligne(s, id, i).unwrap_or_default(),
+            Some(Dialog::DescriptifActivite(en)) => {
+                super::bill_catalogue::descriptif(s, en).unwrap_or_default()
+            }
             Some(Dialog::Entete(id)) => {
                 let texte = b::quote(s, id).map_or("", |q| &q.introduction);
                 match texte.trim() {
@@ -1099,6 +1105,12 @@ impl SocleApp {
                     *l = Line {
                         id: l.id.clone(),
                         qty: if l.qty == 0 { 1000 } else { l.qty },
+                        // Un descriptif déjà écrit sur la ligne reste.
+                        texte: if l.texte.trim().is_empty() {
+                            n.texte
+                        } else {
+                            std::mem::take(&mut l.texte)
+                        },
                         ..n
                     };
                 }

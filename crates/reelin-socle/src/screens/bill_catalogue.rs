@@ -13,6 +13,7 @@ use crate::catalogue::{self as k, ARCHIVES, Catalogue, DossierCat};
 use crate::theme::*;
 use crate::ui::*;
 use gpui_kit::TestSupportExt;
+use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Stateful, Window, div, px};
 use reelin_core::droits::Droit;
@@ -1820,6 +1821,44 @@ fn accords(
     Some(d)
 }
 
+/// Le descriptif de l'activité ouverte.
+pub fn descriptif(s: &Session, en: bool) -> Option<String> {
+    let id = s.billing.ui.cat_fiche.as_ref()?;
+    let c = k::catalogue(s);
+    let f = c.fiche(id);
+    Some(
+        f.map(|f| if en { &f.texte_en } else { &f.texte })
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+pub fn corps_descriptif(s: &Session, t: &Tokens) -> Option<Div> {
+    let id = s.billing.ui.cat_fiche.as_ref()?;
+    let nom = b::rates(s).activity(id)?.name.clone();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_color(t.text_muted).child(nom))
+            .children(s.billing.ui.zone.as_ref().map(Textarea::new)),
+    )
+}
+
+impl SocleApp {
+    pub fn cat_descriptif_ok(&mut self, en: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.session() else { return };
+        let (Some(id), Some(z)) = (s.billing.ui.cat_fiche.clone(), s.billing.ui.zone.take()) else {
+            return;
+        };
+        let v = z.read(cx).value().to_string();
+        self.bill_dialog(None, cx);
+        let champ = if en { "texte_en" } else { "texte" };
+        self.billing_do(cx, move |s| k::commit(s, &id, champ, &v));
+    }
+}
+
 /// La fiche de l'activité ouverte.
 fn panneau(
     s: &Session,
@@ -1906,25 +1945,44 @@ fn panneau(
     let ch_flat = champ("Forfait HT", "flat", money(a.flat), "—", true, cx);
     let ch_cout = champ("Coût par unité", "cout", money(f.cout), "—", true, cx);
     // D-65 (19/12/2026) : plus de champ « Section du devis » ; la section est le dossier.
-    let ch_texte = if en {
-        champ(
-            "Texte sur le devis (anglais)",
-            "texte_en",
-            f.texte_en.clone(),
-            "Vide : le texte français est repris",
-            false,
-            cx,
-        )
-    } else {
-        champ(
-            "Texte sur le devis",
-            "texte",
-            f.texte.clone(),
-            "Repris sous la ligne",
-            false,
-            cx,
-        )
-    };
+    let texte = if en { &f.texte_en } else { &f.texte };
+    let ch_texte = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(label(if en {
+            "Descriptif (anglais)"
+        } else {
+            "Descriptif"
+        }))
+        .child(
+            div()
+                .id("cat-descriptif")
+                .w_full()
+                .min_h(CONTROL_SM)
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(t.line_strong)
+                .whitespace_normal()
+                .when(texte.is_empty(), |d| d.text_color(t.text_faint))
+                .child(match (texte.is_empty(), en) {
+                    (false, _) => texte.clone(),
+                    (true, true) => "Vide : le descriptif français est repris".to_owned(),
+                    (true, false) => "Imprimé sous la ligne du devis".to_owned(),
+                })
+                .when(admin, |d| {
+                    d.cursor_pointer()
+                        .hover(|e| e.border_color(t.focus))
+                        .tooltip(tip("Écrire le descriptif, repris sous la ligne du devis"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bill_dialog(Some(Dialog::DescriptifActivite(en)), cx)
+                        }))
+                })
+                .test_support(),
+        );
     let langue = crate::ui::slide_seg(
         "cat-langue",
         t,
@@ -2208,6 +2266,7 @@ fn panneau(
                 .child(div().flex_1().min_w_0().child(ch_nom))
                 .child(div().w(px(110.)).flex_none().child(ch_code)),
         )
+        .child(ch_texte)
         .children(deja_la)
         .child(
             div()
@@ -2296,7 +2355,6 @@ fn panneau(
         .children(options)
         .children(accords)
         .child(provision)
-        .child(ch_texte)
         .child(
             div()
                 .id("cat-marques")
