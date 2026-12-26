@@ -2365,18 +2365,57 @@ fn lines_table(
     cx: &mut Context<SocleApp>,
 ) -> Div {
     let cur = super::bill_devis::devise_de(s, id);
-    let cols = [FILL, col(96.), num(84.), num(120.), num(84.), num(130.)];
-    let mut d = div().flex().flex_col().child(head_row(
-        t,
-        &cols,
-        &[
-            "Description",
-            "Unit",
-            "Qty",
-            "Unit price",
-            "Discount",
-            "Total excl. VAT",
-        ],
+    // Une facture s'ouvre à côté de sa liste : colonnes plus serrées, et les chiffres passent
+    // sous la description, d'un bloc, quand la place manque pour la lire en entier.
+    let etroit = key == "i";
+    let cols = if etroit {
+        [FILL, col(96.), num(50.), num(98.), num(64.), num(110.)]
+    } else {
+        [FILL, col(96.), num(84.), num(120.), num(84.), num(130.)]
+    };
+    let ranger =
+        |ligne: gpui_kit::Stateful<Div>, description: Div, large: f32, chiffres: Vec<Div>| {
+            if etroit {
+                let w: f32 = cols.iter().filter_map(|c| c.w).sum();
+                ligne.flex_wrap().child(description.min_w(px(large))).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_none()
+                        .w(px(w))
+                        .ml_auto()
+                        .children(chiffres),
+                )
+            } else {
+                ligne.child(description).children(chiffres)
+            }
+        };
+    let titres = [
+        "Description",
+        "Unit",
+        "Qty",
+        "Unit price",
+        "Discount",
+        "Total excl. VAT",
+    ];
+    let mut noms = cols
+        .iter()
+        .zip(titres)
+        .map(|(c, n)| cell(*c, crate::i18n::tr_owned(n)));
+    let description = noms.next().expect("six colonnes");
+    let mut d = div().flex().flex_col().child(ranger(
+        div()
+            .id("bl-tete")
+            .min_h(px(32.))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(t.line)
+            .text_size(TEXT_SM)
+            .text_color(t.text_muted),
+        description,
+        140.,
+        noms.collect(),
     ));
     let n = lines.len();
     let accent = t.focus;
@@ -2772,81 +2811,74 @@ fn lines_table(
                         .child(crate::format::money_cents(l.amount(), &cur))
                         .into_any_element()
                 };
-                d = d.child(
-                    base.when(gris, |d| d.text_color(t.text_muted))
-                        .child(grip)
-                        .child(
-                            cell(
-                                cols[0],
-                                div()
-                                    .w_full()
-                                    .relative()
-                                    .pl(retrait)
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .whitespace_normal()
-                                    .child(div().flex_1().min_w_0().child(if options {
-                                        select_bare(
-                                            format!("bl-option-{i}"),
-                                            s,
-                                            t,
-                                            l.description.clone(),
-                                            Field::LineOption(id, i),
-                                            cx,
-                                        )
-                                    } else if edit && !activite {
-                                        bare_box(s, k("desc"), &l.description, "Description", t)
-                                    } else {
-                                        l.description.clone().into_any_element()
-                                    }))
-                                    .children(accord)
-                                    .children(provision)
-                                    .children(
-                                        edit.then(|| {
-                                            super::bill_devis::menu_suggestions(
-                                                s,
-                                                id,
-                                                i,
-                                                &k("desc"),
-                                                t,
-                                                cx,
-                                            )
-                                        })
-                                        .flatten(),
-                                    )
-                                    .when_some(code, |d, c| {
-                                        d.child(
-                                            div()
-                                                .flex_none()
-                                                .text_size(TEXT_XS)
-                                                .text_color(t.text_faint)
-                                                .child(c),
-                                        )
-                                    })
-                                    .when(edit && l.texte.is_empty(), |d| {
-                                        d.child(
-                                            icon_button(
-                                                SharedString::from(format!("bl-descr-{i}")),
-                                                t,
-                                                "text",
-                                                true,
-                                            )
-                                            .tooltip(tip("Ajouter un descriptif"))
-                                            .on_click(ouvrir_zone.clone())
-                                            .test_support(),
-                                        )
-                                    }),
+                let description = cell(
+                    cols[0],
+                    div()
+                        .w_full()
+                        .relative()
+                        .pl(retrait)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .whitespace_normal()
+                        .child(div().flex_1().min_w_0().child(if options {
+                            select_bare(
+                                format!("bl-option-{i}"),
+                                s,
+                                t,
+                                l.description.clone(),
+                                Field::LineOption(id, i),
+                                cx,
                             )
-                            .whitespace_normal(),
+                        } else if edit && !activite {
+                            bare_box(s, k("desc"), &l.description, "Description", t)
+                        } else {
+                            l.description.clone().into_any_element()
+                        }))
+                        .children(accord)
+                        .children(provision)
+                        .children(
+                            edit.then(|| {
+                                super::bill_devis::menu_suggestions(s, id, i, &k("desc"), t, cx)
+                            })
+                            .flatten(),
                         )
-                        .child(cell(cols[1], unit))
-                        .child(cell(cols[2], val("qty", b::qty_text(l.qty), "1")))
-                        .child(cell(
-                            cols[3],
-                            if prix_fixe {
-                                // L-01 : le prix d'une activité est celui du catalogue.
+                        .when_some(code, |d, c| {
+                            d.child(
                                 div()
+                                    .flex_none()
+                                    .text_size(TEXT_XS)
+                                    .text_color(t.text_faint)
+                                    .child(c),
+                            )
+                        })
+                        .when(edit && l.texte.is_empty(), |d| {
+                            d.child(
+                                icon_button(
+                                    SharedString::from(format!("bl-descr-{i}")),
+                                    t,
+                                    "text",
+                                    true,
+                                )
+                                .tooltip(tip("Ajouter un descriptif"))
+                                .on_click(ouvrir_zone.clone())
+                                .test_support(),
+                            )
+                        }),
+                )
+                .whitespace_normal();
+                // Largeur approchée du texte, plus les marges et, en saisie, le bouton.
+                let (lettre, marge) = if edit { (7., 90.) } else { (6.6, 40.) };
+                let large =
+                    (l.description.chars().count() as f32 * lettre + marge).clamp(140., 460.);
+                let chiffres = vec![
+                    cell(cols[1], unit),
+                    cell(cols[2], val("qty", b::qty_text(l.qty), "1")),
+                    cell(
+                        cols[3],
+                        if prix_fixe {
+                            // L-01 : le prix d'une activité est celui du catalogue.
+                            div()
                                     .w_full()
                                     .flex()
                                     .justify_end()
@@ -2854,24 +2886,30 @@ fn lines_table(
                                     .id(SharedString::from(format!("prix-fige-{}", l.id)))
                                     .tooltip(tip(tr("Catalogue price: change the quantity, a discount or the activity")))
                                     .into_any_element()
+                        } else {
+                            val("price", crate::format::money_cents(l.price, &cur), "0")
+                        },
+                    ),
+                    cell(
+                        cols[4],
+                        val(
+                            "discount",
+                            if l.discount > 0 {
+                                b::pct_text(l.discount)
                             } else {
-                                val("price", crate::format::money_cents(l.price, &cur), "0")
+                                "—".into()
                             },
-                        ))
-                        .child(cell(
-                            cols[4],
-                            val(
-                                "discount",
-                                if l.discount > 0 {
-                                    b::pct_text(l.discount)
-                                } else {
-                                    "—".into()
-                                },
-                                "—",
-                            ),
-                        ))
-                        .child(cell(cols[5], total)),
-                );
+                            "—",
+                        ),
+                    ),
+                    cell(cols[5], total),
+                ];
+                d = d.child(ranger(
+                    base.when(gris, |d| d.text_color(t.text_muted)).child(grip),
+                    description,
+                    large,
+                    chiffres,
+                ));
                 if let Some(x) = descriptif(24.) {
                     d = d.child(x);
                 }
@@ -2899,6 +2937,7 @@ fn lines_table(
                 .relative()
                 .pt(px(8.))
                 .flex()
+                .flex_wrap()
                 .gap(px(4.))
                 .child(
                     button(
@@ -4459,12 +4498,33 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         .invoice
         .filter(|id| list.iter().any(|i| i.id == *id))
         .or(list.first().map(|i| i.id));
-    let cols = [col(120.), FILL, num(100.), col(130.)];
-    let mut rows = div().flex().flex_col().child(head_row(
-        t,
-        &cols,
-        &["Number", "Client", "Incl. VAT", "Status"],
-    ));
+    let cols = [col(106.), FILL, num(82.), col(142.)];
+    // Liste étroite : le numéro et le montant restent entiers, le client se resserre.
+    let case = |n: usize, el: AnyElement| {
+        let c = cell(cols[n], el);
+        match n {
+            0 | 2 => c.flex_shrink_0(),
+            1 => c.min_w(px(90.)),
+            _ => c,
+        }
+    };
+    let titres = ["Number", "Client", "Incl. VAT", "Status"];
+    let mut rows = div().flex().flex_col().child(
+        div()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(t.line)
+            .text_size(TEXT_SM)
+            .text_color(t.text_muted)
+            .children(
+                titres
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, x)| case(n, tr(x).into_any_element())),
+            ),
+    );
     let avoirs = b::avoirs(s);
     for i in &list {
         let id = i.id;
@@ -4475,17 +4535,18 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                     gpui_kit::MouseButton::Right,
                     on_right(BillTarget::Invoice(id), cx),
                 )
-                .child(cell(
-                    cols[0],
-                    if i.number.is_empty() {
+                .child(case(
+                    0,
+                    (if i.number.is_empty() {
                         div().text_color(t.text_muted).child(tr("Draft"))
                     } else {
                         div().child(i.number.clone())
-                    },
+                    })
+                    .into_any_element(),
                 ))
-                .child(cell(
-                    cols[1],
-                    div()
+                .child(case(
+                    1,
+                    (div()
                         .flex()
                         .flex_col()
                         .min_w_0()
@@ -4506,15 +4567,17 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                                     b::project_name(s, i.project.c()),
                                     super::bill_projects::invoice_label(i).to_lowercase()
                                 )),
-                        ),
+                        ))
+                    .into_any_element(),
                 ))
-                .child(cell(
-                    cols[2],
-                    b::whole(i.totals().incl, &super::bill_devis::devise_de(s, id)),
+                .child(case(
+                    2,
+                    (b::whole(i.totals().incl, &super::bill_devis::devise_de(s, id)))
+                        .into_any_element(),
                 ))
-                .child(cell(
-                    cols[3],
-                    div()
+                .child(case(
+                    3,
+                    (div()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -4526,7 +4589,8 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                                     .child(icon("warn", 13., t.danger_text))
                                     .tooltip(tip("Facture électronique à reprendre")),
                             )
-                        }),
+                        }))
+                    .into_any_element(),
                 ))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.bill_focus(window, cx);
@@ -4547,8 +4611,13 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         );
     }
     let left = div()
+        // Cède de la place à la facture ouverte, jusqu'à rester lisible.
         .w(px(540.))
-        .flex_none()
+        .min_w(px(400.))
+        .map(|mut d| {
+            d.style().flex_shrink = Some(10.);
+            d
+        })
         .h_full()
         .border_r_1()
         .border_color(t.line)
@@ -4557,6 +4626,7 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         .child(toolbar(
             t,
             div()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -4587,7 +4657,16 @@ pub fn invoices(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             .into_any_element(),
         None => div().flex_1().into_any_element(),
     };
-    div().flex_1().min_h_0().flex().child(left).child(right)
+    div().flex_1().min_h_0().flex().child(left).child(
+        div()
+            .flex()
+            .flex_1()
+            .flex_basis(px(670.))
+            .flex_shrink_1()
+            .min_w_0()
+            .h_full()
+            .child(right),
+    )
 }
 
 fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
@@ -4600,6 +4679,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
     let state_open = s.billing.ui.menu == Some(Menu::Pick(Field::InvoiceState(id)));
     let head = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(10.))
         .child(
@@ -4699,6 +4779,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(16.))
                     .child(
                         div()
@@ -4756,16 +4837,18 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
+                    .gap(px(24.))
                     .child(
-                        mentions(id, i.operation, i.vat_on_debits, true, div(), t, cx).w(px(320.)),
+                        mentions(id, i.operation, i.vat_on_debits, true, div(), t, cx).w(px(290.)),
                     )
-                    .child(totals_block(s, &cur, &i.lines, None, (0, None), t)),
+                    .child(totals_block(s, &cur, &i.lines, None, (0, None), t).ml_auto()),
             );
         return body;
     }
     // History (in-house: issued, sent by e-mail, the client's answers noted by hand).
-    let mut hist = card(t).flex_1().min_w_0().child(card_head(
+    let mut hist = card(t).flex_1().min_w(px(270.)).child(card_head(
         "binv-hist",
         t,
         "send",
@@ -4881,7 +4964,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
             ),
     );
     // Checked before sending.
-    let mut checked = card(t).flex_1().min_w_0().child(card_head(
+    let mut checked = card(t).flex_1().min_w(px(270.)).child(card_head(
         "binv-checks",
         t,
         "shield",
@@ -4945,7 +5028,14 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
             .test_support(),
     );
     body = body
-        .child(div().flex().gap(px(16.)).child(hist).child(checked))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.))
+                .child(hist)
+                .child(checked),
+        )
         .child(super::bill_electronique::carte(s, i, t, cx));
     // Rejected or disputed: why, and the client to fix.
     if matches!(i.state(), InvoiceState::Rejected | InvoiceState::Disputed) {

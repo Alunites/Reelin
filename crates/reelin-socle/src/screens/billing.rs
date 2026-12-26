@@ -2989,6 +2989,8 @@ pub fn search(
     match s.billing.ui.boxes.get(&k, "", ph) {
         Some(st) => div()
             .w(px(260.))
+            .min_w(px(110.))
+            .flex_shrink_1()
             .child(search_box(&st, key, t, cx))
             .into_any_element(),
         None => div().w(px(260.)).h(CONTROL_MD).into_any_element(),
