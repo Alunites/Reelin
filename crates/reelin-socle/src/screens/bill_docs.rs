@@ -128,7 +128,8 @@ pub fn ligne_activite(s: &Session, id: &str, option: &str) -> Option<Line> {
     })
 }
 
-const TVA_CHANGEE: &str = "La TVA de ce client a changé : choisissez-le à nouveau sur la facture";
+const TVA_CHANGEE: &str =
+    "La TVA de ce client a changé : dans le menu ··· de la facture, « Reprendre la TVA du client »";
 
 /// Dans le choix d'une ligne, une activité et son option : `<activité>␟<option>`.
 const OPTION: char = '\u{1f}';
@@ -4664,7 +4665,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                         }))
                         .test_support(),
                 )
-                .when(more_open, |d| d.child(invoice_more(i, t, cx)))
+                .when(more_open, |d| d.child(invoice_more(s, i, t, cx)))
                 .when(state_open, |d| {
                     d.child(pick_menu(s, Field::InvoiceState(id), t, cx))
                 }),
@@ -4711,18 +4712,23 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                                     .text_color(t.text_muted)
                                     .child(tr("Client")),
                             )
-                            .child(select(
-                                "binv-client",
-                                s,
-                                t,
-                                if i.client.shown_name().is_empty() {
-                                    tr("Choose a client").to_owned()
-                                } else {
-                                    i.client.shown_name().to_owned()
-                                },
-                                Field::InvoiceClient(id),
-                                cx,
-                            )),
+                            .child(match super::bill_rangement::client_verrouille(s, i) {
+                                Some(o) => super::bill_rangement::client_fixe(s, i, &o, t)
+                                    .into_any_element(),
+                                None => select(
+                                    "binv-client",
+                                    s,
+                                    t,
+                                    if i.client.shown_name().is_empty() {
+                                        tr("Choose a client").to_owned()
+                                    } else {
+                                        i.client.shown_name().to_owned()
+                                    },
+                                    Field::InvoiceClient(id),
+                                    cx,
+                                )
+                                .into_any_element(),
+                            }),
                     )
                     .child(
                         div()
@@ -5038,7 +5044,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
         ))
 }
 
-fn invoice_more(i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
+fn invoice_more(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyElement {
     let id = i.id;
     let mut m = menu_box(t).id("binv-more-menu").min_w(px(200.)).occlude();
     let item = |idk: &'static str, ico: &'static str, label: &str, danger: bool| {
@@ -5058,6 +5064,35 @@ fn invoice_more(i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -> AnyEleme
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.bill_go(View::Project(p.c()), cx)
+                }))
+                .test_support(),
+        );
+    }
+    if super::bill_rangement::autre_societe_possible(s, i) {
+        m = m.child(
+            item(
+                "binvm-societe",
+                "building",
+                "Facturer à une autre société…",
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(s) = this.session() {
+                    s.billing.ui.boxes.map.remove("s.societe");
+                }
+                this.bill_dialog(Some(Dialog::AutreSociete(id, None)), cx)
+            }))
+            .test_support(),
+        );
+    }
+    if !i.issued() && super::bill_devis::tva_changee(s, &i.client) {
+        m = m.child(
+            item("binvm-tva", "refresh", "Reprendre la TVA du client", false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.bill_menu(Menu::More(id), cx);
+                    this.billing_do(cx, |s| super::bill_rangement::reprendre_tva(s, id));
                 }))
                 .test_support(),
         );

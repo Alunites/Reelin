@@ -201,6 +201,21 @@ pub fn ouvrir(
                 }
             });
         }
+        "facture-societe" => {
+            app.voir_liste(View::Invoices, cx);
+            session(app, cx, |s| {
+                use reelin_socle::billing::{self as b, VersCleis};
+                // Le bac à sable n'a que des factures émises : un acompte neuf, en brouillon.
+                let page = b::quotes(s).iter().find_map(|q| q.project.c());
+                let f = page.and_then(|p| {
+                    reelin_socle::screens::bill_docs::new_invoice_for(s, p, "deposit")
+                        .ok()
+                        .flatten()
+                });
+                s.billing.ui.invoice = f;
+                s.billing.ui.dialog = f.map(|id| Dialog::AutreSociete(id, None));
+            });
+        }
         "relancer" => {
             app.voir_liste(View::Invoices, cx);
             session(app, cx, |s| {

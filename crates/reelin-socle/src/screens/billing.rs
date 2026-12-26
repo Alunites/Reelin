@@ -265,6 +265,8 @@ pub enum Dialog {
     AutreProjet(DocId, Option<PageId>),
     /// Reelin (L-47) : un nouveau client, qui n'est pas celui du projet.
     ClientDevis(DocId, ContactId),
+    /// Reelin (L-48) : une autre société reçoit la facture.
+    AutreSociete(DocId, Option<ContactId>),
     /// Reelin (S3) : ce qui a changé sur un dossier.
     Journal(PageId),
 }
@@ -1955,21 +1957,7 @@ impl SocleApp {
                 }
                 super::bill_rangement::changer_client(s, id, c)
             }
-            Field::InvoiceClient(id) => b::invoice(s, id).cloned().map_or(Ok(()), |mut q| {
-                if q.issued() {
-                    return Err(tr("An issued invoice is corrected by a credit note").to_owned());
-                }
-                let avant = q.client.regime;
-                q.client = b::party_of(s, contact(&k));
-                reelin_core::devises::suivre_regime(
-                    &mut q.lines,
-                    avant,
-                    &q.client,
-                    b::settings(s).charged_rate(),
-                );
-                let w = crate::trf!("Invoice {}", q.number);
-                b::save(s, q, &w)
-            }),
+            Field::InvoiceClient(id) => super::bill_rangement::choisir_client(s, id, contact(&k)),
             Field::LineUnit(id, i) => {
                 let u = Unit::ALL
                     .into_iter()
@@ -3361,6 +3349,13 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::AutreSociete(id, choisie) => (
+            "Facturer à une autre société".to_owned(),
+            super::bill_rangement::corps_societe(s, id, choisie, t, cx)?,
+            "Facturer à cette société",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::ClientDevis(id, c) => (
             "Changer le client du devis ?".to_owned(),
             super::bill_rangement::corps_client(s, id, c, t)?,
@@ -3470,6 +3465,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                                 | Dialog::Relance(..)
                                 | Dialog::Journal(_)
                                 | Dialog::AutreProjet(..)
+                                | Dialog::AutreSociete(..)
                                 | Dialog::Fusion(..) => 560.,
                                 _ => 440.,
                             }))
@@ -3564,6 +3560,8 @@ impl SocleApp {
             }
             Dialog::Fusion(d, g) => return self.bill_fusionner(d, g, cx),
             Dialog::Journal(_) => return self.bill_dialog(None, cx),
+            Dialog::AutreSociete(_, None) => Err("Choisissez une société".to_owned()),
+            Dialog::AutreSociete(id, Some(c)) => super::bill_rangement::facturer_a(s, id, c),
             Dialog::AutreProjet(_, None) => Err("Choisissez un projet".to_owned()),
             Dialog::AutreProjet(id, page) => super::bill_rangement::ranger(s, id, page),
             Dialog::ClientDevis(id, c) => super::bill_rangement::changer_client(s, id, Some(c)),

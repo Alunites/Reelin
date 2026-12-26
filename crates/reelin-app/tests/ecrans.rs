@@ -2456,3 +2456,166 @@ fn un_devis_reste_chez_son_client(cx: &mut TestAppContext) {
     choisir(Field::QuoteProject(id), a.page.to_string(), cx);
     assert_eq!(etat(cx), (a.client, Some(a.page)));
 }
+
+/// Le client d'une facture vient de son devis ou de son projet et ne change pas dans une liste ;
+/// une autre société se demande, jamais pour un avoir (L-48).
+#[gpui_kit::test]
+fn une_facture_garde_le_client_de_son_devis(cx: &mut TestAppContext) {
+    use reelin_core::devises::RegimeTva;
+    use reelin_core::facturation::{Invoice, InvoiceKind, Party, doc_id};
+    use reelin_socle::billing::{self as b, VersCleis, VersReelin};
+    use reelin_socle::screens::billing::{Dialog, Field, View};
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let poser = |i: Invoice, cx: &mut TestAppContext| {
+        let id = i.id;
+        cleis.update(cx, |x, cx| {
+            let s = x.session().unwrap();
+            b::save(s, i, "essai").unwrap();
+            s.billing.ui.invoice = Some(id);
+            x.bill_go(View::Invoices, cx);
+        });
+        cx.run_until_parked();
+        id
+    };
+    let (devis, a, z, projet) = session(&app, cx, |s| {
+        let q = b::quotes(s)
+            .into_iter()
+            .find(|q| q.client.contact.is_some() && !q.lines.is_empty())
+            .unwrap()
+            .clone();
+        let a = q.client.contact.c().unwrap();
+        let autres: Vec<_> = b::projects(s)
+            .into_iter()
+            .filter(|p| p.client.is_some_and(|c| c != a))
+            .collect();
+        (q, a, autres[0].client.unwrap(), autres[0].page)
+    });
+    let modele = Invoice {
+        space: devis.space,
+        quote: Some(devis.id),
+        project: devis.project,
+        client: devis.client.clone(),
+        lines: devis.lines.clone(),
+        ..Default::default()
+    };
+    let client = |id, cx: &mut TestAppContext| {
+        session(&app, cx, |s| b::invoice(s, id).unwrap().client.contact.c())
+    };
+    let choisir = |id, c: cleis_core::ContactId, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            cleis.update(cx, |x, cx| {
+                x.bill_choose(Field::InvoiceClient(id), c.to_string(), w, cx)
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let voit = |quoi: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find(quoi).is_some()
+        })
+        .unwrap()
+    };
+
+    // Du devis : pas de liste, et un choix forcé ne passe pas.
+    let id = poser(
+        Invoice {
+            id: doc_id(),
+            ..modele.clone()
+        },
+        cx,
+    );
+    assert!(voit("binv-client-fixe", cx) && !voit("binv-client", cx));
+    choisir(id, z, cx);
+    assert_eq!(client(id, cx), Some(a));
+
+    // Une autre société, exprès : rien avant d'avoir choisi, le devis et le projet restent.
+    cliquer(h, "binv-more", cx);
+    cliquer(h, "binvm-societe", cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(client(id, cx), Some(a));
+    cliquer(h, format!("societe-{z}").leak(), cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    session(&app, cx, |s| {
+        let i = b::invoice(s, id).unwrap();
+        assert_eq!(i.client.contact.c(), Some(z));
+        assert_eq!((i.quote, i.project), (Some(devis.id), devis.project));
+        assert!(s.billing.ui.dialog.is_none());
+    });
+    assert!(voit("binv-autre-societe", cx));
+
+    // La TVA de la fiche a changé : elle se reprend, le bon de commande reste.
+    let mut vieux: Party = devis.client.clone();
+    vieux.purchase_order = "BC-7".into();
+    vieux.regime = if vieux.regime == RegimeTva::France {
+        RegimeTva::Hors
+    } else {
+        RegimeTva::France
+    };
+    let id = poser(
+        Invoice {
+            id: doc_id(),
+            client: vieux,
+            ..modele.clone()
+        },
+        cx,
+    );
+    cliquer(h, "binv-more", cx);
+    cliquer(h, "binvm-tva", cx);
+    session(&app, cx, |s| {
+        let c = &b::invoice(s, id).unwrap().client;
+        assert_eq!(c.regime, b::party_of(s, Some(a)).regime);
+        assert_eq!(c.purchase_order, "BC-7");
+    });
+
+    // Un avoir : ni liste, ni autre société.
+    let id = poser(
+        Invoice {
+            id: doc_id(),
+            kind: InvoiceKind::Credit(id),
+            ..modele.clone()
+        },
+        cx,
+    );
+    assert!(voit("binv-client-fixe", cx));
+    cliquer(h, "binv-more", cx);
+    assert!(voit("binvm-delete", cx) && !voit("binvm-societe", cx));
+    session_mut(&app, cx, |s| {
+        s.billing.ui.menu = None;
+        s.billing.ui.dialog = Some(Dialog::AutreSociete(id, Some(z)));
+    });
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(client(id, cx), Some(a));
+    session_mut(&app, cx, |s| s.billing.ui.dialog = None);
+
+    // D'un projet sans devis : le client du projet. Sans devis ni projet : au choix.
+    let id = poser(
+        Invoice {
+            id: doc_id(),
+            quote: None,
+            project: Some(projet.r()),
+            client: session(&app, cx, |s| b::party_of(s, Some(z))),
+            ..modele.clone()
+        },
+        cx,
+    );
+    assert!(voit("binv-client-fixe", cx));
+    choisir(id, a, cx);
+    assert_eq!(client(id, cx), Some(z));
+    let id = poser(
+        Invoice {
+            id: doc_id(),
+            quote: None,
+            project: None,
+            client: Default::default(),
+            ..modele
+        },
+        cx,
+    );
+    assert!(voit("binv-client", cx));
+    choisir(id, a, cx);
+    choisir(id, z, cx);
+    assert_eq!(client(id, cx), Some(z));
+}
