@@ -3967,6 +3967,17 @@ pub fn quote_page(s: &Session, id: DocId, t: &Tokens, cx: &mut Context<SocleApp>
                     "Operation: {}",
                     crate::i18n::tr_owned(q.operation.label()).to_lowercase()
                 )),
+        )
+        .children(
+            super::bill_rangement::projet_etranger(s, q, q.client.contact.c()).map(|p| {
+                div()
+                    .id("bq-autre-client")
+                    .text_size(TEXT_SM)
+                    .text_color(t.warning_text)
+                    .child(format!("Projet de {}", b::contact_name(s, p.client)))
+                    .tooltip(tip("Ce projet n'est pas celui du client du devis"))
+                    .test_support()
+            }),
         );
     let doc = div()
         .flex_1()

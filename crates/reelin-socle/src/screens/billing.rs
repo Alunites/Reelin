@@ -261,6 +261,10 @@ pub enum Dialog {
     Relance(DocId, reelin_core::relance::Niveau),
     /// Reelin (D-05) : un doublon, et le dossier gardé.
     Fusion(PageId, Option<PageId>),
+    /// Reelin (L-47) : ranger un devis dans le projet d'un autre client.
+    AutreProjet(DocId, Option<PageId>),
+    /// Reelin (L-47) : un nouveau client, qui n'est pas celui du projet.
+    ClientDevis(DocId, ContactId),
     /// Reelin (S3) : ce qui a changé sur un dossier.
     Journal(PageId),
 }
@@ -1578,6 +1582,9 @@ fn select_as(
         .into_any_element()
 }
 
+/// Dans la liste des projets d'un devis : ceux des autres clients.
+const AUTRE: &str = "autre";
+
 /// The options of a list: id, label, icon, chosen.
 pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static str>, bool)> {
     let projects = || {
@@ -1620,8 +1627,24 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
                 .and_then(|p| p.project)
                 .map(|p| p.to_string())
                 .unwrap_or_default();
+            let client = b::quote(s, id).and_then(|q| q.client.contact.c());
+            let autres: Vec<String> = b::projects(s)
+                .iter()
+                .filter(|p| super::bill_rangement::d_un_autre(s, p, client))
+                .map(|p| p.page.to_string())
+                .collect();
             let mut v = projects();
             v[0].1 = tr("No project").to_owned();
+            // Celui d'un autre client ne se prend pas d'un clic à côté (L-47).
+            v.retain(|(k, ..)| *k == cur || !autres.contains(k));
+            if !autres.is_empty() {
+                v.push((
+                    AUTRE.to_owned(),
+                    "Projet d'un autre client…".to_owned(),
+                    None,
+                    false,
+                ));
+            }
             v.into_iter()
                 .map(|(k, l, i, _)| {
                     let on = k == cur;
@@ -1921,24 +1944,17 @@ impl SocleApp {
                 let w = p.supplier_name.clone();
                 b::save(s, p, &w)
             }),
-            Field::QuoteProject(id) => b::quote(s, id).cloned().map_or(Ok(()), |mut q| {
-                q.project = (page(&k)).r();
-                if q.client.contact.is_none()
-                    && let Some(c) = b::projects(s)
-                        .into_iter()
-                        .find(|p| Some(p.page) == q.project.c())
-                        .and_then(|p| p.client)
-                {
-                    super::bill_devis::poser_client(s, &mut q, Some(c));
+            Field::QuoteProject(id) if k == AUTRE => {
+                return self.bill_dialog(Some(Dialog::AutreProjet(id, None)), cx);
+            }
+            Field::QuoteProject(id) => super::bill_rangement::ranger(s, id, page(&k)),
+            Field::QuoteClient(id) => {
+                let c = contact(&k);
+                if let Some(c) = c.filter(|c| super::bill_rangement::a_detacher(s, id, Some(*c))) {
+                    return self.bill_dialog(Some(Dialog::ClientDevis(id, c)), cx);
                 }
-                let w = crate::trf!("Quote {}", q.number);
-                b::save(s, q, &w)
-            }),
-            Field::QuoteClient(id) => b::quote(s, id).cloned().map_or(Ok(()), |mut q| {
-                super::bill_devis::poser_client(s, &mut q, contact(&k));
-                let w = crate::trf!("Quote {}", q.number);
-                b::save(s, q, &w)
-            }),
+                super::bill_rangement::changer_client(s, id, c)
+            }
             Field::InvoiceClient(id) => b::invoice(s, id).cloned().map_or(Ok(()), |mut q| {
                 if q.issued() {
                     return Err(tr("An issued invoice is corrected by a credit note").to_owned());
@@ -3338,6 +3354,20 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::AutreProjet(id, choisi) => (
+            "Projet d'un autre client".to_owned(),
+            super::bill_rangement::corps_autre(s, id, choisi, t, cx)?,
+            "Ranger le devis ici",
+            "bill-dlg-ok",
+            false,
+        ),
+        Dialog::ClientDevis(id, c) => (
+            "Changer le client du devis ?".to_owned(),
+            super::bill_rangement::corps_client(s, id, c, t)?,
+            "Changer et détacher",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Journal(page) => (
             "Ce qui a changé".to_owned(),
             div().child(
@@ -3439,6 +3469,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                                 | Dialog::DescriptifActivite(_)
                                 | Dialog::Relance(..)
                                 | Dialog::Journal(_)
+                                | Dialog::AutreProjet(..)
                                 | Dialog::Fusion(..) => 560.,
                                 _ => 440.,
                             }))
@@ -3533,6 +3564,9 @@ impl SocleApp {
             }
             Dialog::Fusion(d, g) => return self.bill_fusionner(d, g, cx),
             Dialog::Journal(_) => return self.bill_dialog(None, cx),
+            Dialog::AutreProjet(_, None) => Err("Choisissez un projet".to_owned()),
+            Dialog::AutreProjet(id, page) => super::bill_rangement::ranger(s, id, page),
+            Dialog::ClientDevis(id, c) => super::bill_rangement::changer_client(s, id, Some(c)),
             Dialog::Entete(id) => return self.bill_entete_ok(id, cx),
             Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),

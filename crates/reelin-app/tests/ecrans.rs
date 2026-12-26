@@ -2363,3 +2363,96 @@ fn des_relations_se_racontent(cx: &mut TestAppContext) {
         assert_eq!(a.base.societes.len(), avant, "tout d'un coup")
     });
 }
+
+/// Un devis ne passe pas par mégarde dans le projet d'un autre client : la liste montre ceux du
+/// sien, l'autre se choisit exprès, et changer de client détache le devis (L-47).
+#[gpui_kit::test]
+fn un_devis_reste_chez_son_client(cx: &mut TestAppContext) {
+    use reelin_core::facturation::{Quote, QuoteStatus};
+    use reelin_socle::billing::{self as b, VersCleis, VersReelin};
+    use reelin_socle::screens::billing::{Field, View, options};
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let (id, a, z) = cleis.update(cx, |x, cx| {
+        let s = x.session().unwrap();
+        let v: Vec<_> = b::projects(s)
+            .into_iter()
+            .filter(|p| p.client.is_some())
+            .collect();
+        let a = v[0].clone();
+        let z = v.iter().find(|p| p.client != a.client).unwrap().clone();
+        let q = Quote {
+            id: reelin_core::facturation::doc_id(),
+            number: "D-ESSAI".into(),
+            status: QuoteStatus::Draft,
+            client: b::party_of(s, a.client),
+            project: Some(a.page.r()),
+            ..b::quotes(s)[0].clone()
+        };
+        let id = q.id;
+        b::save(s, q, "essai").unwrap();
+        x.bill_go(View::Quote(id), cx);
+        (id, a, z)
+    });
+    let etat = |cx: &mut TestAppContext| {
+        session(&app, cx, |s| {
+            let q = b::quote(s, id).unwrap();
+            (q.client.contact.c(), q.project.c())
+        })
+    };
+    let choisir = |f: Field, k: String, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            cleis.update(cx, |x, cx| x.bill_choose(f, k, w, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let cles = |cx: &mut TestAppContext| -> Vec<String> {
+        session(&app, cx, |s| {
+            options(s, Field::QuoteProject(id))
+                .into_iter()
+                .map(|o| o.0)
+                .collect()
+        })
+    };
+    let v = cles(cx);
+    assert!(v.contains(&a.page.to_string()) && !v.contains(&z.page.to_string()));
+    assert_eq!(v.last().unwrap(), "autre");
+
+    // Exprès : rien ne bouge avant d'avoir choisi puis confirmé.
+    choisir(Field::QuoteProject(id), "autre".into(), cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(etat(cx), (a.client, Some(a.page)));
+    cliquer(h, format!("autre-{}", z.page).leak(), cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(etat(cx), (a.client, Some(z.page)));
+    cx.update_window(h, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("bq-autre-client").is_some());
+    })
+    .unwrap();
+    // Reprendre le même client ne défait pas ce choix.
+    choisir(Field::QuoteClient(id), a.client.unwrap().to_string(), cx);
+    assert_eq!(etat(cx), (a.client, Some(z.page)));
+
+    // Un autre client : une question, et le devis quitte le projet s'il change vraiment.
+    choisir(Field::QuoteProject(id), a.page.to_string(), cx);
+    choisir(Field::QuoteClient(id), z.client.unwrap().to_string(), cx);
+    assert_eq!(etat(cx), (a.client, Some(a.page)));
+    cliquer(h, "bill-dlg-cancel", cx);
+    assert_eq!(etat(cx), (a.client, Some(a.page)));
+    choisir(Field::QuoteClient(id), z.client.unwrap().to_string(), cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    assert_eq!(etat(cx), (z.client, None));
+
+    // Sans client, tous les projets se proposent, et le devis prend le client du sien.
+    session_mut(&app, cx, |s| {
+        let mut q = b::quote(s, id).unwrap().clone();
+        q.client = Default::default();
+        b::save(s, q, "essai").unwrap();
+    });
+    let v = cles(cx);
+    assert!(v.contains(&a.page.to_string()) && v.contains(&z.page.to_string()));
+    choisir(Field::QuoteProject(id), a.page.to_string(), cx);
+    assert_eq!(etat(cx), (a.client, Some(a.page)));
+}
