@@ -312,7 +312,7 @@ fn une_ia_se_relie_et_se_retire(cx: &mut TestAppContext) {
     let (h, app) = ouvrir("prospection", cx);
     cx.update_window(h, |_, w, cx| {
         app.update(cx, |a, cx| {
-            a.ouvrir_page_reglages(reelin_app::screens::reglages::IA, w, cx)
+            a.ouvrir_connexion(reelin_app::screens::connexions::Service::Ia, w, cx)
         });
         w.render_frame(cx);
     })
@@ -331,17 +331,122 @@ fn une_ia_se_relie_et_se_retire(cx: &mut TestAppContext) {
             .relier_ia(admin, b, "sk-ant-valeur-fictive-pour-essai", 1)
             .unwrap()
     });
+    cliquer(h, format!("ia-regler-{id}").leak(), cx);
+    cliquer(h, "ia-retirer", cx);
+    app.read_with(cx, |a, _| {
+        assert!(a.base.droits.ias.is_empty() && a.base.cles.is_empty());
+    });
+    // Les droits de prospection sont avec les profils, en bas de la page.
+    cx.update_window(h, |_, w, cx| {
+        app.update(cx, |a, cx| {
+            a.ouvrir_page_reglages(reelin_app::screens::reglages::DROITS, w, cx)
+        });
+        w.render_frame(cx);
+        let s = app.read(cx).session(cx).unwrap();
+        s.scrolls.handle("settings-body").scroll_to_bottom();
+        w.render_frame(cx);
+    })
+    .unwrap();
     cliquer(h, "dr-mcp", cx);
     cliquer(h, "dr-pl-20", cx);
     app.read_with(cx, |a, _| {
         assert!(a.base.droits.mcp);
         assert_eq!(a.base.droits.plafond_personne, 2_000);
     });
-    cliquer(h, format!("ia-regler-{id}").leak(), cx);
-    cliquer(h, "ia-retirer", cx);
-    app.read_with(cx, |a, _| {
-        assert!(a.base.droits.ias.is_empty() && a.base.cles.is_empty());
+}
+
+/// Connexions : chaque service ouvre son panneau, qui se ferme par la croix, à côté ou par Échap ;
+/// les raccourcis mènent à l'écran de l'import ou de l'export.
+#[gpui_kit::test]
+fn les_connexions_se_reglent_a_un_seul_endroit(cx: &mut TestAppContext) {
+    use reelin_app::app::Onglet;
+    use reelin_app::screens::connexions::{Etat, Service, ligne};
+    let (h, app) = ouvrir_sur("prospection", Some("connexions"), cx);
+    app.read_with(cx, |a, cx| {
+        let etat = |x| ligne(a, x, cx).etat;
+        assert_eq!(etat(Service::Courriel), Etat::AVenir);
+        assert_eq!(etat(Service::Boite), Etat::Simulee);
+        assert_eq!(etat(Service::Compta), Etat::ParFichier);
+        assert_eq!(etat(Service::Ia), Etat::ARegler);
+        assert!(ligne(a, Service::Compta, cx).quand.is_empty());
     });
+    let visible = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find(id).is_some()
+        })
+        .unwrap()
+    };
+    for (bouton, dedans) in [
+        ("cx-courriel", "cx-corps"),
+        ("cx-boite", "mbox-connect"),
+        ("cx-factures", "bset-plateforme"),
+        ("cx-compta", "cx-x-factures"),
+        ("cx-paie", "cx-x-temps"),
+        ("cx-ia", "ia-relier"),
+    ] {
+        cliquer(h, bouton, cx);
+        assert!(visible(dedans, cx), "{bouton}");
+        cliquer(h, "cx-fermer", cx);
+        assert!(!visible("cx-corps", cx), "{bouton}");
+    }
+    cliquer(h, "cx-ia", cx);
+    app.update(cx, |a, cx| assert!(a.echap(cx)));
+    assert!(!visible("cx-corps", cx));
+    // La facturation renvoie ici.
+    cx.update_window(h, |_, w, cx| {
+        app.update(cx, |a, cx| a.ouvrir_page_reglages("Billing", w, cx));
+        w.render_frame(cx);
+        let s = app.read(cx).session(cx).unwrap();
+        s.scrolls.handle("settings-body").scroll_to_bottom();
+        w.render_frame(cx);
+    })
+    .unwrap();
+    cliquer(h, "bset-connexion", cx);
+    assert!(visible("bset-plateforme", cx));
+    cliquer(h, "cx-fermer", cx);
+    // Un export préparé s'ouvre dans Pilotage.
+    cliquer(h, "cx-compta", cx);
+    cliquer(h, "cx-x-achats", cx);
+    app.read_with(cx, |a, _| {
+        assert!(a.reglages.is_none() && a.exports.ouvert);
+        assert_eq!(a.onglet, Onglet::Pilotage);
+        assert_eq!(
+            a.exports.modele.contenu,
+            reelin_core::export::Contenu::Achats
+        );
+        assert!(a.exports.modele.justificatifs);
+    });
+    for (raccourci, onglet) in [
+        ("cx-i-prospects", Onglet::Prospection),
+        ("cx-i-contacts", Onglet::Contacts),
+        ("cx-i-tarifs", Onglet::Dossiers),
+        ("cx-e-dossiers", Onglet::Pilotage),
+        ("cx-e-tarifs", Onglet::Dossiers),
+    ] {
+        cx.update_window(h, |_, w, cx| {
+            app.update(cx, |a, cx| {
+                a.dialogue = None;
+                a.ouvrir_page_reglages(reelin_app::screens::reglages::CONNEXIONS, w, cx)
+            });
+        })
+        .unwrap();
+        cliquer(h, raccourci, cx);
+        app.read_with(cx, |a, _| assert_eq!(a.onglet, onglet, "{raccourci}"));
+    }
+}
+
+/// « Mes connexions » : son application Claude, et ce que l'entreprise a relié, sans réglage.
+#[gpui_kit::test]
+fn mes_connexions_ne_reglent_pas_l_entreprise(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir_sur("prospection", Some("mes-connexions"), cx);
+    app.update(cx, |a, _| a.base.droits.mcp = true);
+    cx.update_window(h, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("mcp-relier").is_some());
+        assert!(w.try_find("cx-ia").is_none() && w.try_find("rg-premium").is_none());
+    })
+    .unwrap();
 }
 
 /// Une réponse d'IA relue : un contact gardé devient une piste à vérifier.

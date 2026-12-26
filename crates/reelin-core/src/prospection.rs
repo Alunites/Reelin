@@ -197,7 +197,8 @@ impl Base {
         o.par_id = self.moi_id.clone();
         if !o.a_soi() && !self.droits.donner(self.qui()) {
             return Err(Refus::Champ(
-                "Donner un objectif à quelqu'un demande un droit (Réglages › IA et droits).".into(),
+                "Donner un objectif à quelqu'un demande un droit (Réglages › Profils et droits)."
+                    .into(),
             ));
         }
         o.id = new_id();

@@ -275,7 +275,7 @@ pub fn render(
                                 |this, _, _| this.dialogue = None,
                             )
                             .tooltip(ui::tip(
-                                "Elle attend dans Organisations et connexions ; le code d'invitation expire",
+                                "Elle attend dans Réglages › Organisations ; le code d'invitation expire",
                             )),
                         )
                         .child(clic(

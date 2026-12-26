@@ -3,6 +3,7 @@
 //! (`Demande`) se fait ici.
 
 use crate::app::{Dialogue, Onglet, ReelinApp, maintenant};
+use crate::screens::connexions::Service;
 use cleis_core::ContactId;
 use gpui_kit::{Context, Window};
 use reelin_core::facturation::QuoteStatus;
@@ -131,6 +132,8 @@ impl ReelinApp {
             Demande::Habillage => {
                 self.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx)
             }
+            Demande::BoitePartagee => self.ouvrir_connexion(Service::Boite, window, cx),
+            Demande::Plateforme => self.ouvrir_connexion(Service::Factures, window, cx),
             Demande::Marque(page, nom) => {
                 self.changer_marque_dossier(&page.to_string(), nom.as_deref(), cx)
             }

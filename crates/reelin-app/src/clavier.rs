@@ -98,7 +98,7 @@ impl ReelinApp {
         {
             true
         } else {
-            self.dialogue.take().is_some()
+            self.dialogue.take().is_some() || self.fermer_connexion()
         };
         if ferme {
             cx.notify();

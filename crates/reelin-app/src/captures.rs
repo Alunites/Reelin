@@ -3,6 +3,7 @@
 
 use crate::app::{FiltrePistes, Onglet, ReelinApp};
 use crate::screens::ajouter::Moyen;
+use crate::screens::connexions::Service;
 use crate::screens::pilotage::Vue;
 use crate::screens::reglages;
 use gpui_kit::{Context, Window};
@@ -131,7 +132,11 @@ pub fn ouvrir(
             }
         }
         "regles" => app.ouvrir_page_reglages(reglages::REGLES, window, cx),
-        "ia" => app.ouvrir_page_reglages(reglages::IA, window, cx),
+        "connexions" => app.ouvrir_page_reglages(reglages::CONNEXIONS, window, cx),
+        "mes-connexions" => app.ouvrir_page_reglages(reglages::MES_CONNEXIONS, window, cx),
+        "ia" => app.ouvrir_connexion(Service::Ia, window, cx),
+        "plateforme" => app.ouvrir_connexion(Service::Factures, window, cx),
+        "compta" => app.ouvrir_connexion(Service::Compta, window, cx),
         "entreprises" => app.ouvrir_page_reglages(reglages::ORGANISATIONS, window, cx),
         "habillage" => app.ouvrir_page_reglages(reglages::HABILLAGE, window, cx),
         "droits" => app.ouvrir_page_reglages(reglages::DROITS, window, cx),
@@ -139,11 +144,7 @@ pub fn ouvrir(
         "mon-profil" => app.ouvrir_page_reglages(reglages::PROFIL, window, cx),
         "journal" => app.ouvrir_page_reglages(reglages::JOURNAL, window, cx),
         "exercice" => app.ouvrir_page_reglages(reglages::EXERCICE, window, cx),
-        "boite-mail" => app.ouvrir_page_reglages(
-            reelin_socle::screens::org_contacts::ORG_CONTACTS,
-            window,
-            cx,
-        ),
+        "boite-mail" => app.ouvrir_connexion(Service::Boite, window, cx),
         "reglages-facturation" => app.ouvrir_page_reglages("Billing", window, cx),
         "ajouter-organisation" => app.ajouter_organisation(window, cx),
         "menu-entreprise" => app.menu_entreprise = true,

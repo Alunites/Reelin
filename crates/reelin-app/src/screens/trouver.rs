@@ -4,6 +4,7 @@
 use crate::app::{ReelinApp, maintenant};
 use crate::ia::Suite;
 use crate::kit::{self, clic};
+use crate::screens::connexions::Service;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Entity, SharedString, Window, div, px};
@@ -130,10 +131,10 @@ pub fn empeche(
             "Aucune IA n'est reliée. Il faut une clé Claude, posée une fois pour toute l'organisation."
         }
         (false, false) => {
-            "Aucune IA n'est reliée pour l'instant : un administrateur s'en occupe, dans Réglages › IA et droits."
+            "Aucune IA n'est reliée pour l'instant : un administrateur s'en occupe, dans Réglages › Connexions."
         }
         _ => {
-            "Chercher avec l'IA est payant : un administrateur donne ce droit, dans Réglages › IA et droits."
+            "Chercher avec l'IA est payant : un administrateur donne ce droit, dans Réglages › Profils et droits."
         }
     };
     let remede = if reliee {
@@ -171,9 +172,13 @@ pub fn avis_ia(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Opti
                     d.child(clic(
                         crate::app::bouton("tr-relier", t, BtnKind::Primary, r),
                         cx,
-                        |this, window, cx| {
+                        move |this, window, cx| {
                             this.dialogue = None;
-                            this.ouvrir_page_reglages(super::reglages::IA, window, cx)
+                            if reliee {
+                                this.ouvrir_page_reglages(super::reglages::DROITS, window, cx)
+                            } else {
+                                this.ouvrir_connexion(Service::Ia, window, cx)
+                            }
                         },
                     ))
                 }),

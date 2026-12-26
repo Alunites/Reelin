@@ -80,6 +80,7 @@ pub fn page(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     })
     .child(tableau(app, p, regles, t, cx))
     .when(regles, |d| d.child(personnes(app, p, t, cx)))
+    .child(super::reglages_ia::droits(app, t, cx))
 }
 
 fn tableau(

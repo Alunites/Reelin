@@ -48,6 +48,9 @@ pub enum Demande {
     /// La fenêtre de création d'un dossier (client d'abord).
     NouveauDossier,
     Habillage,
+    /// Réglages › Connexions, sur la boîte partagée ou la facturation électronique.
+    BoitePartagee,
+    Plateforme,
     /// La marque choisie pour un dossier (`None` : sans marque).
     Marque(PageId, Option<String>),
     /// L'étape, la prochaine action et la chance de signature d'un dossier.

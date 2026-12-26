@@ -374,7 +374,7 @@ fn ligne(t: &Tokens, nom: &str, el: impl IntoElement) -> Div {
         .gap(px(12.))
         .child(
             div()
-                .w(px(240.))
+                .w(px(200.))
                 .flex_none()
                 .text_size(TEXT_SM)
                 .text_color(t.text_muted)
@@ -383,7 +383,7 @@ fn ligne(t: &Tokens, nom: &str, el: impl IntoElement) -> Div {
         .child(div().flex_1().min_w_0().child(el))
 }
 
-// ------------------------------------------------------------------ IA et droits
+// ------------------------------------------------------------------ IA reliées et droits de prospection
 
 /// Une IA en cours de réglage.
 pub struct IaUi {
@@ -474,23 +474,16 @@ fn regler(this: &mut ReelinApp, f: impl FnOnce(&mut Droits), cx: &mut Context<Re
     this.apres(r, cx);
 }
 
-pub fn administration(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
-    let page = div()
+/// Le réglage de l'IA dans Connexions : les clés, puis laquelle sert à quoi.
+pub fn connexion(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    div()
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(ui::page_heading(super::reglages::IA));
-    if !app.facturation_admin(cx) {
-        return page.child(ui::section(t).child(kit::faint(
-            t,
-            "Réservé aux administrateurs de l'organisation.",
-        )));
-    }
-    page.child(ias(app, t, cx))
+        .child(ias(app, t, cx))
         .when(!app.base.droits.ias.is_empty(), |d| {
             d.child(priorites(app, t, cx))
         })
-        .child(droits(app, t, cx))
 }
 
 fn ias(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
@@ -580,7 +573,7 @@ fn ias(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().flex_1().child(kit::faint(
+                .child(div().flex_1().min_w_0().child(kit::faint(
                     t,
                     if d.ias.is_empty() {
                         "Pour les boutons de Reelin : chercher, trier, écrire. Une clé, posée une fois pour toute l'organisation."
@@ -652,10 +645,10 @@ fn formulaire(ui: &IaUi, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                         )
                         .tooltip(ui::tip(CONSOLE)),
                     )
-                    .child(kit::faint(
+                    .child(div().flex_1().min_w_0().child(kit::faint(
                         t,
                         "Un espace « Reelin », avec sa propre limite de dépense",
-                    )),
+                    ))),
             ))
         })
         .child(ligne(
@@ -828,7 +821,8 @@ fn priorites(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
 /// Une liste de personnes des droits.
 type Liste = fn(&mut Droits) -> &mut Vec<Personnel>;
 
-fn droits(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+/// Qui peut donner des objectifs, employer l'IA, et jusqu'où.
+pub fn droits(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let d = &app.base.droits;
     let cocher = |id: String, on: bool, p: Personnel, quoi: Liste, cx: &mut Context<ReelinApp>| {
         div().w(px(150.)).flex_none().child(clic(
@@ -959,11 +953,10 @@ fn droits(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
 
 // ------------------------------------------------------------------ mes réglages
 
-/// Ce qui ne regarde que la personne : son compte LinkedIn, son application Claude.
-pub fn personnel(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+/// Le compte LinkedIn de la personne.
+pub fn mon_linkedin(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let premium = app.base.mes_choix().premium;
-    let mut s = div().flex().flex_col().gap(px(16.)).child(
-        ui::section(t)
+    ui::section(t)
             .child(ui::section_title(t, "Mon compte LinkedIn"))
             .child(
                 div()
@@ -987,13 +980,16 @@ pub fn personnel(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
                                 .regler_mes_choix(|m| m.premium = !m.premium, maintenant())
                         },
                     )),
-            ),
-    );
+            )
+}
+
+/// L'application Claude de la personne, sur ce poste.
+pub fn mon_claude(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let mut claude = ui::section(t).child(ui::section_title(t, "Mon application Claude"));
     if !app.base.droits.mcp {
         claude = claude.child(kit::faint(
             t,
-            "Claude peut remplir la prospection depuis son application. Un administrateur l'autorise d'abord, dans IA et droits.",
+            "Claude peut remplir la prospection depuis son application. Un administrateur l'autorise d'abord, dans Profils et droits.",
         ));
     } else {
         let reliee = app.pont.is_some();
@@ -1055,8 +1051,7 @@ pub fn personnel(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
                     )),
             );
     }
-    s = s.child(claude);
-    s
+    claude
 }
 
 /// Le bac à sable n'est pas protégé : dit là où une vraie donnée pourrait y entrer.

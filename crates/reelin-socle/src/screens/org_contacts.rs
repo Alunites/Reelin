@@ -1,7 +1,6 @@
-//! Settings › <organization> › Contacts (mockup 69d): the organization's contacts kept in a
+//! Réglages › Connexions › Boîte partagée (mockup 69d): the organization's contacts kept in a
 //! mailbox (Outlook, Google), Read only or Read and write, folder by folder.
 
-use super::org::head;
 use crate::app::{Session, SocleApp};
 use crate::i18n::tr;
 use crate::mailbox::{MailboxUi, of_shown, org_folders};
@@ -11,9 +10,6 @@ use cleis_core::mailbox::Service;
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, deferred, div, px};
-
-/// The page's id (its name in the navigation: Contacts).
-pub const ORG_CONTACTS: &str = "Organization contacts";
 
 fn toggle_menu(app: &mut SocleApp, which: &'static str, cx: &mut Context<SocleApp>) {
     if let Some(s) = app.session() {
@@ -118,7 +114,6 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(head(t, "Mailbox"))
             .child(card.when_some(ui.error.clone(), |d, e| d.child(error_line(t, &e))));
     };
     let service = match m.service {
@@ -273,7 +268,6 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(head(t, "Mailbox"))
         .child(login.when_some(err, |d, e| d.child(error_line(t, &e))))
         .child(card)
 }

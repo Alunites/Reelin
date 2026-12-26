@@ -126,10 +126,12 @@ pub fn contacts(
 }
 
 /// Les Réglages de Cleis dans Reelin (D-38) : sa navigation et ses pages, sans ce qui ne sert
-/// pas à Reelin, avec la page Prospection (`corps`) et la carte des versions de Reelin.
+/// pas à Reelin, avec la page de Reelin (`corps`), le panneau d'une
+/// connexion et la carte des versions de Reelin.
 pub fn reglages(
     cleis: &Entity<SocleApp>,
     corps: Option<AnyElement>,
+    panneau: Option<AnyElement>,
     versions: gpui_kit::Div,
     admin: bool,
     window: &mut Window,
@@ -158,7 +160,7 @@ pub fn reglages(
             ("book", crate::screens::reglages::REGLES),
         ];
         if admin {
-            pages.push(("sparkle", crate::screens::reglages::IA));
+            pages.push(("link", crate::screens::reglages::CONNEXIONS));
         }
         if reelin_socle::billing::peut(s, reelin_core::droits::Droit::Marques) {
             pages.extend([
@@ -174,7 +176,10 @@ pub fn reglages(
         }
         let extra = reelin_socle::screens::settings::ReelinExtra {
             // Maquette « Réglages » du 22/12.
-            account: vec![("user", crate::screens::reglages::PROFIL)],
+            account: vec![
+                ("user", crate::screens::reglages::PROFIL),
+                ("link", crate::screens::reglages::MES_CONNEXIONS),
+            ],
             group: "Reelin".into(),
             pages,
             bottom: vec![
@@ -196,6 +201,7 @@ pub fn reglages(
         // Réglages › Serveur : la mise à jour du serveur de l'organisation, en panneau.
         let mise_a_jour = reelin_socle::screens::sending::update_panel(s, &t, cx);
         cadre(app, page.into_any_element(), cx)
+            .children(panneau)
             .children(dialog)
             .children(mise_a_jour)
             .into_any_element()

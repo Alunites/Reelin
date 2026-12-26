@@ -298,7 +298,7 @@ impl Base {
     ) -> Result<(), Refus> {
         if !self.droits.chercher(self.qui()) {
             return Err(Refus::Champ(
-                "Lancer une recherche demande un droit (Réglages › IA et droits).".into(),
+                "Lancer une recherche demande un droit (Réglages › Profils et droits).".into(),
             ));
         }
         if self.depense_du_mois(&ia.id, aujourdhui) + estime > u64::from(ia.plafond) * 10_000 {

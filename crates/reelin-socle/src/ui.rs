@@ -351,6 +351,8 @@ pub fn sub_icon(title: &str) -> &'static str {
             "sparkle"
         }
         "Tout garder dans un fichier" => "download",
+        "Fichiers" | "Files" => "file",
+        "Reliées par l'entreprise" => "building",
         "Reprendre une sauvegarde" => "upload",
         "Facturation électronique" => "send",
         "Ce que chaque profil peut faire" => "shield",

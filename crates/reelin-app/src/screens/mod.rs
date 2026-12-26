@@ -1,5 +1,6 @@
 pub mod ajouter;
 pub mod connexion;
+pub mod connexions;
 pub mod courriel;
 pub mod dialogues;
 pub mod exports;

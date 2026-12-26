@@ -44,8 +44,7 @@ pub struct ReelinExtra {
     pub group: String,
     /// Le groupe de Reelin, avant les organisations.
     pub pages: Vec<(&'static str, &'static str)>,
-    /// Sans titre, sous les organisations : Organisations et connexions, Ajouter une
-    /// organisation.
+    /// Sans titre, sous les organisations : Organisations, Ajouter une organisation.
     pub bottom: Vec<(&'static str, &'static str)>,
     /// Le contenu de la page Reelin montrée, dessiné par Reelin.
     pub body: Option<gpui_kit::AnyElement>,
@@ -79,7 +78,7 @@ pub fn reelin_page(
 }
 
 /// Maquette « Réglages » du 22/12 : Mon compte, Reelin, l'organisation, puis sans titre
-/// Organisations et connexions et Ajouter une organisation.
+/// Organisations et Ajouter une organisation.
 pub(crate) fn groups(s: &Session) -> Vec<Group> {
     let (extra_account, group, pages, bottom) = REELIN.with(|r| {
         r.borrow()
@@ -102,13 +101,12 @@ pub(crate) fn groups(s: &Session) -> Vec<Group> {
     }
     for o in s.all_orgs() {
         // Lot 74 (D-249, mockup 74i): Organization (the profile, the server), People (members,
-        // spaces), Security (policy, encryption), Mailbox, Billing.
+        // spaces), Security (policy, encryption), Billing. The mailbox is in Reelin's Connexions.
         let mut org = vec![("server", "Server")];
         if o.can(cleis_core::org::Perm::Manage) {
             org.extend([
                 ("users", "Members"),
                 ("shield", "Security policy"),
-                ("mail", super::org_contacts::ORG_CONTACTS),
                 // Lot 70 (D-245, mockup 70h): the company's billing, for its admins.
                 ("receipt", "Billing"),
             ]);
@@ -124,7 +122,6 @@ pub(crate) fn groups(s: &Session) -> Vec<Group> {
 /// What a page is called in the navigation (its id stays).
 pub(crate) fn shown_name(name: &str) -> &str {
     match name {
-        n if n == super::org_contacts::ORG_CONTACTS => "Mailbox",
         "Preferences" => "General",
         "Shortcuts" => "Keyboard shortcuts",
         "Account" => "Security",
@@ -211,7 +208,6 @@ pub fn page(
                 .chain([super::devices::page(s, path, t, cx)]),
         ),
         "Members" => merged([super::org::members(s, t, cx), super::org::spaces(s, t, cx)]),
-        p if p == super::org_contacts::ORG_CONTACTS => super::org_contacts::page(s, t, cx),
         "Security policy" => merged([
             super::org::policy(s, t, cx),
             super::org::encryption(s, t, cx),
@@ -246,7 +242,7 @@ pub fn page(
     for (gi, (group, key, pages)) in groups(s).into_iter().enumerate() {
         // The organization shown keeps the plain ids; the others' pages carry their key.
         let shown = key.is_none() || key == shown_key;
-        // Un groupe sans titre (Organisations et connexions) : l'espace seul.
+        // Un groupe sans titre (Organisations) : l'espace seul.
         nav = nav.child(
             div()
                 .px(px(8.))

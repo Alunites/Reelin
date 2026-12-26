@@ -250,6 +250,40 @@ pub fn seul_un_administrateur(s: &Session) -> Result<(), String> {
         .ok_or_else(|| "Seul un administrateur choisit la plateforme".to_owned())
 }
 
+/// Dans les réglages de facturation : la plateforme choisie, et le chemin de son réglage.
+pub fn renvoi(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
+    let st = b::settings(s);
+    let nom = pf::nom(s)
+        .or(plateformes::nom(&st))
+        .unwrap_or("Aucune plateforme choisie")
+        .to_owned();
+    section(t)
+        .child(section_title(t, "Facturation électronique"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text_muted)
+                        .child(nom),
+                )
+                .child(
+                    button("bset-connexion", t, BtnKind::Default, true)
+                        .child("Régler")
+                        .tooltip(tip("Dans Réglages › Connexions"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.demander(crate::reelin::Demande::Plateforme, cx)
+                        }))
+                        .test_support(),
+                ),
+        )
+}
+
 /// Réglages : la plateforme agréée, et ce qui dépend d'elle.
 pub fn reglages(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     let st = b::settings(s);
@@ -273,23 +307,21 @@ pub fn reglages(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
         None if autre => "Autre plateforme",
         None => "Aucune",
     };
-    let mut c = section(t)
-        .child(section_title(t, "Facturation électronique"))
-        .child(ligne(
-            "Plateforme agréée",
-            if admin {
-                select(
-                    "bset-plateforme",
-                    s,
-                    t,
-                    nom.to_owned(),
-                    Field::Plateforme,
-                    cx,
-                )
-            } else {
-                div().text_color(t.text_muted).child(nom).into_any_element()
-            },
-        ));
+    let mut c = section(t).child(ligne(
+        "Plateforme agréée",
+        if admin {
+            select(
+                "bset-plateforme",
+                s,
+                t,
+                nom.to_owned(),
+                Field::Plateforme,
+                cx,
+            )
+        } else {
+            div().text_color(t.text_muted).child(nom).into_any_element()
+        },
+    ));
     if autre {
         c = c.child(ligne(
             "Nom",
@@ -506,7 +538,7 @@ pub fn carte(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleApp>) -
                     c = if marche.is_empty() {
                         c.child(petit(
                             t,
-                            "Aucune plateforme choisie : elle se choisit dans Entreprise et mentions.",
+                            "Aucune plateforme choisie : elle se choisit dans Réglages › Connexions.",
                         ))
                     } else {
                         c.child(etapes(t, &marche).id("el-marche").test_support())

@@ -14,8 +14,10 @@ use reelin_socle::ui::{self, BtnKind};
 pub const PAGE: &str = "Prospection";
 /// Consignes données aux IA et règles de prospection.
 pub const REGLES: &str = "Consignes et règles";
-/// Droits de prospection et IA reliées, pour les administrateurs.
-pub const IA: &str = "IA et droits";
+/// Ce qui relie Reelin au dehors, pour les administrateurs.
+pub const CONNEXIONS: &str = "Connexions";
+/// Celles de chacun.
+pub const MES_CONNEXIONS: &str = "Mes connexions";
 /// Ce que chaque profil peut faire, et le profil de chacun.
 pub const DROITS: &str = "Profils et droits";
 /// Toute l'entreprise dans un fichier protégé, et sa reprise.
@@ -28,7 +30,7 @@ pub const HABILLAGE: &str = "Habillage des marques";
 /// Exercice comptable, numérotation des dossiers : la vie comptable de l'entreprise.
 pub const EXERCICE: &str = "Exercice et numérotation";
 /// La page des organisations du poste (D-45, D-47, D-48, maquette « OrganisationReglages »).
-pub const ORGANISATIONS: &str = "Organisations et connexions";
+pub const ORGANISATIONS: &str = "Organisations";
 /// L'ajout d'une organisation (maquette « AjouterOrganisation »).
 pub const AJOUTER: &str = reelin_socle::screens::settings::ADD_ORG;
 
@@ -49,8 +51,10 @@ pub fn render(
         Some(organisations(app, t, cx).into_any_element())
     } else if page == REGLES {
         Some(super::reglages_ia::regles(app, t, window, cx).into_any_element())
-    } else if page == IA {
-        Some(super::reglages_ia::administration(app, t, cx).into_any_element())
+    } else if page == CONNEXIONS {
+        Some(super::connexions::page(app, t, cx).into_any_element())
+    } else if page == MES_CONNEXIONS {
+        Some(super::connexions::miennes(app, t, cx).into_any_element())
     } else if page == DROITS {
         Some(super::profils::page(app, t, cx).into_any_element())
     } else if page == JOURNAL {
@@ -87,14 +91,17 @@ pub fn render(
                     x.child(ui::section(t).child(d))
                 })
                 .when(page == PAGE, |d| {
-                    d.child(super::reglages_ia::personnel(app, t, cx))
+                    d.child(super::reglages_ia::mon_linkedin(app, t, cx))
                 })
                 .into_any_element()
         })
     };
     let maj = carte_versions(app, t, cx);
     let admin = app.facturation_admin(cx);
-    crate::facturation::reglages(&cleis, corps, maj, admin, window, cx)
+    let panneau = (page == CONNEXIONS)
+        .then(|| super::connexions::panneau(app, t, window, cx))
+        .flatten();
+    crate::facturation::reglages(&cleis, corps, panneau, maj, admin, window, cx)
 }
 
 /// Ajouter une organisation : l'adresse de son serveur et le code, comme dans Cleis. Le serveur
@@ -167,29 +174,12 @@ fn ajouter(
         )
 }
 
-/// Organisations et connexions : le bac à sable (données, numérotation, connexions et leur mode),
+/// Organisations : le bac à sable (données, numérotation),
 /// les organisations de ce poste et le circuit des versions.
 fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let reinit = matches!(app.reglages, Some(Dialogue::Reglages { reinit: true, .. }));
     let b = &app.base;
     let ouvertes = b.pistes.values().filter(|p| p.statut.ouverte()).count();
-    let mode = |m: &'static str| {
-        let (fg, bg) = match m {
-            "Production" => (t.success_text, t.success_text.opacity(0.14)),
-            "Bac à sable" => (t.warning_text, t.warning_bg),
-            _ => (t.text_muted, t.surface_active),
-        };
-        div()
-            .h(px(22.))
-            .px(px(8.))
-            .rounded(RADIUS_SM)
-            .bg(bg)
-            .text_color(fg)
-            .text_size(TEXT_SM)
-            .flex()
-            .items_center()
-            .child(m)
-    };
     let ligne = |id: &'static str, nom: &'static str, droite: Div, aide: &'static str| {
         ui::row(t, true)
             .child(
@@ -210,19 +200,6 @@ fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
                     .child(droite)
                     .tooltip(ui::tip(aide)),
             )
-    };
-    let connexion = |id: &'static str, nom: &'static str, m: &'static str, detail: &'static str| {
-        ligne(
-            id,
-            nom,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(mode(m))
-                .child(div().text_color(t.text_faint).child(detail)),
-            "Le bac à sable n'a droit qu'aux modes Simulé, Fichiers et Bac à sable ; jamais à une clé de production",
-        )
     };
     let essai = ui::section(t)
         .child(
@@ -269,11 +246,6 @@ fn organisations(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Di
             div().child(format!("à part, à partir de {}", b.reglages.premier_dossier)),
             "Jamais mêlée à celle d'une vraie organisation",
         ))
-        .child(connexion("ent-pa", "Plateforme agréée", "Simulé", "rien n'est transmis à l'administration"))
-        .child(connexion("ent-mail", "E-mails", "Simulé", "aucun envoi"))
-        .child(connexion("ent-ms", "Microsoft 365", "Simulé", "ni Outlook ni agenda"))
-        .child(connexion("ent-sage", "Comptabilité", "Fichiers", "export d'écritures, à importer dans un dossier d'essai"))
-        .child(connexion("ent-paie", "Paie", "Fichiers", "export de la paie, jeu fictif"))
         .child(div().pt(px(6.)).child(reinitialiser(reinit, t, cx)));
     // D-55, D-60 : les vrais coffres de ce poste, un par entreprise (Alunites, l'entreprise
     // d'essai…), chacun rejoint à son organisation ; changer d'entreprise relance Reelin.

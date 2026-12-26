@@ -229,7 +229,7 @@ fn appeler(
 ) -> Result<Value, Refus> {
     if !base.droits.mcp {
         return Err(Refus::Champ(
-            "Le travail d'une IA dans Reelin est désactivé (Réglages › IA et droits).".into(),
+            "Le travail d'une IA dans Reelin est désactivé (Réglages › Profils et droits).".into(),
         ));
     }
     let texte = |champ: &str| a[champ].as_str().unwrap_or_default().trim().to_owned();

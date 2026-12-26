@@ -280,12 +280,10 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div
                     // Le compte d'envoi est la boîte mail de l'organisation (`mailbox::of_shown`).
                     button("bset-server", t, BtnKind::Default, true)
                         .flex_shrink_0()
-                        .child(tr("Settings › Mailbox"))
+                        .child("Régler")
+                        .tooltip(tip("Dans Réglages › Connexions"))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(s) = this.session() {
-                                s.settings_page = super::org_contacts::ORG_CONTACTS;
-                            }
-                            cx.notify();
+                            this.demander(crate::reelin::Demande::BoitePartagee, cx)
                         }))
                         .test_support(),
                 ),
@@ -465,7 +463,7 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div
         .child(crate::ui::two(numbering, vat))
         // D-249: the small cards two by two.
         .child(crate::ui::two(sending, docs))
-        .child(super::bill_electronique::reglages(s, t, cx))
+        .child(super::bill_electronique::renvoi(s, t, cx))
 }
 
 // ------------------------------------------------------------------ a contact's Billing (70g)

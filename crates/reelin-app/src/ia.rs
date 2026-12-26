@@ -259,7 +259,7 @@ impl ReelinApp {
         }
         let Some(ia) = self.base.ias_pour(r.tache).get(rang).map(|b| (*b).clone()) else {
             self.toast =
-                Some("Aucune IA n'est reliée pour cette tâche (Réglages › IA et droits).".into());
+                Some("Aucune IA n'est reliée pour cette tâche (Réglages › Connexions).".into());
             return;
         };
         let estime = cout(&ia.modele, r.estimation);

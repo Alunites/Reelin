@@ -347,6 +347,8 @@ pub struct ReelinApp {
     /// Réglages › Consignes et règles, et une IA en cours de réglage.
     pub regles_ui: Option<crate::screens::reglages_ia::ReglesUi>,
     pub ia_ui: Option<crate::screens::reglages_ia::IaUi>,
+    /// Réglages › Connexions : le service dont le panneau est ouvert.
+    pub connexion: Option<crate::screens::connexions::Service>,
     // Dossiers
     pub dialogue: Option<Dialogue>,
     pub toast: Option<String>,
@@ -529,6 +531,7 @@ impl ReelinApp {
             pont: None,
             regles_ui: None,
             ia_ui: None,
+            connexion: None,
             dialogue: None,
             annulation: Default::default(),
             empreinte_devis: Default::default(),
@@ -702,6 +705,15 @@ impl ReelinApp {
             });
         })
         .detach();
+    }
+
+    /// Un onglet, réglages fermés.
+    pub fn aller_onglet(&mut self, o: Onglet, cx: &mut Context<Self>) {
+        self.garder_message(cx);
+        self.reglages = None;
+        self.onglet = o;
+        self.vue_facturation(cx);
+        cx.notify();
     }
 
     /// Une liste de la colonne de gauche de Dossiers (menu Affichage, captures).
@@ -1608,6 +1620,7 @@ impl ReelinApp {
         );
         self.dialogue = None;
         self.fiche = None;
+        self.fermer_connexion();
         if let Some(c) = self.cleis.clone() {
             c.update(cx, |app, cx| {
                 if let Some(s) = app.session() {
@@ -2394,13 +2407,7 @@ fn topbar(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                 .rounded(px(8.))
                 .hover(|d| d.text_color(t.text).bg(t.surface_hover))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.garder_message(cx);
-                    this.reglages = None;
-                    this.onglet = o;
-                    this.vue_facturation(cx);
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _window, cx| this.aller_onglet(o, cx)))
                 .child(libelle)
         };
         // Glissés de côté, les onglets changent d'ordre (comme dans Cleis, D-161 de Cleis) ; un
