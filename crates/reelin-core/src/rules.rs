@@ -208,12 +208,13 @@ pub fn collegue_en_discussion<'a>(
         .filter(|p| *p != l.personne)
 }
 
+pub(crate) const MOIS: [&str; 12] = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+    "déc.",
+];
+
 /// « 11 déc. » ou « 11 déc. 2025 » si l'année diffère.
 pub fn date_courte(date: &str, annee_courante: i64) -> String {
-    const MOIS: [&str; 12] = [
-        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
-        "déc.",
-    ];
     let Some(j) = jours(date) else {
         return date.to_owned();
     };
@@ -335,42 +336,6 @@ pub fn sans_suite(b: &Base, responsable: Option<crate::Qui>) -> (Vec<String>, Ve
         .map(|d| d.id.clone())
         .collect();
     (pistes, dossiers)
-}
-
-/// Sociétés clientes sans devis signé ni échange depuis `dormant_jours` (D-07).
-pub fn clients_dormants(b: &Base, aujourdhui: &str) -> Vec<String> {
-    let today = jours(aujourdhui).unwrap_or(0);
-    let limite = today - b.reglages.dormant_jours as i64;
-    b.societes
-        .values()
-        .filter(|s| s.client)
-        .filter(|s| {
-            let dossiers: Vec<&Dossier> = b
-                .dossiers
-                .values()
-                .filter(|d| {
-                    d.societe.as_deref() == Some(s.id.as_str()) && !b.doublons.contains_key(&d.id)
-                })
-                .collect();
-            let en_cours = dossiers
-                .iter()
-                .any(|d| !matches!(d.etape, Etape::Facture | Etape::Paye | Etape::Perdu));
-            let dernier = dossiers
-                .iter()
-                .flat_map(|d| {
-                    b.echanges
-                        .values()
-                        .filter(move |e| {
-                            e.dossier.as_deref().map(|x| b.dossier_de(x)) == Some(d.id.as_str())
-                        })
-                        .filter_map(|e| jours(&e.date))
-                })
-                .max()
-                .unwrap_or(i64::MIN);
-            !en_cours && dernier < limite
-        })
-        .map(|s| s.id.clone())
-        .collect()
 }
 
 #[cfg(test)]

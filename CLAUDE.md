@@ -100,7 +100,7 @@ Fait le 14/12 au soir (version 0.6.1, décisions privées D-47, D-48) :
 - « Cleis » remplacé par « Reelin » dans les textes de l'app (`i18n/fr.json`), sauf le serveur ; Sécurité, Comptes et Synchro du coffre personnel masqués ; vrai nom de l'ordinateur, appareils fictifs retirés.
 
 Fait le 15/12 (version 0.6.2) :
-- Réglages de Reelin en pages : Mon profil, Prospection (client dormant en mois), Marques, Exercice et numérotation (début d'exercice par mois, objectifs par quadrimestre en € HT, premier numéro de dossier), Entreprises et connexions.
+- Réglages de Reelin en pages : Mon profil, Prospection (durées des relations en mois), Marques, Exercice et numérotation (début d'exercice par mois, objectifs par quadrimestre en € HT, premier numéro de dossier), Entreprises et connexions.
 - Liste des dossiers : colonne Marque (`BillingUi.marque_dossier`, donnée par Reelin), périodes comptées depuis le début d'exercice en quadrimestres (`Period::range_depuis`, `reelin::debut_exercice`), colonnes déplaçables en glissant leurs titres (`reelin::ordre_colonnes`, fichier `colonnes-dossiers.txt` du poste).
 - Dossier : « Changer de responsable » affiche la liste des membres.
 - Catalogue : supprimer une activité jamais employée (`catalogue::utilisee`) ; sinon l'archiver.
@@ -217,6 +217,7 @@ Fait le 25/12 (premiers retours d'essai) :
 - **Codes** : `codes_a_corriger` dit ce qui cloche (`SouciCode`) ; à l'import, les codes du fichier sont réservés d'avance. Marges arrondies au plus proche.
 - **Espaces de l'organisation** : créés en français ; `i18n::space` traduit les noms d'origine restés en anglais, sans les renommer sur le serveur.
 - **E-mails de prospection** : `reelin_core::courriel` (modèles par marque dans `Regles::courriels`, brouillon, envoi noté, `Base::ranger_message` pour une boîte reliée plus tard ; aucune liaison n'est écrite). Écran `screens/courriel.rs`. Reelin n'est pas une messagerie : seuls les échanges avec une personne suivie se rangent, sans objet ni texte sauf partage ; jamais de pixel de suivi ni d'envoi automatique. `courriel::lien` ouvre tous les brouillons, relances comprises.
+- **Relations** : `reelin_core::relations` (`toutes` calcule en un passage l'état, sa raison, l'ordre et ce qui vaut la peine d'être repris ; `du_jour` en garde quatre). Écrans `screens/relations.rs` et `screens/raconter.rs`. Ce qui est raconté est marqué déclaré : jamais dans le Pilotage ni la facturation. Une ligne que Reelin note seul n'est pas un échange (`Echange::avec_la_personne`) : toute nouvelle ligne automatique s'y ajoute. Aucune note sur cent, aucun classement des personnes.
 - **Boîte mail de l'organisation** : en organisation d'essai, aucun envoi et aucun contact synchronisé.
 
 Suite :

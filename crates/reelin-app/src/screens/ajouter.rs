@@ -170,6 +170,21 @@ impl ReelinApp {
         cx.notify();
     }
 
+    /// La saisie à la main, avec sa société déjà écrite.
+    pub fn ajouter_personne_chez(
+        &mut self,
+        societe: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ajouter_prospects(Moyen::Main, window, cx);
+        if let Some(ui) = ouverte(self) {
+            ui.cases
+                .societe
+                .update(cx, |s, cx| s.set_value(societe.to_owned(), window, cx));
+        }
+    }
+
     /// La case où coller un profil.
     pub fn texte_profil(&self) -> Option<Entity<TextareaState>> {
         match &self.dialogue {

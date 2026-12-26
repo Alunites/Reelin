@@ -108,6 +108,8 @@ pub enum FiltreJour {
     Tout,
     Pistes,
     Dossiers,
+    /// Les relations à reprendre.
+    Relations,
     Retard,
 }
 
@@ -129,7 +131,10 @@ pub enum FiltrePistes {
     SansSuite,
     /// Remplies par une IA ou un import, à relire.
     AVerifier,
-    Dormants,
+    /// Clients et prospects, et où en est la relation (L-46).
+    Relations,
+    /// La page d'une société.
+    Relation(String),
     Opposees,
     /// Sans échange depuis trois ans : à recontacter ou à effacer (C16).
     AEffacer,
@@ -246,7 +251,8 @@ pub enum Dialogue {
     Ajouter(Box<crate::screens::ajouter::AjouterUi>),
     Reglages {
         premier: Entity<InputState>,
-        dormant: Entity<InputState>,
+        /// Relation chaude, à entretenir, puis oubliée : trois nombres de mois.
+        relation: [Entity<InputState>; 3],
         moi: Entity<InputState>,
         signature: Entity<TextareaState>,
         marques: Vec<(String, Entity<InputState>)>,
@@ -261,6 +267,12 @@ pub enum Dialogue {
     Suite(Box<crate::screens::suites::SuiteUi>),
     /// Un e-mail à une personne suivie.
     Courriel(Box<crate::screens::courriel::CourrielUi>),
+    /// « Racontez vos relations ».
+    Raconter(Box<crate::screens::raconter::RaconterUi>),
+    /// Une relation à proposer plus tard, à une date choisie.
+    PlusTard(Box<crate::screens::relations::PlusTardUi>),
+    /// Un rappel annuel pour une société.
+    Rappel(Box<crate::screens::relations::RappelUi>),
     /// Une société à exclure de la prospection.
     Exclure(Box<crate::screens::suites::ExclureUi>),
     /// Des personnes à effacer pour de bon (C16).
@@ -317,6 +329,8 @@ pub struct ReelinApp {
     pub jour_pistes: usize,
     // Prospection
     pub filtre_pistes: FiltrePistes,
+    /// Ce que la page Relations montre.
+    pub choix_relations: crate::screens::relations::Choix,
     pub colonnes: bool,
     pub piste: Option<String>,
     pub recherche: Entity<InputState>,
@@ -380,6 +394,11 @@ pub fn nom_fiche(f: &crate::entreprise::Fiche) -> String {
     } else {
         f.nom.clone()
     }
+}
+
+/// Des jours en mois, au plus près.
+fn en_mois(jours: u32) -> u32 {
+    ((jours * 12 + 182) / 365).max(1)
 }
 
 /// Instant présent en millisecondes.
@@ -534,6 +553,7 @@ impl ReelinApp {
             menu_entreprise: false,
             menu_ferme: None,
             menu_objectif: None,
+            choix_relations: Default::default(),
             calendrier: None,
             ordre_onglets: Onglet::ordre(&crate::store::lire_onglets()),
             tic: false,
@@ -1566,14 +1586,9 @@ impl ReelinApp {
             cx,
         );
         // En mois (12 = 365 jours) : plus parlant que des jours (14/12/2026).
-        let dormant = champ(
-            ((self.base.reglages.dormant_jours * 12 + 182) / 365)
-                .max(1)
-                .to_string(),
-            "12",
-            window,
-            cx,
-        );
+        let relation = self
+            .seuils_relation()
+            .map(|j| champ(en_mois(j).to_string(), "", window, cx));
         let moi = champ(self.base.moi.clone(), "Votre prénom", window, cx);
         let marques = self
             .base
@@ -1610,7 +1625,7 @@ impl ReelinApp {
         });
         self.reglages = Some(Dialogue::Reglages {
             premier,
-            dormant,
+            relation,
             moi,
             signature,
             marques,
@@ -1621,11 +1636,17 @@ impl ReelinApp {
         });
     }
 
+    /// Les trois durées d'une relation, en jours.
+    fn seuils_relation(&self) -> [u32; 3] {
+        let [chaude, entretenir] = self.base.reglages.relation_jours;
+        [chaude, entretenir, self.base.reglages.dormant_jours]
+    }
+
     /// Relit les réglages et les enregistre.
     pub fn enregistrer_reglages(&mut self, cx: &mut Context<Self>) {
         let Some(Dialogue::Reglages {
             premier,
-            dormant,
+            relation,
             moi,
             signature,
             marques,
@@ -1637,7 +1658,8 @@ impl ReelinApp {
             return;
         };
         let val = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
-        let (p, d, m, n) = (val(premier), val(dormant), val(moi), val(nouvelle));
+        let (p, m, n) = (val(premier), val(moi), val(nouvelle));
+        let relation = relation.each_ref().map(val);
         let mois = val(debut);
         let signature = signature.read(cx).value().trim().to_string();
         let noms: Vec<(String, String)> =
@@ -1657,21 +1679,26 @@ impl ReelinApp {
                 }
                 self.base.regler_premier_numero(p, quand)?;
             }
-            let d: u32 = d
-                .parse::<u32>()
-                .map(|m| (m.max(1) * 365 + 6) / 12)
-                .map_err(|_| {
-                    reelin_core::Refus::Champ("Client dormant : un nombre de mois.".into())
+            let mut seuils = self.seuils_relation();
+            for (j, saisi) in seuils.iter_mut().zip(&relation) {
+                let m: u32 = saisi.parse().map_err(|_| {
+                    reelin_core::Refus::Champ("Relations : des nombres de mois.".into())
                 })?;
-            // Les mêmes mois relus donnent les mêmes jours : pas de changement fantôme.
-            let d = if (self.base.reglages.dormant_jours * 12 + 182) / 365 == (d * 12 + 182) / 365 {
-                self.base.reglages.dormant_jours
-            } else {
-                d
-            };
-            if d != self.base.reglages.dormant_jours {
-                let mut r = self.base.reglages.clone();
-                r.dormant_jours = d.max(1);
+                // Les mêmes mois relus donnent les mêmes jours : pas de changement fantôme.
+                if en_mois(*j) != m {
+                    *j = (m.clamp(1, 600) * 365 + 6) / 12;
+                }
+            }
+            let [chaude, entretenir, oubliee] = seuils;
+            if !(chaude < entretenir && entretenir < oubliee) {
+                return Err(reelin_core::Refus::Champ(
+                    "Relations : chaque durée doit dépasser la précédente.".into(),
+                ));
+            }
+            let mut r = self.base.reglages.clone();
+            r.relation_jours = [chaude, entretenir];
+            r.dormant_jours = oubliee;
+            if r != self.base.reglages {
                 self.base.enregistrer_reglages(r, quand);
             }
             let mois: u32 = mois
@@ -1758,7 +1785,10 @@ impl ReelinApp {
                         .qui()
                         .est(&l.responsable, l.responsable_id.as_deref())
             }
-            FiltrePistes::Dormants | FiltrePistes::Opposees | FiltrePistes::AEffacer => true,
+            FiltrePistes::Relations
+            | FiltrePistes::Relation(_)
+            | FiltrePistes::Opposees
+            | FiltrePistes::AEffacer => true,
         };
         if !ok_filtre {
             return false;

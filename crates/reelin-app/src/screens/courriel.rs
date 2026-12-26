@@ -7,13 +7,15 @@ use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
+use reelin_core::Piste;
 use reelin_core::courriel::{Brouillon, CHAMPS, Modele, lien};
 use reelin_core::prospection::Regles;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind};
 
 pub struct CourrielUi {
-    piste: String,
+    /// Sans identifiant : une piste neuve, qui n'entrera qu'avec l'envoi noté (L-46).
+    piste: Piste,
     adresse: Entity<InputState>,
     objet: Entity<InputState>,
     corps: Entity<TextareaState>,
@@ -39,13 +41,16 @@ impl CourrielUi {
 impl ReelinApp {
     pub fn dialogue_courriel(&mut self, piste: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.garder_message(cx);
-        let Some(l) = self.base.pistes.get(piste) else {
-            return;
-        };
-        let modele = self.base.modele_propose(l).cloned();
+        if let Some(l) = self.base.pistes.get(piste).cloned() {
+            self.courriel_pour(l, window, cx);
+        }
+    }
+
+    pub fn courriel_pour(&mut self, l: Piste, window: &mut Window, cx: &mut Context<Self>) {
+        let modele = self.base.modele_propose(&l).cloned();
         // Sans modèle : le message déjà préparé sur la fiche.
         let b = self.base.remplir(
-            l,
+            &l,
             &modele.clone().unwrap_or(Modele {
                 corps: l.message.clone(),
                 ..Default::default()
@@ -68,7 +73,7 @@ impl ReelinApp {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
         };
         self.dialogue = Some(Dialogue::Courriel(Box::new(CourrielUi {
-            piste: piste.to_owned(),
+            piste: l,
             adresse: case(b.adresse, "prenom@societe.fr"),
             objet: case(b.objet, "Objet"),
             corps,
@@ -78,6 +83,26 @@ impl ReelinApp {
             ouvert: false,
             erreur: None,
         })));
+    }
+
+    /// Une piste neuve part au nom de cette marque, avec ses modèles.
+    fn marque_du_courriel(&mut self, marque: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialogue::Courriel(ui)) = &mut self.dialogue else {
+            return;
+        };
+        if let Err(e) =
+            reelin_core::rules::peut_ouvrir_piste(&self.base, &ui.piste.personne, marque, None)
+        {
+            ui.erreur = Some(e.to_string());
+            return;
+        }
+        ui.piste.marque = marque.to_owned();
+        ui.modele = None;
+        ui.erreur = None;
+        let garde = ui.corps.read(cx).value().to_string();
+        if garde.trim().is_empty() || garde == ui.pose {
+            self.poser_modele(0, window, cx);
+        }
     }
 
     fn poser_modele(&mut self, rang: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -90,15 +115,12 @@ impl ReelinApp {
                 Some("Votre texte est gardé. Videz-le pour prendre un autre modèle.".into());
             return;
         }
-        let Some(l) = self.base.pistes.get(&ui.piste) else {
-            return;
-        };
         let Some(b) = self
             .base
             .regles
-            .modeles_de(&l.marque)
+            .modeles_de(&ui.piste.marque)
             .get(rang)
-            .map(|m| self.base.remplir(l, m))
+            .map(|m| self.base.remplir(&ui.piste, m))
         else {
             return;
         };
@@ -119,18 +141,13 @@ impl ReelinApp {
             return;
         };
         let b = ui.lire(cx);
-        if let Err(e) = self.base.verifier_courriel(&ui.piste, &b) {
+        if let Err(e) = self.base.verifier_courriel(&ui.piste.personne, &b) {
             ui.erreur = Some(e.to_string());
             return;
         }
         ui.erreur = None;
         ui.ouvert = true;
-        let personne = self
-            .base
-            .pistes
-            .get(&ui.piste)
-            .and_then(|l| self.base.personnes.get(&l.personne))
-            .cloned();
+        let personne = self.base.personnes.get(&ui.piste.personne).cloned();
         let (url, long) = lien(&b);
         if essai || long {
             cx.write_to_clipboard(ClipboardItem::new_string(b.corps));
@@ -161,10 +178,16 @@ impl ReelinApp {
             return;
         };
         let b = ui.lire(cx);
-        match self
-            .base
-            .noter_courriel(&ui.piste, &b, ui.partage, &self.aujourdhui, maintenant())
-        {
+        let quand = maintenant();
+        let base = &mut self.base;
+        let r = base
+            .verifier_courriel(&ui.piste.personne, &b)
+            .and_then(|()| match ui.piste.id.as_str() {
+                "" => base.nouvelle_piste(ui.piste.clone(), quand),
+                id => Ok(id.to_owned()),
+            })
+            .and_then(|id| base.noter_courriel(&id, &b, ui.partage, &self.aujourdhui, quand));
+        match r {
             Ok(mot) => {
                 self.dialogue = None;
                 self.toast = Some(mot);
@@ -180,11 +203,21 @@ pub fn corps(
     t: &Tokens,
     cx: &mut Context<ReelinApp>,
 ) -> (&'static str, Div, f32) {
-    let l = app.base.pistes.get(&ui.piste);
-    let personne = l.map(|l| app.base.nom_personne(&l.personne));
-    let modeles = l
-        .map(|l| app.base.regles.modeles_de(&l.marque))
-        .unwrap_or_default();
+    let l = &ui.piste;
+    let personne = app.base.nom_personne(&l.personne);
+    let modeles = app.base.regles.modeles_de(&l.marque);
+    let marques = (l.id.is_empty() && app.base.marques.len() > 1).then(|| {
+        let mut d = div().flex().flex_wrap().gap(px(4.));
+        for m in app.base.marques.values() {
+            let id = m.id.clone();
+            d = d.child(clic(
+                kit::pastille(format!("cr-marque-{id}"), t, l.marque == id, m.nom.clone()),
+                cx,
+                move |this, window, cx| this.marque_du_courriel(&id, window, cx),
+            ));
+        }
+        kit::champ(t, "Marque", d)
+    });
     let mut choix = div().flex().flex_wrap().gap(px(4.));
     for (i, m) in modeles.iter().enumerate() {
         choix = choix.child(clic(
@@ -220,7 +253,8 @@ pub fn corps(
         .flex()
         .flex_col()
         .gap(px(12.))
-        .children(personne.map(|p| kit::faint(t, p)))
+        .child(kit::faint(t, personne))
+        .children(marques)
         .child(choix)
         .child(kit::champ(t, "À", Input::new(&ui.adresse)))
         .child(kit::champ(t, "Objet", Input::new(&ui.objet)))

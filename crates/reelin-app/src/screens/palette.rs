@@ -119,7 +119,7 @@ impl ReelinApp {
             for (nom, f) in [
                 ("Trouver des prospects", FiltrePistes::Trouver),
                 ("Mes pistes", FiltrePistes::Miennes),
-                ("Clients dormants", FiltrePistes::Dormants),
+                ("Relations", FiltrePistes::Relations),
             ] {
                 voir("Écran", nom.into(), "Prospection".into(), Cible::Pistes(f));
             }

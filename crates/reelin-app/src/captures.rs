@@ -94,6 +94,24 @@ pub fn ouvrir(
     match menu {
         "trouver" => app.filtre_pistes = FiltrePistes::Trouver,
         "equipe" => app.filtre_pistes = FiltrePistes::Equipe,
+        "relations" => app.filtre_pistes = FiltrePistes::Relations,
+        "relation" => {
+            if let Some(v) = app.relations(cx).first() {
+                app.filtre_pistes = FiltrePistes::Relation(v.societe.clone());
+            }
+        }
+        "raconter" => app.dialogue_raconter(window, cx),
+        "recits" => {
+            app.dialogue_raconter(window, cx);
+            app.relire_recits(
+                r#"{"relations":[
+                {"societe":"Verrerie Solane","type":"client","ressenti":"bonne","projets":4,"dernier":"2026-10","connue_de":["moi"],"note":"Fidèle"},
+                {"societe":"Papeterie Ormes","type":"client","projets":2,"connue_de":["Nora","moi"]},
+                {"societe":"Forge Exemple","ressenti":"difficile","dernier":"2024","note":"Paie en retard"}]}"#,
+                window,
+                cx,
+            );
+        }
         "pistes" => app.filtre_pistes = FiltrePistes::Toutes,
         "ajouter-ia" => app.ajouter_prospects(Moyen::Ia, window, cx),
         "ajouter-main" => app.ajouter_prospects(Moyen::Main, window, cx),

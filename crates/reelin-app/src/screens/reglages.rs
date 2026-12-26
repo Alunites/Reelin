@@ -1,5 +1,5 @@
 //! Réglages : la page Réglages de Cleis (D-38), avec la rubrique Prospection de Reelin
-//! (prénom, numérotation des dossiers, clients dormants, marques, données de test).
+//! (prénom, numérotation des dossiers, relations, marques, données de test).
 
 use crate::app::{Dialogue, ReelinApp};
 use crate::kit::{self, clic};
@@ -745,7 +745,7 @@ fn profil(
 fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<Div> {
     let Dialogue::Reglages {
         premier,
-        dormant,
+        relation,
         moi,
         signature,
         marques,
@@ -881,15 +881,24 @@ fn corps(app: &ReelinApp, page: &str, t: &Tokens, cx: &mut Context<ReelinApp>) -
             c = numeros(app, c, t, cx);
         }
         _ => {
-            c = c.child(suffixe(
-                ligne(
-                    "Client dormant après",
-                    "Sans devis signé, facture ni échange depuis ce temps : le client repasse en prospection",
-                    dormant,
-                    80.,
-                ),
-                "mois",
-            ));
+            c = c.child(
+                div()
+                    .id("rg-relations")
+                    .child(kit::label(t, "Relations"))
+                    .tooltip(ui::tip(
+                        "Le temps depuis le dernier échange, le dernier devis ou la dernière facture",
+                    )),
+            );
+            for ((nom, aide), champ) in [
+                ("Chaude jusqu'à", "Ensuite, elle est à entretenir"),
+                ("À entretenir jusqu'à", "Ensuite, elle refroidit"),
+                ("Oubliée après", "Proposée en priorité si c'est un client"),
+            ]
+            .into_iter()
+            .zip(relation)
+            {
+                c = c.child(suffixe(ligne(nom, aide, champ, 80.), "mois"));
+            }
             c = c.children(super::importer::faits(app, t, cx));
         }
     }

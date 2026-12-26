@@ -3,7 +3,8 @@
 use crate::Base;
 use crate::model::*;
 use crate::prospection::Objectif;
-use crate::rules::{jour_de, jours};
+use crate::relations::{Rappel, Relation, Ressenti};
+use crate::rules::{civil, jour_de, jours};
 
 const PRENOMS: [&str; 24] = [
     "Claire", "Hugo", "Léa", "Marc", "Inès", "Thomas", "Nora", "Julien", "Sophie", "Paul",
@@ -215,6 +216,10 @@ pub fn rafraichir(b: &mut Base, maintenant: i64) -> bool {
         b.objectifs.insert(o.id.clone(), o);
         change = true;
     }
+    if !moi.is_empty() && b.societes.values().all(|s| s.relation.is_none()) {
+        raconter(b, today, maintenant);
+        change = true;
+    }
     if b.reglages.jour_essai != jour_de(maintenant) {
         let mut r = b.reglages.clone();
         r.jour_essai = jour_de(maintenant);
@@ -222,6 +227,114 @@ pub fn rafraichir(b: &mut Base, maintenant: i64) -> bool {
         change = true;
     }
     change
+}
+
+/// Des relations racontées, comme au démarrage d'une agence : il y a longtemps qu'on ne s'est
+/// pas parlé, et Reelin n'en savait rien.
+fn raconter(b: &mut Base, today: i64, maintenant: i64) {
+    let mois = |n: i64| jour_de((today - n * 30) * 86_400_000)[..7].to_owned();
+    let moi = b.moi.clone();
+    let ce_mois = civil(today).1;
+    for (nom, ville, secteur, client, ressenti, projets, silence, note, prenom) in [
+        (
+            "Verrerie Solane",
+            "Lyon",
+            "Verre",
+            true,
+            Ressenti::Bonne,
+            3,
+            14,
+            "Fidèle depuis le premier film",
+            "Iris",
+        ),
+        (
+            "Festival Lueurs",
+            "Annecy",
+            "Culture",
+            true,
+            Ressenti::Bonne,
+            2,
+            4,
+            "Décide vite",
+            "Maya",
+        ),
+        (
+            "Moulins Tavernier",
+            "Mâcon",
+            "Agroalimentaire",
+            true,
+            Ressenti::Difficile,
+            4,
+            20,
+            "Paie en retard",
+            "Basile",
+        ),
+        (
+            "Cycles Aubrac",
+            "Grenoble",
+            "Sport",
+            false,
+            Ressenti::Correcte,
+            0,
+            7,
+            "Un devis demandé, jamais relancé",
+            "Zoé",
+        ),
+        (
+            "Papeterie Orme",
+            "Valence",
+            "Commerce",
+            true,
+            Ressenti::Correcte,
+            1,
+            9,
+            "",
+            "",
+        ),
+    ] {
+        let rappels = if nom == "Festival Lueurs" {
+            vec![Rappel {
+                titre: "Festival".into(),
+                mois: (ce_mois + 1) % 12 + 1,
+                avant: 3,
+            }]
+        } else {
+            vec![]
+        };
+        let s = b.enregistrer_societe(
+            Societe {
+                nom: nom.into(),
+                ville: ville.into(),
+                secteur: secteur.into(),
+                client,
+                relation: Some(Relation {
+                    ressenti: Some(ressenti),
+                    projets: (projets > 0).then_some(projets),
+                    dernier: Some(mois(silence)),
+                    connue_de: vec![moi.clone()],
+                    note: note.into(),
+                    par: moi.clone(),
+                    quand: maintenant,
+                    rappels,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            maintenant,
+        );
+        if let (Ok(s), false) = (s, prenom.is_empty()) {
+            let _ = b.enregistrer_personne(
+                Personne {
+                    prenom: prenom.into(),
+                    nom: "Exemple".into(),
+                    societe: Some(s),
+                    email: "relation@exemple.test".into(),
+                    ..Default::default()
+                },
+                maintenant,
+            );
+        }
+    }
 }
 
 #[cfg(test)]

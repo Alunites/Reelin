@@ -66,6 +66,10 @@ r.fact: {"id":"f8","modifie":0,"origine":"ia","personne":null,"societe":null,"so
 r.fact vide: {"id":"","modifie":0,"personne":null,"societe":null,"source":"","texte":"","verifie_par":null}
 r.company: {"cible":"ancien_client","client":false,"id":"s10","lot":"i1","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
 r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
+r.company: {"client":false,"id":"s11","modifie":0,"nom":"","note":"","relation":{"connue_de":["Alex"],"dernier":"2025-10","note":"Fidèle","par":"Alex","pas_avant":"2027-01-28","projets":3,"quand":5,"rappels":[{"avant":4,"mois":5,"titre":"Portes ouvertes"}],"ressenti":"bonne","taire":true},"secteur":"","siren":"","site":"","ville":""}
+r.company vide: {"client":false,"id":"","modifie":0,"nom":"","note":"","secteur":"","siren":"","site":"","ville":""}
+r.settings: {"adresse":"","debut_exercice":11,"dormant_jours":365,"entreprise":"Alunites","iban":"","id":"reglages","jour_essai":"","modifie":0,"objectifs":{},"premier_dossier":6000,"relation_jours":[61,122],"siren":"","tva_intra":""}
+r.settings vide: {"adresse":"","debut_exercice":11,"dormant_jours":365,"entreprise":"Alunites","iban":"","id":"reglages","jour_essai":"","modifie":0,"objectifs":{},"premier_dossier":6000,"siren":"","tva_intra":""}
 r.person: {"email":"","id":"p10","linkedin":"","lot":"i1","modifie":0,"nom":"","opposee":null,"poste":"","prenom":"","societe":null,"telephone":""}
 r.person vide: {"email":"","id":"","linkedin":"","modifie":0,"nom":"","opposee":null,"poste":"","prenom":"","societe":null,"telephone":""}
 r.lead: {"a_verifier":true,"action":"","cree":0,"dossier":null,"echeance":null,"envoi":"","id":"l10","lot":"i1","marque":"","message":"","modifie":0,"personne":"","priorite":"A","responsable":"","statut":"a_inviter"}

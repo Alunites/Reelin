@@ -209,15 +209,11 @@ impl ReelinApp {
             .collect()
     }
 
-    /// Ce que l'onglet Historique du contact ouvert montre (C7).
-    pub fn suivi_contact(&self, cx: &gpui_kit::App) -> SuiviContact {
+    /// Ce qui s'est passé avec une personne ou une société, selon ce que l'on peut voir.
+    pub fn lignes_suivi(&self, cle: &str, max: usize, cx: &gpui_kit::App) -> Vec<LigneSuivi> {
         let Some(s) = self.session(cx) else {
-            return SuiviContact::default();
+            return vec![];
         };
-        let Some(id) = s.selected_contact else {
-            return SuiviContact::default();
-        };
-        let cle = id.to_string();
         // La prospection a son verrou : ce qui en vient ne se montre pas par un autre onglet.
         let ouverte = self.ouvert(Onglet::Prospection, cx);
         let compta = self.ouvert(Onglet::Dossiers, cx);
@@ -226,10 +222,15 @@ impl ReelinApp {
         } else {
             (vec![], vec![])
         };
-        let lignes = historique::de(&self.base, &cle, devis, factures)
+        historique::de(&self.base, cle, devis, factures)
             .into_iter()
-            .filter(|e| ouverte || !matches!(e.lien, Some(Lien::Piste(_))))
-            .take(100)
+            .filter(|e| match &e.lien {
+                Some(Lien::Piste(id)) => {
+                    ouverte && (self.base.pistes.get(id)).is_some_and(|l| self.piste_permise(l, cx))
+                }
+                _ => true,
+            })
+            .take(max)
             .map(|e| LigneSuivi {
                 date: date_courte(&e.date, self.annee),
                 texte: e.texte,
@@ -244,7 +245,20 @@ impl ReelinApp {
                     })
                 }),
             })
-            .collect();
+            .collect()
+    }
+
+    /// Ce que l'onglet Historique du contact ouvert montre (C7).
+    pub fn suivi_contact(&self, cx: &gpui_kit::App) -> SuiviContact {
+        let Some(s) = self.session(cx) else {
+            return SuiviContact::default();
+        };
+        let Some(id) = s.selected_contact else {
+            return SuiviContact::default();
+        };
+        let cle = id.to_string();
+        let ouverte = self.ouvert(Onglet::Prospection, cx);
+        let lignes = self.lignes_suivi(&cle, 100, cx);
         let societe = self.base.societes.get(&cle).map(|x| {
             let raison = x.exclue.as_ref().map(|e| {
                 let ou = if e.marques.is_empty() {

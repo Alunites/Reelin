@@ -215,9 +215,8 @@ impl Base {
     }
 
     /// Ce qui empêche d'écrire ce message, dit à la personne.
-    pub fn verifier_courriel(&self, piste: &str, b: &Brouillon) -> Result<(), Refus> {
-        let l = self.pistes.get(piste).ok_or(Refus::Introuvable)?;
-        let p = self.personnes.get(&l.personne).ok_or(Refus::Introuvable)?;
+    pub fn verifier_courriel(&self, personne: &str, b: &Brouillon) -> Result<(), Refus> {
+        let p = self.personnes.get(personne).ok_or(Refus::Introuvable)?;
         if p.opposee.is_some() {
             return Err(Refus::NePlusContacter);
         }
@@ -243,8 +242,8 @@ impl Base {
         aujourdhui: &str,
         quand: i64,
     ) -> Result<String, Refus> {
-        self.verifier_courriel(piste, b)?;
-        let l = self.pistes[piste].clone();
+        let l = self.pistes.get(piste).ok_or(Refus::Introuvable)?.clone();
+        self.verifier_courriel(&l.personne, b)?;
         let relance = self.deja_ecrit(&l);
         let e = Echange {
             id: new_id(),
@@ -482,7 +481,7 @@ mod tests {
         assert_eq!(r.objet, "Société Exemple et Marque Une");
         assert!(r.corps.starts_with("Bonjour Camille, {poste} {inconnu}"));
         assert_eq!(a_completer(&r.corps), Some("{poste}"));
-        assert!(b.verifier_courriel(&l, &r).is_err());
+        assert!(b.verifier_courriel(&b.pistes[&l].personne, &r).is_err());
         // Une valeur n'est jamais relue comme un modèle.
         let p = b.pistes[&l].personne.clone();
         b.personnes.get_mut(&p).unwrap().prenom = "{moi}".into();

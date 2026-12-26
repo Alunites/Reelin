@@ -512,14 +512,26 @@ impl SocleApp {
         Ok(())
     }
 
-    /// Déplace des contacts vers un autre dossier (règles et annulation de Cleis).
+    /// Déplace des contacts vers un autre dossier (règles et annulation de Cleis). Réussi, il ne
+    /// dit rien : la personne n'a pas demandé ce déplacement ; un refus s'affiche.
     pub fn reelin_deplacer(
         &mut self,
         ids: Vec<ContactId>,
         to: cleis_core::SpaceId,
         cx: &mut Context<Self>,
     ) {
-        self.move_contacts(ids, to, cx);
+        let Some(avant) = self.session().map(|s| s.toast.take()) else {
+            return;
+        };
+        self.move_contacts(ids.clone(), to, cx);
+        if let Some(s) = self.session()
+            && !s
+                .contacts
+                .iter()
+                .any(|c| ids.contains(&c.id) && c.space != to)
+        {
+            s.toast = avant;
+        }
     }
 }
 

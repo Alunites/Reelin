@@ -140,6 +140,9 @@ pub struct Societe {
     /// Agence, annonceur ou ancien client, quand on le sait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cible: Option<Cible>,
+    /// Ce qui a été raconté de la relation, et ses rappels (L-46).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation: Option<crate::relations::Relation>,
     /// D'où vient la fiche (D-57) ; absent : saisie dans l'app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origine: Option<Origine>,
@@ -428,8 +431,11 @@ pub struct Reglages {
     pub id: String,
     /// Premier numéro de dossier (6000 par défaut, réglable une fois, D-26).
     pub premier_dossier: u32,
-    /// Client dormant après tant de jours sans affaire (365 par défaut, D-07).
+    /// Une relation est oubliée après tant de jours sans échange (365 par défaut, D-07).
     pub dormant_jours: u32,
+    /// Avant : chaude en dessous du premier nombre de jours, à entretenir en dessous du second.
+    #[serde(skip_serializing_if = "relation_habituelle")]
+    pub relation_jours: [u32; 2],
     pub entreprise: String,
     pub siren: String,
     pub tva_intra: String,
@@ -456,6 +462,11 @@ pub struct Reglages {
 fn est_nul(n: &i64) -> bool {
     *n == 0
 }
+/// Un mois, puis cinq.
+const RELATION_JOURS: [u32; 2] = [30, 152];
+fn relation_habituelle(j: &[u32; 2]) -> bool {
+    *j == RELATION_JOURS
+}
 fiche!(Reglages, "r.settings");
 
 impl Default for Reglages {
@@ -464,6 +475,7 @@ impl Default for Reglages {
             id: "reglages".into(),
             premier_dossier: 6000,
             dormant_jours: 365,
+            relation_jours: RELATION_JOURS,
             entreprise: "Alunites".into(),
             siren: String::new(),
             tva_intra: String::new(),

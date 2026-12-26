@@ -6,7 +6,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
-use reelin_core::rules::{self, clients_dormants, date_courte};
+use reelin_core::rules::{self, date_courte};
 use reelin_core::{Piste, Statut};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
@@ -36,7 +36,7 @@ pub fn render(
                     .est(&l.responsable, l.responsable_id.as_deref())
         })
         .count();
-    let dormants = clients_dormants(&app.base, &app.aujourdhui);
+    let relations = app.relations(cx);
     let opposees = app
         .base
         .personnes
@@ -71,6 +71,20 @@ pub fn render(
             this.montrer(f.clone(), cx)
         }));
     }
+    let item = kit::side_item(
+        "p-relations",
+        t,
+        "Relations",
+        Some(relations.len().to_string()),
+        None,
+        matches!(
+            app.filtre_pistes,
+            FiltrePistes::Relations | FiltrePistes::Relation(_)
+        ),
+    );
+    side = side.child(clic(item, cx, |this, _, cx| {
+        this.montrer(FiltrePistes::Relations, cx)
+    }));
     side = side.child(kit::side_title(t, "Pistes"));
     let items: Vec<(String, FiltrePistes, String, usize)> = vec![
         (
@@ -102,12 +116,6 @@ pub fn render(
             FiltrePistes::AVerifier,
             "À vérifier".into(),
             a_verifier,
-        ),
-        (
-            "p-dormants".into(),
-            FiltrePistes::Dormants,
-            "Clients dormants".into(),
-            dormants.len(),
         ),
         (
             "p-opposees".into(),
@@ -175,7 +183,14 @@ pub fn render(
         (_, FiltrePistes::MonTableau) => super::objectifs::tableau(app, t, cx).into_any_element(),
         (_, FiltrePistes::Equipe) => super::objectifs::equipe(app, t, cx).into_any_element(),
         (_, FiltrePistes::Trouver) => super::trouver::render(app, t, window, cx).into_any_element(),
-        _ => pistes(app, t, &dormants, cx).into_any_element(),
+        (_, FiltrePistes::Relations) => {
+            super::relations::liste(app, &relations, t, cx).into_any_element()
+        }
+        (_, FiltrePistes::Relation(id)) => {
+            let v = relations.iter().find(|v| v.societe == *id);
+            super::relations::page(app, v, t, cx)
+        }
+        _ => pistes(app, t, cx).into_any_element(),
     };
     div().size_full().flex().child(side).child(
         div()
@@ -191,12 +206,14 @@ pub fn render(
 }
 
 /// Les pistes du filtre choisi, en colonnes ou en liste.
-fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<ReelinApp>) -> Div {
+fn pistes(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let titre = match &app.filtre_pistes {
         FiltrePistes::Ajouts(_) => "Ajouts de l'IA".to_owned(),
         FiltrePistes::MonTableau
         | FiltrePistes::Trouver
         | FiltrePistes::Equipe
+        | FiltrePistes::Relations
+        | FiltrePistes::Relation(_)
         | FiltrePistes::Toutes => "Toutes les pistes".to_owned(),
         FiltrePistes::Miennes => "Mes pistes".to_owned(),
         FiltrePistes::Marque(m) => app.base.nom_marque(m),
@@ -204,7 +221,6 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
         FiltrePistes::SansSuite => "Sans suite prévue".to_owned(),
         FiltrePistes::AEffacer => "À effacer".to_owned(),
         FiltrePistes::AVerifier => "À vérifier".to_owned(),
-        FiltrePistes::Dormants => "Clients dormants".to_owned(),
         FiltrePistes::Opposees => "Ne plus contacter".to_owned(),
     };
     let pistes: Vec<&Piste> = app
@@ -260,7 +276,6 @@ fn pistes(app: &ReelinApp, t: &Tokens, dormants: &[String], cx: &mut Context<Ree
         .child(bouton_ajouter("p-new", t, cx));
 
     let corps: gpui_kit::AnyElement = match app.filtre_pistes {
-        FiltrePistes::Dormants => liste_societes(app, t, dormants).into_any_element(),
         FiltrePistes::Opposees => liste_opposees(app, t).into_any_element(),
         FiltrePistes::AEffacer => liste_a_effacer(app, t, cx).into_any_element(),
         _ if app.colonnes => colonnes(&pistes, t, cx).into_any_element(),
@@ -722,33 +737,6 @@ fn repartir(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<
         );
     }
     Some(d)
-}
-
-fn liste_societes(app: &ReelinApp, t: &Tokens, ids: &[String]) -> impl IntoElement {
-    let mut col = div().px(px(20.)).flex().flex_col().gap(px(6.));
-    if ids.is_empty() {
-        col = col.child(kit::faint(
-            t,
-            format!(
-                "Aucun client sans affaire depuis {} jours.",
-                app.base.reglages.dormant_jours
-            ),
-        ));
-    }
-    for id in ids {
-        if let Some(s) = app.base.societes.get(id) {
-            col = col.child(
-                div()
-                    .p(px(10.))
-                    .rounded(RADIUS_LG)
-                    .border_1()
-                    .border_color(t.line)
-                    .child(div().font_weight(W_MEDIUM).child(s.nom.clone()))
-                    .child(kit::faint(t, format!("{} · {}", s.ville, s.secteur))),
-            );
-        }
-    }
-    col
 }
 
 fn liste_opposees(app: &ReelinApp, t: &Tokens) -> impl IntoElement {

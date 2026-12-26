@@ -37,6 +37,7 @@ pub mod pilotage;
 pub mod plateformes;
 pub mod prospection;
 pub mod relance;
+pub mod relations;
 pub mod rgpd;
 pub mod rules;
 pub mod simulation;

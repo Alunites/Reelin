@@ -5,6 +5,7 @@ use crate::facturation::{Attente, attentes};
 use crate::kit::{self, clic};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use reelin_core::relations::du_jour;
 use reelin_core::rules::{Action, actions_du_jour, date_courte};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, Tone, W_MEDIUM};
@@ -23,6 +24,13 @@ pub fn render(
         Some(reelin_socle::app::Phase::Main(s)) => attentes(s),
         _ => vec![],
     };
+    // La prospection a son verrou : fermée, ses relations ne se montrent pas ici.
+    let relations = if app.ouvert(crate::app::Onglet::Prospection, cx) {
+        app.relations(cx)
+    } else {
+        vec![]
+    };
+    let relations = du_jour(&relations, app.base.qui());
     let n = |f: &dyn Fn(&Action) -> bool| actions.iter().filter(|a| f(a)).count();
     let n_pistes = n(&|a| matches!(a, Action::Piste { .. }));
     let n_dossiers = n(&|a| matches!(a, Action::Dossier { .. }));
@@ -36,7 +44,7 @@ pub fn render(
             "j-tout",
             FiltreJour::Tout,
             "Tout aujourd'hui",
-            actions.len() + attentes.len(),
+            actions.len() + attentes.len() + relations.len(),
             false,
         ),
         (
@@ -51,6 +59,13 @@ pub fn render(
             FiltreJour::Dossiers,
             "Dossiers",
             n_dossiers + attentes.len(),
+            false,
+        ),
+        (
+            "j-relations",
+            FiltreJour::Relations,
+            "Relations",
+            relations.len(),
             false,
         ),
         ("j-retard", FiltreJour::Retard, "En retard", n_retard, true),
@@ -77,6 +92,7 @@ pub fn render(
         FiltreJour::Tout => true,
         FiltreJour::Pistes => matches!(a, Action::Piste { .. }),
         FiltreJour::Dossiers => matches!(a, Action::Dossier { .. }),
+        FiltreJour::Relations => false,
         FiltreJour::Retard => {
             matches!(a, Action::Piste { retard, .. } | Action::Dossier { retard, .. } if *retard > 0)
         }
@@ -186,6 +202,18 @@ pub fn render(
             }
         }
     }
+    if !relations.is_empty() && matches!(filtre, FiltreJour::Tout | FiltreJour::Relations) {
+        vide = false;
+        liste = liste.child(groupe(
+            t,
+            "Relations à reprendre",
+            "les plus utiles d'abord",
+            relations.len(),
+        ));
+        for v in &relations {
+            liste = liste.child(super::relations::ligne_journee(app, v, t, cx));
+        }
+    }
     if vide {
         liste = liste.child(
             div()
@@ -237,7 +265,10 @@ pub fn render(
                 .child(ui::chip(
                     t,
                     Tone::Neutral,
-                    format!("{} actions", actions.len() + attentes.len()),
+                    format!(
+                        "{} actions",
+                        actions.len() + attentes.len() + relations.len()
+                    ),
                     false,
                 ))
                 .when(n_retard > 0, |d| {

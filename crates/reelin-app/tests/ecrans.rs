@@ -2220,3 +2220,146 @@ fn la_boite_mail_est_bloquee_en_essai(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// Une relation à reprendre : reportée depuis Ma journée, réglée sur sa page, puis un mail à une
+/// personne sans piste en ouvre une, seulement quand l'envoi est noté.
+#[gpui_kit::test]
+fn une_relation_se_reprend(cx: &mut TestAppContext) {
+    use reelin_core::relations::Ressenti;
+    let (h, app) = ouvrir("journee", cx);
+    let id = app.read_with(cx, |a, cx| {
+        let v = a.relations(cx);
+        let r = v.iter().find(|r| r.nom == "Verrerie Solane").unwrap();
+        assert!(r.a_reprendre && r.contact.is_some());
+        r.societe.clone()
+    });
+    let sur = |x: &str| -> &'static str { format!("{x}{id}").leak() };
+    let relation = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, _| a.base.societes[&id].relation.clone().unwrap())
+    };
+    cliquer(h, "j-relations", cx);
+    cliquer(h, sur("rel-tard-"), cx);
+    cliquer(h, sur("rel-mois-"), cx);
+    assert!(relation(cx).pas_avant.is_some());
+    cx.update_window(h, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(
+            w.try_find(sur("rel-tard-")).is_none(),
+            "sortie de la journée"
+        );
+    })
+    .unwrap();
+    app.update(cx, |a, cx| a.ouvrir_relation(&id, cx));
+    cliquer(h, "rel-prop-oui", cx);
+    assert!(relation(cx).pas_avant.is_none());
+    cliquer(h, "rel-r-1", cx);
+    assert_eq!(relation(cx).ressenti, Some(Ressenti::Correcte));
+    cliquer(h, "rel-rappel", cx);
+    cliquer(h, "ra-m-5", cx);
+    cliquer(h, "dlg-ok", cx);
+    assert!(relation(cx).rappels.is_empty(), "il faut un titre");
+    cx.simulate_input(h, "Portes ouvertes");
+    cliquer(h, "dlg-ok", cx);
+    assert_eq!(relation(cx).rappels[0].mois, 5);
+    cliquer(h, "rel-rappel-x-0", cx);
+    assert!(relation(cx).rappels.is_empty());
+
+    let pistes = |cx: &mut TestAppContext| app.read_with(cx, |a, _| a.base.pistes.len());
+    let avant = pistes(cx);
+    cliquer(h, sur("rel-ecrire-"), cx);
+    cliquer(h, "dlg-annuler", cx);
+    assert_eq!(pistes(cx), avant, "rien n'entre sans envoi");
+    app.update(cx, |a, _| {
+        a.base.regles.courriels.insert(
+            String::new(),
+            vec![reelin_core::courriel::Modele {
+                nom: "Reprise".into(),
+                objet: "Des nouvelles".into(),
+                corps: "Bonjour {prénom}".into(),
+            }],
+        );
+    });
+    cliquer(h, sur("rel-ecrire-"), cx);
+    cliquer(h, "cr-m-0", cx);
+    cliquer(h, "dlg-ok", cx);
+    assert_eq!(pistes(cx), avant, "pas encore noté");
+    cliquer(h, "cr-noter", cx);
+    assert_eq!(pistes(cx), avant + 1);
+    app.read_with(cx, |a, cx| {
+        let v = a.relations(cx);
+        let r = v.iter().find(|r| r.societe == id).unwrap();
+        assert_eq!(r.etat, Some(reelin_core::relations::Etat::Chaud));
+        assert!(!r.a_reprendre);
+    });
+}
+
+/// « Racontez vos relations » : copier, coller la réponse, corriger, enregistrer, tout annuler.
+#[gpui_kit::test]
+fn des_relations_se_racontent(cx: &mut TestAppContext) {
+    use reelin_app::app::Dialogue;
+    let (h, app) = ouvrir("prospection", cx);
+    cx.update(|cx| reelin_app::menu::install(cx, app.clone(), h));
+    let avant = app.read_with(cx, |a, _| a.base.societes.len());
+    cliquer(h, "p-relations", cx);
+    cliquer(h, "rl-clients", cx);
+    cliquer(h, "rl-raconter", cx);
+    let poser = |texte: &'static str, reponse: bool, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            let champ = app.read_with(cx, |a, _| match &a.dialogue {
+                Some(Dialogue::Raconter(ui)) if reponse => ui.reponse.clone(),
+                Some(Dialogue::Raconter(ui)) => ui.texte.clone(),
+                _ => panic!("fenêtre fermée"),
+            });
+            champ.update(cx, |s, cx| s.set_value(texte, w, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    poser("Forge Exemple : top, cinq projets", false, cx);
+    cliquer(h, "dlg-ok", cx);
+    let copie = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|c| c.text())
+        .unwrap();
+    assert!(copie.contains("Forge Exemple : top") && copie.contains("N'invente rien"));
+    poser("Je n'ai pas compris", true, cx);
+    cliquer(h, "dlg-ok", cx);
+    poser(
+        r#"{"relations":[{"societe":"Forge Exemple","type":"client","ressenti":"bonne","projets":5,"dernier":null,"connue_de":["moi"],"note":""},{"societe":"Quai Exemple","type":null}]}"#,
+        true,
+        cx,
+    );
+    cliquer(h, "dlg-ok", cx);
+    let dernier = app.read_with(cx, |a, _| match &a.dialogue {
+        Some(Dialogue::Raconter(ui)) => {
+            assert_eq!(ui.lignes.len(), 2);
+            ui.lignes[0].dernier.clone()
+        }
+        _ => panic!("fenêtre fermée"),
+    });
+    cliquer(h, "rc-r-1-2", cx);
+    ecrire_dans(h, &dernier, "l'autre jour", cx);
+    cliquer(h, "dlg-ok", cx);
+    assert!(
+        app.read_with(cx, |a, _| a.dialogue.is_some()),
+        "date illisible"
+    );
+    ecrire_dans(h, &dernier, "2024", cx);
+    cliquer(h, "dlg-ok", cx);
+    app.read_with(cx, |a, cx| {
+        assert!(a.dialogue.is_none());
+        assert_eq!(a.base.societes.len(), avant + 2);
+        let v = a.relations(cx);
+        let r = v.iter().find(|r| r.nom == "Forge Exemple").unwrap();
+        assert!(r.client && r.a_reprendre && r.projets == 5);
+        assert!(
+            v.iter()
+                .any(|r| r.nom == "Quai Exemple" && r.etat.is_none())
+        );
+    });
+    cx.simulate_keystrokes(h, &cmd("z"));
+    cx.run_until_parked();
+    app.read_with(cx, |a, _| {
+        assert_eq!(a.base.societes.len(), avant, "tout d'un coup")
+    });
+}

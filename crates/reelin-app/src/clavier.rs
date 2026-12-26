@@ -83,6 +83,7 @@ impl ReelinApp {
     pub fn echap(&mut self, cx: &mut Context<Self>) -> bool {
         let ferme = if self.calendrier.take().is_some()
             || self.menu_objectif.take().is_some()
+            || self.choix_relations.menu.take().is_some()
             || self.palette.take().is_some()
             || self.pilotage.fermer()
         {

@@ -14,7 +14,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 | Sorte | Type | Espace | Contenu |
 |---|---|---|---|
-| `r.settings` | `reelin_core::Reglages` | Reelin | Premier numéro de dossier, client dormant, exercice, objectifs ; `habillage` d'Alunites (documents sans marque, CGV par défaut) ; `en_service` (quand l'organisation a été mise en service, absent avant) |
+| `r.settings` | `reelin_core::Reglages` | Reelin | Premier numéro de dossier, durées des relations, exercice, objectifs ; `habillage` d'Alunites (documents sans marque, CGV par défaut) ; `en_service` (quand l'organisation a été mise en service, absent avant) |
 | `r.brand` | `reelin_core::Marque` | Reelin | Nom, site, couleur ; `habillage` de ses documents (logo, couleur, mention, pied de page, CGV, polices) |
 | `r.asset` | `reelin_core::Fichier` | Reelin | Fichier de l'habillage, un par emplacement (`logo-<marque>`, `police-<marque>`, `police-titres-<marque>`, `…-alunites`) : nom, type, contenu en base64, taille, police intégrable ou non (4 Mo au plus) |
 | `r.company` | `reelin_core::Societe` | Reelin | Compagne d'un contact société (secteur, client) |
@@ -61,6 +61,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **26/12/2026, relations** : `relation` sur `r.company` (déclarés : `ressenti`, `projets`, `dernier` en `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`, `connue_de`, `note`, `par`, `quand` ; choix : `rappels`, `pas_avant`, `taire`) et `relation_jours` sur `r.settings` (relation chaude, puis à entretenir ; `dormant_jours` dit quand elle est oubliée). Écrits seulement quand ils servent. Le texte raconté n'est jamais gardé.
 - **25/12/2026, e-mails** : `courriel` sur `r.activity` (`sens` : `envoye` ou `recu` ; `message` : identifiant du message, absent s'il est noté à la main) et `courriels` sur `r.rules` (marque, vide pour toutes, puis ses modèles : `nom`, `objet`, `corps`), écrits seulement quand ils servent. Le texte et l'objet n'entrent dans l'échange que si leur auteur les partage.
 - **25/12/2026, ordre du catalogue** : `rang` sur une activité de `r.catalog` (sa place dans son dossier) et dans le fichier JSON du catalogue ; écrit seulement quand l'ordre a été rangé à la main.
 - **25/12/2026, plateforme agréée** : `plateforme` (identifiant de `reelin_core::plateformes`, ou `autre`) et `plateforme_nom` sur `bset` ; `lu_sur` sur un statut noté à la main de `r.transmission` et `r.received`. Écrits seulement quand ils sont remplis.

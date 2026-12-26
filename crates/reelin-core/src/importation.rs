@@ -669,7 +669,7 @@ fn ecart(a: &str, b: &str, max: usize) -> usize {
 }
 
 /// Deux textes qui ne diffèrent que d'une faute de frappe (deux pour les longs).
-fn proches(a: &str, b: &str) -> bool {
+pub(crate) fn proches(a: &str, b: &str) -> bool {
     let max = match a.chars().count().min(b.chars().count()) {
         0..=3 => 0,
         4..=9 => 1,

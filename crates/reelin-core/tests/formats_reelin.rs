@@ -586,6 +586,7 @@ fn rapport() -> String {
             client: true,
             exclue: None,
             cible: None,
+            relation: None,
             origine: None,
             lot: None,
             modifie: 2,
@@ -701,6 +702,7 @@ fn rapport() -> String {
             id: "reglages".into(),
             premier_dossier: 6000,
             dormant_jours: 365,
+            relation_jours: [30, 152],
             entreprise: "Exemple Studio".into(),
             siren: "900990042".into(),
             tva_intra: "FR34900990042".into(),
@@ -829,6 +831,37 @@ fn rapport() -> String {
             id: "s10".into(),
             cible: Some(Cible::AncienClient),
             lot: lot.clone(),
+            ..Default::default()
+        },
+    );
+    // Relations (26/12/2026) : écrites seulement quand elles sont racontées ou réglées.
+    ligne(
+        &mut r,
+        &Societe {
+            id: "s11".into(),
+            relation: Some(reelin_core::relations::Relation {
+                ressenti: Some(reelin_core::relations::Ressenti::Bonne),
+                projets: Some(3),
+                dernier: Some("2025-10".into()),
+                connue_de: vec!["Alex".into()],
+                note: "Fidèle".into(),
+                par: "Alex".into(),
+                quand: 5,
+                rappels: vec![reelin_core::relations::Rappel {
+                    titre: "Portes ouvertes".into(),
+                    mois: 5,
+                    avant: 4,
+                }],
+                pas_avant: Some("2027-01-28".into()),
+                taire: true,
+            }),
+            ..Default::default()
+        },
+    );
+    ligne(
+        &mut r,
+        &Reglages {
+            relation_jours: [61, 122],
             ..Default::default()
         },
     );

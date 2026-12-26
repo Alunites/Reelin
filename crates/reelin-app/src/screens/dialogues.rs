@@ -11,7 +11,7 @@ use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
 pub fn render(
     app: &mut ReelinApp,
     t: &Tokens,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Option<AnyElement> {
     // Les clients proposés, calculés avant de lire la boîte (ils demandent la facturation).
@@ -294,6 +294,9 @@ pub fn render(
         Dialogue::Objectif(ui) => super::objectifs::corps(app, ui, t, cx),
         Dialogue::Suite(ui) => super::suites::suite(app, ui, t, cx),
         Dialogue::Courriel(ui) => super::courriel::corps(app, ui, t, cx),
+        Dialogue::Raconter(ui) => super::raconter::corps(app, ui, t, cx),
+        Dialogue::PlusTard(ui) => super::relations::plus_tard_corps(app, ui, t, cx),
+        Dialogue::Rappel(ui) => super::relations::rappel_corps(app, ui, t, cx),
         Dialogue::Exclure(ui) => super::suites::exclure(app, ui, t, cx),
         Dialogue::Effacer(ids) => super::suites::effacer(app, ids, t, cx),
         Dialogue::Lot(ui) => super::suites::lot(app, ui, t, cx),
@@ -324,7 +327,7 @@ pub fn render(
                     .relative()
                     .left(px(dx))
                     .top(px(dy))
-                    .w(px(largeur))
+                    .w(px(largeur).min(window.viewport_size().width - px(32.)))
                     .flex()
                     .flex_col()
                     .gap(px(14.))
