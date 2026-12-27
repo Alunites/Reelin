@@ -190,12 +190,18 @@ impl Base {
             .any(|m| m.partage && Qui { nom, id }.est(&m.nom, m.membre.as_deref()))
     }
 
-    /// Fixe un objectif à soi (toujours permis) ou à quelqu'un d'autre (droit à part).
-    pub fn fixer_objectif(&mut self, mut o: Objectif, quand: i64) -> Result<String, Refus> {
+    /// Fixe un objectif à soi (toujours permis) ou à quelqu'un d'autre (`donner` : son profil le
+    /// permet).
+    pub fn fixer_objectif(
+        &mut self,
+        mut o: Objectif,
+        donner: bool,
+        quand: i64,
+    ) -> Result<String, Refus> {
         verifier_termes(o.nombre, &o.debut, &o.echeance)?;
         o.par = self.moi.clone();
         o.par_id = self.moi_id.clone();
-        if !o.a_soi() && !self.droits.donner(self.qui()) {
+        if !o.a_soi() && !donner {
             return Err(Refus::Champ(
                 "Donner un objectif à quelqu'un demande un droit (Réglages › Profils et droits)."
                     .into(),
@@ -397,15 +403,11 @@ fn verifier_termes(nombre: u32, debut: &str, echeance: &str) -> Result<(), Refus
 
 // ------------------------------------------------------------------ droits
 
-/// Qui peut faire quoi en prospection (fiche unique `r.rights`, réglée par un administrateur).
+/// L'IA et la prospection à plusieurs ; qui y a droit est dans les profils (fiche unique `r.rights`, réglée par un administrateur).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Droits {
     pub id: String,
-    /// Peuvent donner un objectif à quelqu'un d'autre.
-    pub objectifs: Vec<Personnel>,
-    /// Peuvent lancer une recherche payante.
-    pub recherches: Vec<Personnel>,
     /// Le total de l'équipe, sans détail par personne, est affiché.
     pub total_equipe: bool,
     /// Les IA reliées par clé ; leur clé est à part (`r.key`).
@@ -425,8 +427,6 @@ impl Default for Droits {
     fn default() -> Self {
         Droits {
             id: "prospection".into(),
-            objectifs: vec![],
-            recherches: vec![],
             total_equipe: true,
             ias: vec![],
             priorites: Default::default(),
@@ -467,12 +467,6 @@ impl Personnel {
 }
 
 impl Droits {
-    pub fn donner(&self, q: Qui) -> bool {
-        parmi(&self.objectifs, q)
-    }
-    pub fn chercher(&self, q: Qui) -> bool {
-        parmi(&self.recherches, q)
-    }
     /// Coche ou décoche une personne.
     pub fn basculer(liste: &mut Vec<Personnel>, p: &Personnel) {
         let avant = liste.len();
@@ -811,19 +805,16 @@ mod tests {
     #[test]
     fn donner_demande_un_droit_se_fixer_non() {
         let mut b = base("Nora");
-        assert!(b.fixer_objectif(objectif("Hugo"), 1).is_err());
-        assert!(b.fixer_objectif(objectif("Nora"), 1).is_ok());
-        b.droits.objectifs.push(Personnel {
-            nom: "Nora".into(),
-            id: None,
-        });
-        assert!(b.fixer_objectif(objectif("Hugo"), 2).is_ok());
+        assert!(b.fixer_objectif(objectif("Hugo"), false, 1).is_err());
+        assert!(b.fixer_objectif(objectif("Nora"), false, 1).is_ok());
+        assert!(b.fixer_objectif(objectif("Hugo"), true, 2).is_ok());
         assert!(
             b.fixer_objectif(
                 Objectif {
                     nombre: 0,
                     ..objectif("Nora")
                 },
+                false,
                 3
             )
             .is_err()
@@ -834,12 +825,8 @@ mod tests {
     #[test]
     fn qui_voit_un_objectif() {
         let mut b = base("Nora");
-        b.droits.objectifs.push(Personnel {
-            nom: "Nora".into(),
-            id: None,
-        });
-        let prive = b.fixer_objectif(objectif("Nora"), 1).unwrap();
-        let donne = b.fixer_objectif(objectif("Hugo"), 2).unwrap();
+        let prive = b.fixer_objectif(objectif("Nora"), false, 1).unwrap();
+        let donne = b.fixer_objectif(objectif("Hugo"), true, 2).unwrap();
         let vus = |b: &mut Base, qui: &str| {
             b.moi = qui.into();
             let mut v: Vec<String> = b
@@ -864,11 +851,7 @@ mod tests {
     #[test]
     fn proposer_un_autre_nombre() {
         let mut b = base("Nora");
-        b.droits.objectifs.push(Personnel {
-            nom: "Nora".into(),
-            id: None,
-        });
-        let id = b.fixer_objectif(objectif("Hugo"), 1).unwrap();
+        let id = b.fixer_objectif(objectif("Hugo"), true, 1).unwrap();
         b.moi = "Hugo".into();
         b.changer_objectif(&id, 15, "2027-01-08", "Semaine de tournage", 2)
             .unwrap();
@@ -891,6 +874,7 @@ mod tests {
                     secteur: "Food bio".into(),
                     ..objectif("Nora")
                 },
+                false,
                 1,
             )
             .unwrap();

@@ -289,16 +289,18 @@ impl Base {
             .sum()
     }
 
-    /// Si cette demande tient dans les plafonds, et si la personne a le droit de la lancer.
+    /// Si cette demande tient dans les plafonds, et si la personne a le droit de la lancer
+    /// (`droit` : son profil le permet).
     pub fn peut_depenser(
         &self,
+        droit: bool,
         ia: &Branchement,
         estime: u64,
         aujourdhui: &str,
     ) -> Result<(), Refus> {
-        if !self.droits.chercher(self.qui()) {
+        if !droit {
             return Err(Refus::Champ(
-                "Lancer une recherche demande un droit (Réglages › Profils et droits).".into(),
+                "Utiliser l'IA demande un droit (Réglages › Profils et droits).".into(),
             ));
         }
         if self.depense_du_mois(&ia.id, aujourdhui) + estime > u64::from(ia.plafond) * 10_000 {
@@ -1312,7 +1314,6 @@ pub struct Ajout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prospection::Personnel;
 
     const JOUR: &str = "2026-12-23";
     /// Le 23/12/2026 à midi.
@@ -1331,10 +1332,6 @@ mod tests {
             },
             1,
         );
-        b.droits.recherches.push(Personnel {
-            nom: "Nora".into(),
-            id: None,
-        });
         let ia = b
             .relier_ia(
                 true,
@@ -1404,14 +1401,17 @@ mod tests {
         assert_eq!(dollars(estime), "0,37 $");
         assert_eq!(dollars(1_700_000), "1,70 $");
         let br = b.droits.ias[0].clone();
-        b.peut_depenser(&br, estime, JOUR).unwrap();
+        b.peut_depenser(true, &br, estime, JOUR).unwrap();
         b.noter_depense(&br, r.estimation, MIDI);
         b.noter_depense(&br, r.estimation, MIDI);
-        assert!(b.peut_depenser(&br, estime, JOUR).is_err(), "1 $ par mois");
+        assert!(
+            b.peut_depenser(true, &br, estime, JOUR).is_err(),
+            "1 $ par mois"
+        );
         assert_eq!(b.depense_du_mois(&ia, "2027-01-02"), 0);
         b.moi = "Hugo".into();
         assert_eq!(b.ma_depense(JOUR), 0);
-        assert!(b.peut_depenser(&br, 0, JOUR).is_err(), "sans droit");
+        assert!(b.peut_depenser(false, &br, 0, JOUR).is_err(), "sans droit");
     }
 
     #[test]

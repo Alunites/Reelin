@@ -48,6 +48,8 @@ pub enum Demande {
     /// La fenêtre de création d'un dossier (client d'abord).
     NouveauDossier,
     Habillage,
+    /// Réglages › Profils et droits.
+    Profils,
     /// Réglages › Connexions, sur la boîte partagée ou la facturation électronique.
     BoitePartagee,
     Plateforme,
@@ -201,7 +203,7 @@ pub fn prochains_numeros(app: &mut SocleApp, premier: u32) -> Vec<(&'static str,
     let mut v = vec![("Dossiers", dossier.to_string())];
     let Some(s) = app.session() else { return v };
     let (st, jour) = (crate::billing::settings(s), crate::screens::commun::today());
-    let factures = crate::billing::invoices(s);
+    let factures = crate::billing::toutes_factures(s);
     for (nom, piece) in [
         ("Devis", Piece::Devis),
         ("Factures", Piece::Facture),
@@ -213,11 +215,11 @@ pub fn prochains_numeros(app: &mut SocleApp, premier: u32) -> Vec<(&'static str,
             p => p.motif(&st),
         };
         let pris: Vec<&str> = match piece {
-            Piece::Devis => crate::billing::quotes(s)
+            Piece::Devis => crate::billing::tous_devis(s)
                 .iter()
                 .map(|q| q.number.as_str())
                 .collect(),
-            Piece::Commande => crate::billing::commandes(s)
+            Piece::Commande => crate::billing::toutes_commandes(s)
                 .iter()
                 .map(|c| c.numero.as_str())
                 .collect(),
@@ -285,7 +287,7 @@ impl SocleApp {
     /// table de projets encore vide (organisation neuve).
     pub fn reelin_table_id(&mut self) -> Option<PageId> {
         let s = self.session()?;
-        crate::billing::projects(s)
+        crate::billing::projects_et_doublons(s)
             .iter()
             .find_map(|p| s.pages.nodes.get(&p.page)?.meta.parent)
             .or_else(|| {

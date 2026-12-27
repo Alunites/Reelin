@@ -11,6 +11,7 @@ use anthropic::types::beta::messages::{
 use anthropic::{ApiErrorKind, CallError, Client};
 use gpui_kit::Context;
 use reelin_core::Refus;
+use reelin_core::droits::Droit;
 use reelin_core::ia::{Branchement, Conso, Demande, Requete, cout, dollars};
 
 /// La réponse, et ce qui a été consommé même quand elle est inutilisable.
@@ -228,18 +229,7 @@ impl ReelinApp {
         let r = self
             .base
             .relier_ia(admin, b, reelin_core::simulation::MODELE, maintenant())
-            .and_then(|_| {
-                let moi = self.moi();
-                self.base.regler_droits(
-                    admin,
-                    |d| {
-                        if !d.recherches.contains(&moi) {
-                            d.recherches.push(moi);
-                        }
-                    },
-                    maintenant(),
-                )
-            });
+            .map(|_| ());
         if r.is_ok() {
             self.toast = Some("IA simulée : les réponses sont fictives et gratuites".into());
         }
@@ -264,9 +254,10 @@ impl ReelinApp {
         };
         let estime = cout(&ia.modele, r.estimation);
         let deja: u64 = self.ia.en_cours.iter().map(|(_, c)| c).sum();
+        let droit = self.droit(Droit::Ia, cx);
         match self
             .base
-            .peut_depenser(&ia, estime + deja, &self.aujourdhui)
+            .peut_depenser(droit, &ia, estime + deja, &self.aujourdhui)
         {
             Ok(()) => self.envoyer(ia, r, suite, rang, cx),
             Err(e) => self.echec(e.to_string(), r, suite, rang),

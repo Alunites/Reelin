@@ -98,7 +98,8 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
     let c = calculer(s, &app.base, jour, &ui.filtre);
     let ex = c.exercice?;
     let r = &app.base.reglages;
-    let tout = ui.filtre == Filtre::default();
+    let limite = b::limite(s);
+    let tout = ui.filtre == Filtre::default() && !limite;
     // Les objectifs valent pour toute l'organisation : sans filtre seulement.
     let objectif = |q: usize| tout.then(|| r.objectifs.get(&ex.cle(q)).copied()).flatten();
     let objectif_marge = |q: usize| {
@@ -190,6 +191,7 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
             valeur: ecart.map_or("—".into(), signe),
             sous: match (ecart, tout) {
                 (Some(_), _) => "à date, facturé et en cours".into(),
+                (None, false) if limite => "Pour toute l'entreprise seulement".into(),
                 (None, false) => "Sans filtre seulement".into(),
                 _ => "Pas d'objectif fixé".into(),
             },
@@ -442,7 +444,9 @@ pub fn render(
     };
     let droit = app.droit(reelin_core::droits::Droit::Objectifs, cx);
     let voit = app.droit(reelin_core::droits::Droit::VoirFactures, cx);
-    if !voit && app.pilotage.vue == Vue::Tresorerie {
+    // Un périmètre ne montre ni la trésorerie, ni les objectifs, ni la prospection de l'entreprise.
+    let limite = app.session(cx).is_some_and(b::limite);
+    if (!voit || limite) && app.pilotage.vue == Vue::Tresorerie {
         app.pilotage.vue = Vue::Ensemble;
     }
     let side = colonne(app, &c, voit, t, cx);
@@ -476,8 +480,11 @@ pub fn render(
     if app.pilotage.vue == Vue::Ensemble {
         corps = corps
             .child(graphique(app, &c, &page, t, cx))
-            .child(objectifs(app, &page, droit, t, cx));
-        if app.ouvert(Onglet::Prospection, cx) && app.pilotage.filtre == Filtre::default() {
+            .when(!limite, |d| d.child(objectifs(app, &page, droit, t, cx)));
+        if !limite
+            && app.ouvert(Onglet::Prospection, cx)
+            && app.pilotage.filtre == Filtre::default()
+        {
             let de = ex.jour_du_mois(per.0 as u32);
             let a = ex.jour_du_mois(per.1 as u32) - 1;
             let devis = app.session(cx).map(b::quotes).unwrap_or_default();
@@ -536,22 +543,24 @@ fn colonne(
         };
         side = side
             .child(kit::side_title(t, "Trésorerie"))
-            .child(clic(
-                kit::side_item(
-                    "pl-tresorerie",
-                    t,
-                    "Prévision",
-                    None,
-                    None,
-                    !app.exports.ouvert && app.pilotage.vue == Vue::Tresorerie,
-                ),
-                cx,
-                |this, _, _| {
-                    this.exports.ouvert = false;
-                    this.pilotage.fermer();
-                    this.pilotage.vue = Vue::Tresorerie;
-                },
-            ))
+            .when(!app.session(cx).is_some_and(b::limite), |d| {
+                d.child(clic(
+                    kit::side_item(
+                        "pl-tresorerie",
+                        t,
+                        "Prévision",
+                        None,
+                        None,
+                        !app.exports.ouvert && app.pilotage.vue == Vue::Tresorerie,
+                    ),
+                    cx,
+                    |this, _, _| {
+                        this.exports.ouvert = false;
+                        this.pilotage.fermer();
+                        this.pilotage.vue = Vue::Tresorerie;
+                    },
+                ))
+            })
             .child(clic(
                 kit::side_item(
                     "pl-encaisser",

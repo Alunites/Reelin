@@ -2,6 +2,7 @@
 //! l'essai d'un profil par un administrateur.
 
 use crate::app::{Onglet, ReelinApp, maintenant};
+use cleis_core::PageId;
 use gpui_kit::Context;
 use reelin_core::droits::{Droit, Profils};
 use reelin_socle::billing as b;
@@ -11,18 +12,61 @@ impl ReelinApp {
         self.session(cx).is_some_and(|s| b::peut(s, d))
     }
 
+    /// Ce que la personne voit, quand ce n'est pas toute l'entreprise. Le dossier dont elle est
+    /// responsable en fait toujours partie.
+    fn perimetre(&self, cx: &gpui_kit::App) -> Option<std::collections::BTreeSet<PageId>> {
+        if self.essai_profil.is_some() || self.vrai_admin(cx) {
+            return None;
+        }
+        self.base.profils.perimetre(self.base.qui())?;
+        let s = self.session(cx)?;
+        let moi = b::me(s);
+        Some(
+            b::projects_et_doublons(s)
+                .iter()
+                .filter(|p| {
+                    self.base.dossier_permis(&p.page.to_string())
+                        || moi.is_some() && b::lead_of(s, p) == moi
+                })
+                .map(|p| p.page)
+                .collect(),
+        )
+    }
+
+    /// Un dossier que la personne peut voir.
+    pub fn dossier_vu(&self, page: &str, cx: &gpui_kit::App) -> bool {
+        self.session(cx).is_some_and(|s| {
+            b::permis_ici(
+                s,
+                crate::clients::page(page).map(reelin_socle::billing::VersReelin::r),
+            )
+        })
+    }
+
+    /// Un dossier de cette marque (`None` : sans marque) sortirait de ce que la personne voit.
+    pub fn marque_hors_perimetre(&self, marque: Option<&String>, cx: &gpui_kit::App) -> bool {
+        self.session(cx).is_some_and(b::limite)
+            && !self
+                .base
+                .profils
+                .perimetre(self.base.qui())
+                .is_some_and(|p| marque.is_some_and(|m| p.marques.contains(m)))
+    }
+
     /// Les droits du profil essayé, sinon les siens ; et la signature de ses e-mails.
     pub(crate) fn droits_pour_socle(&mut self, cx: &mut Context<Self>) {
         let droits = match self.profil_essaye() {
             Some(p) => p.droits.clone(),
             None => self.base.mes_droits(self.vrai_admin(cx)),
         };
+        let perimetre = self.perimetre(cx);
         let signature = self.base.mes_choix().signature;
         let en_test = self.en_test(cx);
         let Some(c) = &self.cleis else { return };
         // Écrire à chaque dessin ferait dessiner sans fin.
         let pareil = self.session(cx).is_none_or(|s| {
             s.billing.ui.droits.as_ref() == Some(&droits)
+                && s.billing.ui.perimetre == perimetre
                 && s.billing.ui.signature == signature
                 && s.billing.ui.en_test == en_test
         });
@@ -30,6 +74,8 @@ impl ReelinApp {
             c.update(cx, |a, _| {
                 if let Some(s) = a.session() {
                     s.billing.ui.droits = Some(droits);
+                    s.billing.ui.perimetre = perimetre;
+                    s.billing.memo = Default::default();
                     s.billing.ui.signature = signature;
                     s.billing.ui.en_test = en_test;
                 }

@@ -8,6 +8,7 @@ use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Div, SharedString, Window, div, px};
 use reelin_core::Statut;
+use reelin_core::droits::Droit;
 use reelin_core::rules::date_courte;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM, W_STRONG};
@@ -463,7 +464,7 @@ fn ecrire_ia(
     cx: &mut Context<ReelinApp>,
 ) -> Option<Div> {
     use reelin_core::ia::Tache;
-    if !app.base.droits.chercher(app.base.qui()) {
+    if !app.droit(Droit::Ia, cx) {
         return None;
     }
     // Nos échanges ne partent que si la même IA a aussi le droit de les lire.

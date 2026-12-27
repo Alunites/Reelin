@@ -180,6 +180,8 @@ pub struct OrgUi {
     pub delete_space: Option<SpaceId>,
     /// Spaces: the space unfolded, its members' rights shown (mockup 46f).
     pub space_open: Option<SpaceId>,
+    /// Accès au serveur : les droits réservés aux administrateurs sont montrés.
+    pub acces_admin: bool,
     /// Server hosted on this computer: running, and the addresses members can reach.
     /// Security policy › Accessing › Password › Set (mockup 42f): typed twice.
     pub access_pw: Option<AccessPwForm>,
@@ -953,7 +955,9 @@ pub fn members(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     }
     page = page.child(section(t).p_0().overflow_hidden().child(table));
 
-    // Roles matrix.
+    // Ce que le serveur permet à chaque rôle. Les deux droits sur les mots de passe ne servent
+    // qu'à Cleis : ils y restent réglés, et ne sont pas montrés ici.
+    let deplie = o.ui.acces_admin;
     let mut matrix = div().flex().flex_col().child(
         div()
             .flex()
@@ -977,7 +981,11 @@ pub fn members(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                     .child(crate::i18n::tr_owned(r.label()))
             })),
     );
-    for p in Perm::ALL {
+    let reservee = |p: &Perm| *p == Perm::Admins || cleis_core::org::DELEGABLE.contains(p);
+    let montres = Perm::ALL
+        .into_iter()
+        .filter(|p| !matches!(p, Perm::See | Perm::Fill) && (deplie || !reservee(p)));
+    for p in montres {
         let mut line = div()
             .flex()
             .h(px(34.))
@@ -1045,12 +1053,52 @@ pub fn members(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
     };
     page.child(
         section(t)
-            .child(titled(
-                t,
-                tr("Roles"),
-                Some(tr("What each role can do in the spaces it can access.")),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(section_title(t, "Accès au serveur"))
+                            .child(
+                                div()
+                                    .text_size(TEXT_SM)
+                                    .text_color(t.text_muted)
+                                    .child("Commun avec Cleis, dans les espaces donnés à chacun."),
+                            ),
+                    )
+                    .child(
+                        button("acces-profils", t, BtnKind::Default, true)
+                            .child("Profils et droits")
+                            .tooltip(tip("Ce que chacun peut faire dans Reelin"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.demander(crate::reelin::Demande::Profils, cx)
+                            }))
+                            .test_support(),
+                    ),
+            )
             .child(matrix)
+            .child(
+                div().child(
+                    button("acces-admin", t, BtnKind::Ghost, true)
+                        .child(icon(
+                            if deplie { "chevron" } else { "chevronR" },
+                            14.,
+                            t.text_muted,
+                        ))
+                        .child("Réservé aux administrateurs")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(o) = org_mut(this) {
+                                o.ui.acces_admin = !o.ui.acces_admin;
+                            }
+                            cx.notify();
+                        }))
+                        .test_support(),
+                ),
+            )
             .when(i_admins, |d| {
                 d.child(
                     div().child(
@@ -3187,7 +3235,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Div
             hint(
                 "hint-new-role",
                 t,
-                "Starts with Copy, fill; tick the rest in the table.",
+                "Commence en lecture seule ; cochez le reste dans le tableau.",
             ),
         )
         .child(field(t, tr("Name"), Input::new(&f.name).id("role-name")))
@@ -4154,12 +4202,6 @@ fn space_members(
                         .id("h-edit")
                         .child(tr("Edit"))
                         .tooltip(tip(tr("Add, change, move to the trash"))),
-                )
-                .child(
-                    col(128.)
-                        .id("h-show")
-                        .child(tr("Show passwords"))
-                        .tooltip(tip(tr("Without: copy and fill only"))),
                 ),
         );
     for m in st.members.iter().filter(|m| !m.revoked) {
@@ -4236,7 +4278,7 @@ fn space_members(
             }),
             cx,
         );
-        // Edit and Show passwords: within the role, with access.
+        // Edit: within the role, with access.
         let right = |key: &str,
                      w: f32,
                      p: Perm,
@@ -4283,14 +4325,6 @@ fn space_members(
             |l| l.no_edit = !l.no_edit,
             cx,
         );
-        let show = right(
-            "show",
-            128.,
-            Perm::See,
-            !limit.no_show,
-            |l| l.no_show = !l.no_show,
-            cx,
-        );
         panel = panel.child(
             grid(div())
                 .h(px(40.))
@@ -4330,8 +4364,7 @@ fn space_members(
                         }),
                 )
                 .child(access)
-                .child(edit)
-                .child(show),
+                .child(edit),
         );
     }
     panel.test_support()

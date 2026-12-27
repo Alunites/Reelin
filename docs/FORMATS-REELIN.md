@@ -24,8 +24,8 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.mapping` | `reelin_core::importation::Correspondances` | Reelin | Une seule fiche (`import`) : colonnes, statuts, marques et personnes appris aux imports précédents |
 | `r.goal` | `reelin_core::prospection::Objectif` | Reelin | Objectif de prospection : pour qui, par qui, nombre, critères, dates, proposition en attente, anciens termes. L'app ne le montre qu'aux deux personnes (ou à l'équipe si elles partagent) ; comme toute fiche, il est chiffré pour l'organisation entière |
 | `r.member` | `reelin_core::prospection::Membre` | Reelin | Choix d'une personne : avancement partagé, compte LinkedIn Premium |
-| `r.profiles` | `reelin_core::droits::Profils` | Reelin | Une seule fiche : les profils, leurs droits, qui a lequel, et celui de qui n'est pas nommé |
-| `r.rights` | `reelin_core::prospection::Droits` | Reelin | Une seule fiche : qui donne des objectifs, qui utilise l'IA, IA reliées et leurs plafonds, ordre par tâche, application d'IA de chacun |
+| `r.profiles` | `reelin_core::droits::Profils` | Reelin | Une seule fiche : les profils, leurs droits, qui a lequel, celui de qui n'est pas nommé, et ce que voit qui ne voit pas toute l'entreprise |
+| `r.rights` | `reelin_core::prospection::Droits` | Reelin | Une seule fiche : IA reliées et leurs plafonds, ordre par tâche, application d'IA de chacun |
 | `r.rules` | `reelin_core::prospection::Regles` | Reelin | Une seule fiche : consignes communes et par marque, règles vérifiées, versions précédentes |
 | `r.key` | `reelin_core::ia::Cle` | Reelin | Clé d'une IA reliée ; jamais affichée, jamais dans une archive |
 | `r.usage` | `reelin_core::ia::Depense` | Reelin | Une demande faite à une IA : qui, quand, modèle, coût en millionièmes de dollar |
@@ -61,6 +61,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **27/12/2026, profils et périmètres** : droits `paiements`, `ia` et `donner_objectifs` ; `perimetres` sur `r.profiles` (`personne`, `marques`, `dossiers`), écrit seulement pour qui ne voit pas toute l'entreprise ; deux listes vides : aucun dossier. `objectifs` et `recherches` ne sont plus lus sur `r.rights` : ce sont des droits de profil.
 - **26/12/2026, relations** : `relation` sur `r.company` (déclarés : `ressenti`, `projets`, `dernier` en `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`, `connue_de`, `note`, `par`, `quand` ; choix : `rappels`, `pas_avant`, `taire`) et `relation_jours` sur `r.settings` (relation chaude, puis à entretenir ; `dormant_jours` dit quand elle est oubliée). Écrits seulement quand ils servent. Le texte raconté n'est jamais gardé.
 - **25/12/2026, e-mails** : `courriel` sur `r.activity` (`sens` : `envoye` ou `recu` ; `message` : identifiant du message, absent s'il est noté à la main) et `courriels` sur `r.rules` (marque, vide pour toutes, puis ses modèles : `nom`, `objet`, `corps`), écrits seulement quand ils servent. Le texte et l'objet n'entrent dans l'échange que si leur auteur les partage.
 - **25/12/2026, ordre du catalogue** : `rang` sur une activité de `r.catalog` (sa place dans son dossier) et dans le fichier JSON du catalogue ; écrit seulement quand l'ordre a été rangé à la main.

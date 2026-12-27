@@ -292,8 +292,13 @@ pub fn modeles(s: &Session) -> Vec<&ModeleDevis> {
     v.sort_by_cached_key(|m| (cleis_core::text::fold(&m.nom), m.cree));
     v
 }
-pub fn commandes(s: &Session) -> Vec<&Commande> {
+pub fn toutes_commandes(s: &Session) -> Vec<&Commande> {
     in_space(s, space(s)).collect()
+}
+pub fn commandes(s: &Session) -> Vec<&Commande> {
+    let mut v = toutes_commandes(s);
+    v.retain(|c| permis_ici(s, c.projet));
+    v
 }
 
 /// Lit une sorte fiche par fiche : une fiche illisible n'en cache aucune autre.
@@ -564,11 +569,34 @@ pub fn exiger(s: &Session, un_de: &[Droit]) -> Result<(), String> {
 /// Les fiches écrites sans geste de la personne (émissions, transmissions) n'en demandent pas.
 fn permis(s: &Session, sorte: &str, fiche: &serde_json::Value) -> Result<(), String> {
     use Droit::*;
+    // Une pièce s'écrit dans le périmètre de la personne ; ses frais, partout.
+    let dossier = match sorte {
+        "bquote" | "binvoice" => Some("project"),
+        "bpurchase" if fiche["frais"].is_null() => Some("project"),
+        "r.order" => Some("projet"),
+        _ => None,
+    };
+    if let Some(champ) = dossier
+        && limite(s)
+        && !permis_ici(
+            s,
+            serde_json::from_value(fiche[champ].clone()).unwrap_or_default(),
+        )
+    {
+        return Err("Ce dossier n'est pas dans votre périmètre".into());
+    }
     match sorte {
         "bquote" | "r.terms" => exiger(s, &[Devis]),
         // Un brouillon se prépare ; l'émettre est un autre droit.
         "binvoice" => match serde_json::from_value::<Invoice>(fiche.clone()) {
             Ok(f) if !f.issued() => exiger(s, &[Facturer, Devis]),
+            // Un paiement noté ou retiré, sur une facture déjà émise.
+            Ok(f)
+                if (s.billing.invoices.iter())
+                    .any(|i| i.id == f.id && i.issued() && i.payments != f.payments) =>
+            {
+                exiger(s, &[Paiements])
+            }
             _ => exiger(s, &[Facturer]),
         },
         // Chacun saisit ses propres frais ; un autre les valide.
@@ -665,31 +693,66 @@ pub fn shared(s: &Session) -> Option<Shared> {
     in_space::<Shared>(s, space(s)).next().cloned()
 }
 
-pub fn quotes(s: &Session) -> Vec<&Quote> {
+/// Si les pièces de ce dossier sont dans le périmètre de la personne ; une pièce sans dossier n'est
+/// dans celui de personne.
+pub fn permis_ici(s: &Session, dossier: Option<reelin_core::ids::PageId>) -> bool {
+    (s.billing.ui.perimetre.as_ref()).is_none_or(|v| dossier.c().is_some_and(|d| v.contains(&d)))
+}
+
+/// La personne ne voit pas toute l'entreprise.
+pub fn limite(s: &Session) -> bool {
+    s.billing.ui.perimetre.is_some()
+}
+
+// Toutes les pièces, hors périmètre compris : pour numéroter, et pour ne rien compter en double.
+pub fn tous_devis(s: &Session) -> Vec<&Quote> {
     in_space::<Quote>(s, space(s)).collect()
 }
-pub fn invoices(s: &Session) -> Vec<&Invoice> {
+pub fn toutes_factures(s: &Session) -> Vec<&Invoice> {
     in_space::<Invoice>(s, space(s)).collect()
+}
+pub fn tous_achats(s: &Session) -> Vec<&Purchase> {
+    in_space::<Purchase>(s, space(s)).collect()
+}
+
+// Celles que la personne voit.
+pub fn quotes(s: &Session) -> Vec<&Quote> {
+    let mut v = tous_devis(s);
+    v.retain(|q| permis_ici(s, q.project));
+    v
+}
+pub fn invoices(s: &Session) -> Vec<&Invoice> {
+    let mut v = toutes_factures(s);
+    v.retain(|i| permis_ici(s, i.project));
+    v
 }
 /// Ce que les avoirs changent aux factures (reste à payer, retards).
 pub fn avoirs(s: &Session) -> Avoirs {
     Avoirs::de(invoices(s))
 }
+/// Avec ses propres frais, même sans dossier.
 pub fn purchases(s: &Session) -> Vec<&Purchase> {
-    in_space::<Purchase>(s, space(s)).collect()
+    let mut v = tous_achats(s);
+    v.retain(|p| permis_ici(s, p.project) || a_mes_frais(s, p));
+    v
+}
+fn a_mes_frais(s: &Session, p: &Purchase) -> bool {
+    p.frais
+        .as_ref()
+        .is_some_and(|f| f.paye_par.is_some() && f.paye_par == me(s).r())
 }
 pub fn project_bill(s: &Session, page: PageId) -> Option<&ProjectBill> {
     in_space::<ProjectBill>(s, space(s)).find(|p| p.page == page.r())
 }
 
 pub fn quote(s: &Session, id: DocId) -> Option<&Quote> {
-    in_space::<Quote>(s, space(s)).find(|q| q.id == id)
+    quotes(s).into_iter().find(|q| q.id == id)
 }
 pub fn invoice(s: &Session, id: DocId) -> Option<&Invoice> {
-    in_space::<Invoice>(s, space(s)).find(|q| q.id == id)
+    invoices(s).into_iter().find(|q| q.id == id)
 }
 pub fn purchase(s: &Session, id: DocId) -> Option<&Purchase> {
-    in_space::<Purchase>(s, space(s)).find(|q| q.id == id)
+    purchases(s).into_iter().find(|q| q.id == id)
 }
 
 // ------------------------------------------------------------------ projects
@@ -715,7 +778,7 @@ pub fn fusions(s: &Session) -> std::collections::BTreeMap<PageId, PageId> {
         .filter_map(|p| Some((p.page.c(), p.fusion.c()?)))
         .filter(|(p, _)| {
             temps_de(s, *p).is_empty()
-                && !(invoices(s).iter()).any(|i| i.issued() && i.project == Some(p.r()))
+                && !(toutes_factures(s).iter()).any(|i| i.issued() && i.project == Some(p.r()))
         })
         .collect();
     reelin_core::fusions::finales(&vers)
@@ -762,7 +825,7 @@ pub fn fusionnes(s: &Session, page: PageId) -> Vec<PageId> {
 pub fn projects(s: &Session) -> Vec<Project> {
     let retires = fusions(s);
     let mut v = projects_et_doublons(s);
-    v.retain(|p| !retires.contains_key(&p.page));
+    v.retain(|p| !retires.contains_key(&p.page) && permis_ici(s, Some(p.page.r())));
     v
 }
 
@@ -1799,7 +1862,7 @@ pub fn year_of(day: i64) -> i32 {
 /// The next number of a kind of document this year (no gaps: issued ones are kept).
 pub fn next_quote_number(s: &Session, day: i64) -> String {
     let st = settings(s);
-    let qs = quotes(s);
+    let qs = tous_devis(s);
     next_number(
         &st.quote_pattern,
         year_of(day),
@@ -1809,7 +1872,7 @@ pub fn next_quote_number(s: &Session, day: i64) -> String {
 
 pub fn next_invoice_number(s: &Session, day: i64, credit: bool) -> String {
     let st = settings(s);
-    let inv = invoices(s);
+    let inv = toutes_factures(s);
     let pattern = if credit {
         &st.credit_pattern
     } else {
@@ -1827,7 +1890,7 @@ pub fn in_sequence(s: &Session, inv: &Invoice) -> bool {
     if !inv.issued() {
         return true;
     }
-    let mut same: Vec<&Invoice> = invoices(s)
+    let mut same: Vec<&Invoice> = toutes_factures(s)
         .into_iter()
         .filter(|i| i.issued() && i.is_credit() == inv.is_credit())
         .collect();

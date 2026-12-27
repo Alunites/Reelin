@@ -293,7 +293,7 @@ pub struct ReelinApp {
     pub base: Base,
     /// Le profil qu'un administrateur essaie, et celui ouvert dans les Réglages.
     pub essai_profil: Option<String>,
-    pub profil_ui: Option<crate::screens::profils::ProfilUi>,
+    pub profils_ui: crate::screens::profils::ProfilsUi,
     /// La page Sauvegarde ouverte : mots de passe tapés, archive lue.
     pub sauvegarde_ui: Option<crate::screens::sauvegarde::SauvegardeUi>,
     /// Démonstration : coffre neuf et jetable.
@@ -563,7 +563,7 @@ impl ReelinApp {
             habillage_ui: None,
             habillage_cache: Default::default(),
             essai_profil: None,
-            profil_ui: None,
+            profils_ui: Default::default(),
             sauvegarde_ui: None,
             _subs: subs,
         };
@@ -1444,6 +1444,11 @@ impl ReelinApp {
         if d.marque == id {
             return;
         }
+        if self.marque_hors_perimetre(id.as_ref(), cx) {
+            self.toast = Some("Cette marque n'est pas dans votre périmètre.".into());
+            cx.notify();
+            return;
+        }
         d.marque = id;
         let r = self.base.modifier_dossier(d, maintenant());
         self.apres(r, cx);
@@ -1487,6 +1492,9 @@ impl ReelinApp {
         };
         if titre.is_empty() {
             return erreur(self, "Le dossier n'a pas de nom.");
+        }
+        if self.marque_hors_perimetre(marque.as_ref(), cx) {
+            return erreur(self, "Choisissez une marque de votre périmètre.");
         }
         let Some(cleis) = self.cleis.clone() else {
             return erreur(self, "La facturation n'est pas ouverte.");

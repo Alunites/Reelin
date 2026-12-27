@@ -34,12 +34,17 @@ pub fn qui(s: &Session) -> String {
 
 /// L'activité est-elle employée par une pièce ?
 pub fn utilisee(s: &Session, id: &str) -> bool {
-    reelin_core::catalogue::utilisee(id, b::quotes(s), b::invoices(s), b::purchases(s))
+    reelin_core::catalogue::utilisee(
+        id,
+        b::tous_devis(s),
+        b::toutes_factures(s),
+        b::tous_achats(s),
+    )
 }
 
 /// Les devis encore ouverts qui contiennent l'activité.
 pub fn devis_en_cours(s: &Session, id: &str) -> usize {
-    reelin_core::catalogue::devis_en_cours(id, b::quotes(s))
+    reelin_core::catalogue::devis_en_cours(id, b::tous_devis(s))
 }
 
 /// Un prix changé dans le catalogue : l'activité et son historique, en un seul Ctrl+Z.

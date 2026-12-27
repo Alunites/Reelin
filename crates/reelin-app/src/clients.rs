@@ -132,6 +132,9 @@ impl ReelinApp {
             Demande::Habillage => {
                 self.ouvrir_page_reglages(crate::screens::reglages::HABILLAGE, window, cx)
             }
+            Demande::Profils => {
+                self.ouvrir_page_reglages(crate::screens::reglages::DROITS, window, cx)
+            }
             Demande::BoitePartagee => self.ouvrir_connexion(Service::Boite, window, cx),
             Demande::Plateforme => self.ouvrir_connexion(Service::Factures, window, cx),
             Demande::Marque(page, nom) => {

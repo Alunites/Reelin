@@ -423,7 +423,7 @@ impl SocleApp {
             reelin_core::numerotation::Piece::Devis,
             &st.quote_pattern,
             today,
-            b::quotes(s).iter().map(|q| q.number.as_str()),
+            b::tous_devis(s).iter().map(|q| q.number.as_str()),
         );
         let local = b::next_quote_number(s, today);
         self.reelin_tirer_numero(
@@ -699,7 +699,7 @@ impl SocleApp {
                 &st,
                 today,
                 cleis_core::now(),
-                b::invoices(s),
+                b::toutes_factures(s),
                 deja.as_ref(),
             )
             .map_err(|r| r.to_string())?;
@@ -4935,7 +4935,7 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                     }))
                     .test_support(),
             )
-            .when(avoirs.reste(i) > 0, |d| {
+            .when(avoirs.reste(i) > 0 && b::peut(s, Droit::Paiements), |d| {
                 d.child(
                     button("binv-pay", t, BtnKind::Default, true)
                         .child(icon("euro", 12., t.text_muted))

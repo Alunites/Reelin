@@ -1721,7 +1721,7 @@ fn le_pilotage_se_regle_et_ouvre_ses_dossiers(cx: &mut TestAppContext) {
     assert!(session(&app, cx, |s| s.billing.ui.choisis.is_none()));
 }
 
-/// Les profils mis en service, puis Reelin vu comme un stagiaire : les onglets, les écritures.
+/// Les profils mis en service, puis Reelin vu par qui n'a pas de profil : les onglets, les écritures.
 #[gpui_kit::test]
 fn un_profil_ferme_ce_qu_il_ne_donne_pas(cx: &mut TestAppContext) {
     use reelin_app::app::Onglet;
@@ -1736,18 +1736,18 @@ fn un_profil_ferme_ce_qu_il_ne_donne_pas(cx: &mut TestAppContext) {
     })
     .unwrap();
     cliquer(h, "pr-service", cx);
-    cliquer(h, "pr-membre-Devis", cx);
+    cliquer(h, "pr-studio-VoirDossiers", cx);
     app.read_with(cx, |a, _| {
         let m = a
             .base
             .profils
             .profils
             .iter()
-            .find(|p| p.id == "membre")
+            .find(|p| p.id == "studio")
             .unwrap();
-        assert!(m.droits.contains(&Droit::Devis));
+        assert!(m.droits.contains(&Droit::VoirDossiers));
     });
-    cliquer(h, "pr-nom-stagiaire", cx);
+    cliquer(h, "pr-nom-studio", cx);
     cliquer(h, "pr-essayer", cx);
     app.read_with(cx, |a, cx| {
         assert!(!a.facturation_admin(cx) && a.vrai_admin(cx));
@@ -2077,6 +2077,90 @@ fn des_fusions_croisees_gardent_un_dossier(cx: &mut TestAppContext) {
         b::rattacher(s);
         assert_eq!(devis(s, reste), nx + ny);
     });
+}
+
+/// Un périmètre : on n'y voit et n'y écrit que ses dossiers, et les numéros restent ceux de tous.
+#[gpui_kit::test]
+fn un_perimetre_ferme_les_autres_dossiers(cx: &mut TestAppContext) {
+    use reelin_core::droits::Droit;
+    use reelin_socle::billing::{self as b, VersCleis};
+    let (_, app) = ouvrir("dossiers", cx);
+    session_mut(&app, cx, |s| {
+        let tous = b::projects(s).len();
+        let numero = |s: &reelin_socle::app::Session| b::next_quote_number(s, 20_800);
+        let avant = numero(s);
+        let ici = b::quotes(s).iter().find_map(|q| q.project.c()).unwrap();
+        let ailleurs = (b::quotes(s).into_iter())
+            .find(|q| q.project.c().is_some_and(|p| p != ici))
+            .unwrap()
+            .clone();
+        s.billing.ui.droits = Some(Droit::tous().collect());
+        s.billing.ui.perimetre = Some([ici].into());
+        assert!(tous > 1);
+        assert_eq!(b::projects(s).len(), 1);
+        assert!(b::quotes(s).iter().all(|q| q.project.c() == Some(ici)));
+        assert!(b::invoices(s).iter().all(|i| i.project.c() == Some(ici)));
+        assert!(b::quote(s, ailleurs.id).is_none());
+        assert_eq!(
+            numero(s),
+            avant,
+            "le numéro compte les devis qu'on ne voit pas"
+        );
+        // Ni changer un devis d'ailleurs, ni y envoyer un des siens.
+        assert!(b::write(s, ailleurs.clone()).is_err());
+        let mut mien = b::quotes(s)[0].clone();
+        mien.title = "Changé".into();
+        b::write(s, mien.clone()).unwrap();
+        mien.project = ailleurs.project;
+        assert!(b::write(s, mien).is_err());
+    });
+}
+
+/// Émettre et noter un paiement sont deux droits.
+#[gpui_kit::test]
+fn noter_un_paiement_est_un_droit_a_part(cx: &mut TestAppContext) {
+    use reelin_core::droits::Droit;
+    use reelin_socle::billing as b;
+    use reelin_socle::screens::bill_docs::record_payment;
+    let (_, app) = ouvrir("dossiers", cx);
+    session_mut(&app, cx, |s| {
+        let id = b::invoices(s).iter().find(|i| i.issued()).unwrap().id;
+        for (droit, passe) in [(Droit::Facturer, false), (Droit::Paiements, true)] {
+            s.billing.ui.droits = Some([droit].into());
+            let r = record_payment(s, id, 100, 20_800, String::new());
+            assert_eq!(r.is_ok(), passe, "{droit:?}");
+        }
+    });
+}
+
+/// Ce que chacun voit se choisit sous son profil.
+#[gpui_kit::test]
+fn le_perimetre_se_choisit(cx: &mut TestAppContext) {
+    let (h, app) = ouvrir("dossiers", cx);
+    let page = |cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            app.update(cx, |a, cx| {
+                a.ouvrir_page_reglages(reelin_app::screens::reglages::DROITS, w, cx)
+            });
+            w.render_frame(cx);
+            let s = app.read(cx).session(cx).unwrap();
+            s.scrolls.handle("settings-body").scroll_to_bottom();
+            w.render_frame(cx);
+        })
+        .unwrap();
+    };
+    page(cx);
+    app.update(cx, |a, cx| a.regler_profils(|_| {}, cx));
+    page(cx);
+    let marque = app.read_with(cx, |a, _| a.base.marques.keys().next().unwrap().clone());
+    cliquer(h, "pr-p0-chef-de-pole", cx);
+    cliquer(h, "pr-vu-0", cx);
+    cliquer(h, format!("pr-m-{marque}").leak(), cx);
+    app.read_with(cx, |a, _| {
+        assert!(a.base.profils.perimetres[0].marques.contains(&marque));
+    });
+    cliquer(h, "pr-tout", cx);
+    app.read_with(cx, |a, _| assert!(a.base.profils.perimetres.is_empty()));
 }
 
 /// Un profil sans les factures ne les trouve ni dans les exports ni dans la trésorerie.

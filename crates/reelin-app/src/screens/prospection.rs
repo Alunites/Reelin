@@ -6,6 +6,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::rules::{self, date_courte};
 use reelin_core::{Piste, Statut};
 use reelin_socle::theme::*;
@@ -708,7 +709,7 @@ fn repartir(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Option<
             marque: m.clone(),
             pistes: pistes.clone(),
         };
-        if pistes.is_empty() || !app.base.droits.chercher(qui) {
+        if pistes.is_empty() || !app.droit(Droit::Ia, cx) {
             continue;
         }
         let Some(prix) = app.prix(&demande) else {
@@ -863,6 +864,9 @@ fn dossiers_sans_suite(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>)
         .pb(px(12.))
         .child(kit::faint(t, "Dossiers"));
     for d in ids.iter().filter_map(|id| app.base.dossiers.get(id)) {
+        if !app.dossier_vu(&d.id, cx) {
+            continue;
+        }
         let id = d.id.clone();
         r = r.child(clic(
             ui::button(

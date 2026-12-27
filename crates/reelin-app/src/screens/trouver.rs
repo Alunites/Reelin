@@ -8,6 +8,7 @@ use crate::screens::connexions::Service;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Entity, SharedString, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::ia::{ContactTrouve, Criteres, Demande, Proposition, Recherche, Sort};
 use reelin_core::rules::{date_courte, jour_de};
 use reelin_socle::theme::*;
@@ -53,7 +54,7 @@ impl ReelinApp {
         f: impl Fn(&mut ReelinApp, &mut Context<ReelinApp>) + 'static,
     ) -> Option<AnyElement> {
         let prix = self.prix_societes()?;
-        if !self.base.droits.chercher(self.base.qui()) {
+        if !self.droit(Droit::Ia, cx) {
             return None;
         }
         Some(
@@ -122,7 +123,7 @@ pub fn empeche(
     cx: &mut Context<ReelinApp>,
 ) -> Option<(&'static str, Option<&'static str>)> {
     let reliee = app.prix_societes().is_some();
-    if reliee && app.base.droits.chercher(app.base.qui()) {
+    if reliee && app.droit(Droit::Ia, cx) {
         return None;
     }
     let admin = app.facturation_admin(cx);
@@ -190,7 +191,7 @@ pub fn avis_ia(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Opti
 fn accueil(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let q = app.base.qui();
     let reliee = app.prix_societes().is_some();
-    let droit = app.base.droits.chercher(q);
+    let droit = app.droit(Droit::Ia, cx);
     let entete = kit::entete(t, "Trouver")
         .child(div().flex_1())
         .when(reliee && droit, |d| {

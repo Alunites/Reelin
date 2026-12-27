@@ -6,8 +6,9 @@ use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Window, div, px};
-use reelin_core::droits::{GROUPES, Profils};
+use reelin_core::droits::{GROUPES, Perimetre, Profils};
 use reelin_core::prospection::Personnel;
+use reelin_socle::billing as b;
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, W_MEDIUM};
 
@@ -17,6 +18,20 @@ const COLONNE: f32 = 92.;
 pub struct ProfilUi {
     pub id: String,
     pub nom: Entity<InputState>,
+}
+
+/// La personne dont on choisit ce qu'elle voit, et le dossier cherché.
+pub struct PerimetreUi {
+    personne: Personnel,
+    cherche: Entity<InputState>,
+}
+
+#[derive(Default)]
+pub struct ProfilsUi {
+    pub ouvert: Option<ProfilUi>,
+    pub perimetre: Option<PerimetreUi>,
+    /// « Reprendre les profils proposés » attend sa confirmation.
+    reprendre: bool,
 }
 
 fn ouvrir(app: &mut ReelinApp, id: String, window: &mut Window, cx: &mut Context<ReelinApp>) {
@@ -34,7 +49,7 @@ fn ouvrir(app: &mut ReelinApp, id: String, window: &mut Window, cx: &mut Context
             .default_value(nom)
     });
     champ.update(cx, |c, cx| c.focus(window, cx));
-    app.profil_ui = Some(ProfilUi { id, nom: champ });
+    app.profils_ui.ouvert = Some(ProfilUi { id, nom: champ });
 }
 
 pub fn page(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
@@ -67,7 +82,7 @@ pub fn page(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
                             .child("Les profils ne sont pas encore en service")
                             .child(kit::faint(
                                 t,
-                                "Pour l'instant, chacun fait tout sauf les factures à suivre, le catalogue et les objectifs. Une fois en service, qui n'a pas de profil est Membre.",
+                                "Pour l'instant, chacun a les droits d'un chef de projet. Une fois en service, donnez son profil à chacun : qui n'en a pas ne voit aucun dossier.",
                             )),
                     )
                     .child(clic(
@@ -123,11 +138,13 @@ fn tableau(
         div()
             .flex()
             .items_center()
+            .gap(px(8.))
             .child(
                 div()
                     .flex_1()
                     .child(ui::section_title(t, "Ce que chaque profil peut faire")),
             )
+            .when(regles && !depart(p), |d| d.child(reprendre(app, t, cx)))
             .when(regles, |d| {
                 d.child(clic(
                     crate::app::bouton("pr-ajouter", t, BtnKind::Default, "Nouveau profil"),
@@ -142,7 +159,8 @@ fn tableau(
             }),
     );
     if let Some(ui_) = app
-        .profil_ui
+        .profils_ui
+        .ouvert
         .as_ref()
         .filter(|u| regles && p.profils.iter().any(|x| x.id == u.id))
     {
@@ -181,7 +199,7 @@ fn tableau(
     }
     s.child(div().pt(px(6.)).child(kit::faint(
         t,
-        "Contrôlé par Reelin sur chaque poste. Ce que le serveur garantit, lui, ce sont les espaces : la rubrique Personnes de l'organisation.",
+        "Contrôlé par Reelin sur chaque poste, comme les dossiers que chacun voit. Ce que le serveur garantit, lui, ce sont les espaces : la rubrique Personnes de l'organisation.",
     )))
 }
 
@@ -201,7 +219,7 @@ fn ouvert(u: &ProfilUi, p: &Profils, t: &Tokens, cx: &mut Context<ReelinApp>) ->
             crate::app::bouton("pr-renommer", t, BtnKind::Primary, "Enregistrer"),
             cx,
             move |this, _, cx| {
-                let Some(u) = this.profil_ui.take() else {
+                let Some(u) = this.profils_ui.ouvert.take() else {
                     return;
                 };
                 let nom = u.nom.read(cx).value().trim().to_owned();
@@ -222,7 +240,7 @@ fn ouvert(u: &ProfilUi, p: &Profils, t: &Tokens, cx: &mut Context<ReelinApp>) ->
                 crate::app::bouton("pr-essayer", t, BtnKind::Default, "Essayer ce profil"),
                 cx,
                 move |this, _, cx| {
-                    this.profil_ui = None;
+                    this.profils_ui.ouvert = None;
                     this.essayer_profil(Some(essaye.clone()), cx);
                 },
             )
@@ -237,7 +255,7 @@ fn ouvert(u: &ProfilUi, p: &Profils, t: &Tokens, cx: &mut Context<ReelinApp>) ->
                     crate::app::bouton("pr-retirer", t, BtnKind::DangerGhost, "Retirer"),
                     cx,
                     move |this, _, cx| {
-                        this.profil_ui = None;
+                        this.profils_ui.ouvert = None;
                         this.regler_profils(|p| p.retirer(&retire), cx);
                     },
                 )
@@ -246,44 +264,261 @@ fn ouvert(u: &ProfilUi, p: &Profils, t: &Tokens, cx: &mut Context<ReelinApp>) ->
         })
 }
 
+/// Les profils sont ceux de départ, à leurs droits près.
+fn depart(p: &Profils) -> bool {
+    Profils::proposes()
+        .profils
+        .iter()
+        .all(|x| p.profils.iter().any(|y| y.id == x.id))
+}
+
+fn reprendre(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+    let d = div().flex().gap(px(8.));
+    if !app.profils_ui.reprendre {
+        return d.child(
+            clic(
+                crate::app::bouton(
+                    "pr-reprendre",
+                    t,
+                    BtnKind::Ghost,
+                    "Reprendre les profils proposés",
+                ),
+                cx,
+                |this, _, _| this.profils_ui.reprendre = true,
+            )
+            .tooltip(ui::tip(
+                "Direction, DAF, Chef de pôle, Chef de projet et Studio",
+            )),
+        );
+    }
+    d.child(clic(
+        crate::app::bouton("pr-garder", t, BtnKind::Ghost, "Annuler"),
+        cx,
+        |this, _, _| this.profils_ui.reprendre = false,
+    ))
+    .child(
+        clic(
+            crate::app::bouton(
+                "pr-remplacer",
+                t,
+                BtnKind::Primary,
+                "Remplacer mes profils",
+            ),
+            cx,
+            |this, _, cx| {
+                this.profils_ui = Default::default();
+                this.regler_profils(Profils::reprendre, cx);
+            },
+        )
+        .tooltip(ui::tip(
+            "Vos profils et leurs cases sont remplacés ; qui avait un profil retiré est à ranger de nouveau",
+        )),
+    )
+}
+
+/// Le rôle de cette personne sur le serveur, quand il ne lui permet pas d'écrire.
+fn role_sans_ecriture(app: &ReelinApp, id: &str, cx: &gpui_kit::App) -> Option<String> {
+    let st = app.session(cx)?.org.as_ref()?.state.as_ref()?;
+    let m = st.members.iter().find(|m| m.id.to_string() == id)?;
+    let r = st.roles.iter().find(|r| r.id == m.role)?;
+    (!r.can(cleis_core::org::Perm::Edit))
+        .then(|| reelin_socle::i18n::tr_owned(r.label()).to_string())
+}
+
 fn personnes(app: &ReelinApp, p: &Profils, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
-    let mut s = ui::section(t).child(ui::section_title(t, "Le profil de chacun"));
+    let mut s = ui::section(t)
+        .child(ui::section_title(t, "Le profil de chacun"))
+        .child(kit::faint(
+            t,
+            "Les dossiers dont une personne est responsable lui restent toujours visibles.",
+        ));
     let admins = app.admins(cx);
     for (i, m) in app.equipe(cx).into_iter().enumerate() {
         let q = Personnel {
             nom: m.nom,
             id: m.id,
         };
-        let admin = q.id.as_ref().is_some_and(|id| admins.contains(id));
-        let mien = p.de(q.qui()).map(|x| x.id.clone());
-        let mut choix = div().flex().flex_wrap().gap(px(4.));
-        if admin {
-            choix = choix.child(kit::faint(t, "Admin de l'organisation"));
-        } else {
-            for x in &p.profils {
-                let (q, id) = (q.clone(), x.id.clone());
-                choix = choix.child(clic(
-                    kit::pastille(
-                        format!("pr-p{i}-{}", x.id),
-                        t,
-                        mien.as_ref() == Some(&x.id),
-                        x.nom.clone(),
-                    ),
-                    cx,
-                    move |this, _, cx| this.regler_profils(|p| p.donner(&q, &id), cx),
-                ));
-            }
+        let nom = div()
+            .w(px(120.))
+            .flex_none()
+            .truncate()
+            .child(q.nom.clone());
+        let ligne = div().flex().items_center().gap(px(12.)).child(nom);
+        if q.id.as_ref().is_some_and(|id| admins.contains(id)) {
+            s = s.child(ligne.child(kit::faint(t, "Admin de l'organisation")));
+            continue;
         }
+        let mien = p.de(q.qui());
+        let mut choix = div().flex_1().min_w_0().flex().flex_wrap().gap(px(4.));
+        for x in &p.profils {
+            let (q, id) = (q.clone(), x.id.clone());
+            choix = choix.child(clic(
+                kit::pastille(
+                    format!("pr-p{i}-{}", x.id),
+                    t,
+                    mien.is_some_and(|m| m.id == x.id),
+                    x.nom.clone(),
+                ),
+                cx,
+                move |this, _, cx| this.regler_profils(|p| p.donner(&q, &id), cx),
+            ));
+        }
+        let ouvert = app
+            .profils_ui
+            .perimetre
+            .as_ref()
+            .filter(|u| u.personne.qui().est(&q.nom, q.id.as_deref()));
+        let (vu, a_choisir) = resume(p.perimetre(q.qui()));
+        let (clef, on) = (q.clone(), ouvert.is_some());
         s = s.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().w(px(180.)).flex_none().child(q.nom.clone()))
-                .child(div().flex_1().child(choix)),
+            ligne.child(choix).child(
+                clic(
+                    crate::app::bouton(
+                        &format!("pr-vu-{i}"),
+                        t,
+                        if on { BtnKind::Default } else { BtnKind::Ghost },
+                        &vu,
+                    )
+                    .when(a_choisir, |d| d.text_color(t.warning_text)),
+                    cx,
+                    move |this, w, cx| {
+                        this.profils_ui.perimetre = (!on).then(|| PerimetreUi {
+                            personne: clef.clone(),
+                            cherche: cx
+                                .new(|cx| InputState::new(w, cx).placeholder("Ajouter un dossier")),
+                        })
+                    },
+                )
+                .tooltip(ui::tip("Les dossiers que cette personne voit")),
+            ),
         );
+        if let Some(role) =
+            q.id.as_ref()
+                .filter(|_| mien.is_some_and(|m| m.droits.iter().any(|d| d.ecrit())))
+                .and_then(|id| role_sans_ecriture(app, id, cx))
+        {
+            s = s.child(
+                div()
+                    .pl(px(132.))
+                    .text_size(TEXT_SM)
+                    .text_color(t.warning_text)
+                    .child(format!(
+                        "Son rôle sur le serveur, {role}, ne lui permet pas d'écrire : à changer dans Personnes"
+                    )),
+            );
+        }
+        if let Some(u) = ouvert {
+            s = s.child(perimetre(app, p, u, t, cx));
+        }
     }
     s
+}
+
+/// Ce que la personne voit, en deux mots ; et s'il reste à le choisir.
+fn resume(p: Option<&Perimetre>) -> (String, bool) {
+    let Some(p) = p else {
+        return ("Toute l'entreprise".into(), false);
+    };
+    let compte = |n: usize, un: &'static str, des: &'static str| {
+        (n > 0).then(|| reelin_socle::i18n::plural(n, un, des))
+    };
+    let v: Vec<String> = [
+        compte(p.marques.len(), "{} marque", "{} marques"),
+        compte(p.dossiers.len(), "{} dossier", "{} dossiers"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match v.is_empty() {
+        true => ("Dossiers à choisir".into(), true),
+        false => (v.join(", "), false),
+    }
+}
+
+/// Ce que la personne voit : toute l'entreprise, des marques, des dossiers choisis.
+fn perimetre(
+    app: &ReelinApp,
+    p: &Profils,
+    u: &PerimetreUi,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let q = &u.personne;
+    let actuel = p.perimetre(q.qui());
+    let regler = |q: &Personnel, f: fn(&mut Perimetre, &str), id: String| {
+        let q = q.clone();
+        move |this: &mut ReelinApp, _: &mut Window, cx: &mut Context<ReelinApp>| {
+            this.regler_profils(
+                |p| {
+                    p.borner(&q, |x| {
+                        f(x, &id);
+                        Some(())
+                    })
+                },
+                cx,
+            )
+        }
+    };
+    let tout = q.clone();
+    let mut marques = div().flex().flex_wrap().gap(px(4.)).child(clic(
+        kit::pastille("pr-tout".into(), t, actuel.is_none(), "Toute l'entreprise"),
+        cx,
+        move |this, _, cx| this.regler_profils(|p| p.borner(&tout, |_| None), cx),
+    ));
+    for m in app.base.marques.values() {
+        marques = marques.child(clic(
+            kit::pastille(
+                format!("pr-m-{}", m.id),
+                t,
+                actuel.is_some_and(|x| x.marques.contains(&m.id)),
+                m.nom.clone(),
+            ),
+            cx,
+            regler(q, |x, id| basculer_dans(&mut x.marques, id), m.id.clone()),
+        ));
+    }
+    let projets = app.session(cx).map(b::projects).unwrap_or_default();
+    let choisi = |id: &str| actuel.is_some_and(|x| x.dossiers.contains(id));
+    let nom = |x: &b::Project| format!("{} · {}", x.no, x.name);
+    let mot = reelin_core::texte::fold(u.cherche.read(cx).value().trim());
+    let mut dossiers = div().flex().flex_wrap().gap(px(4.));
+    let proposes = projets
+        .iter()
+        .filter(|x| !mot.is_empty() && !choisi(&x.page.to_string()))
+        .filter(|x| reelin_core::texte::fold(&nom(x)).contains(&mot))
+        .take(6);
+    let mut un = false;
+    for x in projets
+        .iter()
+        .filter(|x| choisi(&x.page.to_string()))
+        .chain(proposes)
+    {
+        un = true;
+        let id = x.page.to_string();
+        dossiers = dossiers.child(clic(
+            kit::pastille(format!("pr-d-{id}"), t, choisi(&id), nom(x)),
+            cx,
+            regler(q, |x, id| basculer_dans(&mut x.dossiers, id), id.clone()),
+        ));
+    }
+    div()
+        .ml(px(132.))
+        .p(px(10.))
+        .rounded(RADIUS_LG)
+        .border_1()
+        .border_color(t.line_strong)
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(marques)
+        .child(div().w(px(260.)).child(Input::new(&u.cherche)))
+        .when(un, |d| d.child(dossiers))
+}
+
+fn basculer_dans(v: &mut std::collections::BTreeSet<String>, id: &str) {
+    if !v.remove(id) {
+        v.insert(id.to_owned());
+    }
 }
 
 /// Le bandeau de l'essai d'un profil, sur tous les écrans.

@@ -9,7 +9,7 @@
 use reelin_core::catalogue::{Catalogue, DossierCat, Fiche as FicheCat, OptionPrix, Prix};
 use reelin_core::courriel::{self, Courriel, Sens};
 use reelin_core::couts::CoutInterne;
-use reelin_core::droits::{Droit, Profil, Profils};
+use reelin_core::droits::{Droit, Perimetre, Profil, Profils};
 use reelin_core::electronique as el;
 use reelin_core::export::{Contenu, Modele, Periode};
 use reelin_core::ia::{
@@ -388,8 +388,6 @@ fn prospection(r: &mut String) {
         r,
         &Droits {
             id: "droits".into(),
-            objectifs: vec![personne.clone()],
-            recherches: vec![personne],
             total_equipe: true,
             ias: vec![Branchement {
                 id: "ia1".into(),
@@ -418,6 +416,11 @@ fn prospection(r: &mut String) {
                 }],
             }],
             defaut: "membre".into(),
+            perimetres: vec![Perimetre {
+                personne,
+                marques: ["m1".to_string()].into(),
+                dossiers: ["d1".to_string()].into(),
+            }],
             modifie: 21,
         },
     );

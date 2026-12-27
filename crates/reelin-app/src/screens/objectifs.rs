@@ -6,6 +6,7 @@ use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Window, div, px};
+use reelin_core::droits::Droit;
 use reelin_core::ia::{Criteres, Recherche};
 use reelin_core::prospection::{Objectif, Personnel, avancement, total_equipe};
 use reelin_core::rules::{self, Action, actions_du_jour, date_courte};
@@ -193,6 +194,7 @@ impl ReelinApp {
         if o.marque.is_none() {
             return Err("Choisissez la marque.".into());
         }
+        let donner = self.droit(Droit::DonnerObjectifs, cx);
         let mut a_moi = None;
         for p in ui.pour.clone() {
             let o = Objectif {
@@ -202,7 +204,7 @@ impl ReelinApp {
             };
             let id = self
                 .base
-                .fixer_objectif(o, quand)
+                .fixer_objectif(o, donner, quand)
                 .map_err(|e| e.to_string())?;
             if self.base.qui().est(&p.nom, p.id.as_deref()) {
                 a_moi = Some(id);
@@ -279,7 +281,7 @@ pub fn corps(
             });
     } else {
         {
-            if app.base.droits.donner(app.base.qui()) {
+            if app.droit(Droit::DonnerObjectifs, cx) {
                 let mut pour = div().flex().flex_wrap().gap(px(4.));
                 for (i, m) in app.equipe(cx).into_iter().enumerate() {
                     let p = Personnel {
@@ -309,7 +311,7 @@ pub fn corps(
         d.child(div().text_size(TEXT_SM).text_color(t.danger_text).child(e))
     });
     let prix = app.prix_societes();
-    let peut = app.base.droits.chercher(app.base.qui()) && prix.is_some();
+    let peut = app.droit(Droit::Ia, cx) && prix.is_some();
     let prix = prix.unwrap_or_default();
     let mut pied = div().flex().gap(px(8.)).pt(px(4.));
     pied = pied.child(div().flex_1()).child(clic(

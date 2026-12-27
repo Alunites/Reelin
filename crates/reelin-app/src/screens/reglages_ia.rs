@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use reelin_core::Refus;
 use reelin_core::ia::{Branchement, MODELES, Tache, dollars};
-use reelin_core::prospection::{Consignes, Droits, Personnel, Regles, parmi};
+use reelin_core::prospection::{Consignes, Droits, Regles};
 use reelin_core::rules::{date_courte, jour_de};
 use reelin_socle::theme::*;
 use reelin_socle::ui::{self, BtnKind, Tone, W_MEDIUM};
@@ -449,14 +449,6 @@ fn enregistrer_ia(this: &mut ReelinApp, cx: &mut Context<ReelinApp>) -> Option<S
     match r {
         Ok(id) => {
             this.ia_ui = None;
-            // La première IA sert d'abord à qui la relie ; les autres reçoivent ce droit à part.
-            if this.base.droits.recherches.is_empty() {
-                let moi = Personnel {
-                    nom: this.base.moi.clone(),
-                    id: this.base.moi_id.clone(),
-                };
-                regler(this, |d| d.recherches.push(moi), cx);
-            }
             Some(id)
         }
         Err(e) => {
@@ -818,69 +810,9 @@ fn priorites(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     s
 }
 
-/// Une liste de personnes des droits.
-type Liste = fn(&mut Droits) -> &mut Vec<Personnel>;
-
-/// Qui peut donner des objectifs, employer l'IA, et jusqu'où.
+/// Jusqu'où va l'IA, et ce que l'équipe voit de la prospection.
 pub fn droits(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
     let d = &app.base.droits;
-    let cocher = |id: String, on: bool, p: Personnel, quoi: Liste, cx: &mut Context<ReelinApp>| {
-        div().w(px(150.)).flex_none().child(clic(
-            div()
-                .id(SharedString::from(id))
-                .flex()
-                .child(ui::tick_box(t, on)),
-            cx,
-            move |this, _, cx| regler(this, |d| Droits::basculer(quoi(d), &p), cx),
-        ))
-    };
-    let mut table = div().flex().flex_col().gap(px(8.)).child(
-        div()
-            .flex()
-            .gap(px(12.))
-            .child(div().flex_1().child(kit::label(t, "Personne")))
-            .child(
-                div()
-                    .w(px(150.))
-                    .child(kit::label(t, "Donner des objectifs")),
-            )
-            .child(
-                div()
-                    .id("dr-aide")
-                    .w(px(150.))
-                    .tooltip(ui::tip(
-                        "Chercher, trier et écrire avec l'IA de l'organisation : c'est payant",
-                    ))
-                    .child(kit::label(t, "Utiliser l'IA")),
-            ),
-    );
-    for (i, m) in app.equipe(cx).into_iter().enumerate() {
-        let p = Personnel {
-            nom: m.nom,
-            id: m.id,
-        };
-        table = table.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().flex_1().child(p.nom.clone()))
-                .child(cocher(
-                    format!("dr-o-{i}"),
-                    parmi(&d.objectifs, p.qui()),
-                    p.clone(),
-                    |d| &mut d.objectifs,
-                    cx,
-                ))
-                .child(cocher(
-                    format!("dr-r-{i}"),
-                    parmi(&d.recherches, p.qui()),
-                    p,
-                    |d| &mut d.recherches,
-                    cx,
-                )),
-        );
-    }
     let mut plafonds = div().flex().flex_wrap().gap(px(4.));
     for n in [2u32, 5, 10, 20, 50] {
         plafonds = plafonds.child(clic(
@@ -916,12 +848,7 @@ pub fn droits(app: &ReelinApp, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
             }))
     };
     ui::section(t)
-        .child(ui::section_title(t, "Qui peut faire quoi"))
-        .child(table)
-        .child(kit::faint(
-            t,
-            "Se fixer un objectif à soi-même est toujours possible. Un objectif n'est montré qu'à la personne qui le suit et à celle qui l'a donné.",
-        ))
+        .child(ui::section_title(t, "IA et prospection à plusieurs"))
         .child(ligne(t, "Plafond par personne, par semaine", plafonds))
         .child(bascule(
             "dr-total",

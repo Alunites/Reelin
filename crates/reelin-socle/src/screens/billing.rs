@@ -345,6 +345,8 @@ pub struct BillingUi {
     pub en_test: bool,
     /// Reelin : ce que la personne peut faire, et la signature de ses e-mails.
     pub droits: Option<std::collections::BTreeSet<Droit>>,
+    /// Reelin : les dossiers que la personne voit ; `None` : tous.
+    pub perimetre: Option<std::collections::BTreeSet<PageId>>,
     pub signature: String,
     /// Reelin : tri de la liste des dossiers (colonne, décroissant) ; aucun : numéro décroissant.
     pub tri: Option<(&'static str, bool)>,
@@ -745,6 +747,11 @@ impl SocleApp {
             View::Rates => &[Droit::VoirCatalogue],
             _ => &[],
         };
+        // Une facture reçue n'est encore à aucun dossier : elle n'est dans aucun périmètre.
+        if v == View::Recues && self.session().is_some_and(|s| b::limite(s)) {
+            self.toast("Votre accès est limité à des dossiers choisis", cx);
+            return true;
+        }
         !demande.is_empty() && self.bill_refuse(demande, cx)
     }
 
@@ -2026,6 +2033,10 @@ impl SocleApp {
                         return;
                     }
                     if st == InvoiceState::Cashed {
+                        if let Err(e) = b::exiger(s, &[Droit::Paiements]) {
+                            self.toast(e, cx);
+                            return;
+                        }
                         s.billing.ui.dialog = Some(Dialog::Payment(id));
                         cx.notify();
                         return;
@@ -2525,8 +2536,7 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         "cart",
         "Commandes en cours",
         Some(
-            s.billing
-                .orders
+            b::commandes(s)
                 .iter()
                 .filter(|c| c.statut.engagee())
                 .count(),
@@ -2538,17 +2548,19 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         cx,
     ));
     let recues = super::bill_electronique::a_verifier(s);
-    fourn = fourn.child(item(
-        "bill-recues",
-        "inbox",
-        "Factures reçues",
-        Some(recues),
-        v == View::Recues,
-        View::Recues,
-        Liste::Tout,
-        None,
-        cx,
-    ));
+    if !b::limite(s) {
+        fourn = fourn.child(item(
+            "bill-recues",
+            "inbox",
+            "Factures reçues",
+            Some(recues),
+            v == View::Recues,
+            View::Recues,
+            Liste::Tout,
+            None,
+            cx,
+        ));
+    }
     fourn = fourn.child(item(
         "bill-purchases",
         "cart",
@@ -3701,12 +3713,14 @@ pub fn ctx_menu(
                 cx,
                 move |this, _, cx| this.bill_pdf(id, cx),
             ));
-            if inv.issued() && !inv.is_credit() {
+            if inv.issued() && !inv.is_credit() && b::peut(s, Droit::Paiements) {
                 r.row(act(
                     item("cx-bi-pay", t, "euro", tr("Record a payment"), None, false),
                     cx,
                     move |this, _, cx| this.bill_dialog(Some(Dialog::Payment(id)), cx),
                 ));
+            }
+            if inv.issued() && !inv.is_credit() && b::peut(s, Droit::Facturer) {
                 r.row(act(
                     item("cx-bi-credit", t, "undo", tr("Credit note"), None, false),
                     cx,

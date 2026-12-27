@@ -861,7 +861,7 @@ fn panneau(s: &Session, r: &Recue, id: DocId, t: &Tokens, cx: &mut Context<Socle
     }
     let mut double = None;
     if a_verifier {
-        double = el::doublon(r, b::recues(s), b::purchases(s));
+        double = el::doublon(r, b::recues(s), b::tous_achats(s));
         for a in double.iter().cloned().chain(el::alertes(r, &st)) {
             corps = corps.child(point(t, false, &a));
         }

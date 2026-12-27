@@ -372,14 +372,6 @@ pub fn org(s: &mut crate::app::Session) {
     for m in &mut members {
         m.spaces.extend(calendars.iter().copied());
     }
-    // Mockup 46f: Hugo copies the Design passwords without seeing them.
-    members[1].limits.insert(
-        sp("Design"),
-        cleis_core::org::SpaceLimit {
-            no_edit: false,
-            no_show: true,
-        },
-    );
     let lea = members[0].id;
     let space_views = spaces
         .iter()
