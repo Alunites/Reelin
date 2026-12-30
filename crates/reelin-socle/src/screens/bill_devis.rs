@@ -24,6 +24,7 @@ pub enum Volet {
     Regime,
     Devise,
     Langue,
+    Delai,
 }
 
 /// La ligne en cours de saisie : sa case et la suggestion choisie.
@@ -33,7 +34,7 @@ pub struct Saisie {
     pub choix: usize,
 }
 
-type Choix = (String, String, Option<&'static str>, bool);
+pub type Choix = (String, String, Option<&'static str>, bool);
 
 // ------------------------------------------------------------------ données
 
@@ -108,6 +109,14 @@ pub fn poser_client(s: &Session, q: &mut Quote, c: Option<ContactId>) {
         changer_langue(s, q, &t.langue);
     }
     suivre_accords(q, &crate::catalogue::catalogue(s), &b::rates(s));
+    if q.client.delai != avant.delai {
+        let en = anglais(s, &q.langue);
+        q.payment = match q.client.delai {
+            Some(d) if en => d.nom_anglais(),
+            Some(d) => d.nom(),
+            None => b::settings(s).payment_terms,
+        };
+    }
 }
 
 /// Des lignes neuves (en euros, en français) mises aux conditions d'une pièce.
@@ -248,6 +257,10 @@ pub fn options(s: &Session, f: Field) -> Vec<Choix> {
                     .collect(),
                 Volet::Devise => devises_de(&t.devise),
                 Volet::Langue => langues(&t.langue),
+                Volet::Delai => super::bill_facturer::delais(
+                    t.delai,
+                    format!("Celui de l'entreprise · {}", b::settings(s).delai().nom()),
+                ),
             }
         }
         Field::DevisDevise(id) => devises_de(b::quote(s, id).map_or("", |q| q.devise())),
@@ -278,6 +291,7 @@ pub fn choisir(s: &mut Session, f: Field, k: &str) -> Result<(), String> {
                     }
                 }
                 Volet::Langue => t.langue = k.to_owned(),
+                Volet::Delai => t.delai = reelin_core::facturer::Delai::de_cle(k),
             }
             ecrire_conditions(s, c, t)
         }
@@ -354,6 +368,7 @@ pub fn conditions_contact(
     });
     d.child(liste(Volet::Devise, "Devise", "ct-devise"))
         .child(liste(Volet::Langue, "Langue des documents", "ct-langue"))
+        .child(liste(Volet::Delai, "Délai de paiement", "ct-delai"))
 }
 
 /// Devise, TVA et langue, à droite du devis.

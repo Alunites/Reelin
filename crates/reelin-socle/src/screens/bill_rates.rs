@@ -43,6 +43,9 @@ impl SocleApp {
                 "standard" => st.regime = Regime::Standard,
                 "franchise" => st.regime = Regime::Franchise,
                 "debits" => st.vat_on_debits = !st.vat_on_debits,
+                "fin-de-mois" => st.fin_de_mois = !st.fin_de_mois,
+                "annee-civile" => st.annee_debut = 0,
+                "annee-exercice" => st.annee_debut = crate::reelin::debut_exercice(),
                 "doc-fr" => st.doc_language = "fr".into(),
                 "doc-en" => st.doc_language = "en".into(),
                 _ => {}
@@ -76,7 +79,7 @@ impl SocleApp {
                         id: doc_id(),
                         space: sp.r(),
                         date: today,
-                        due: today + i64::from(st.payment_days),
+                        due: st.delai().echeance(today),
                         vat_on_debits: st.vat_on_debits,
                         operation: Operation::Services,
                         created: cleis_core::now(),
@@ -304,8 +307,16 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div
         ));
     let today = super::commun::today();
     let preview = |p: &str| {
-        let y = b::year_of(today);
+        let y = st.annee_des_numeros(today);
         number(p, y, 1)
+    };
+    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<SocleApp>| {
+        crate::ui::seg_option(SharedString::from(format!("bset-{k}")), t, on)
+            .px(px(8.))
+            .child(crate::i18n::tr_owned(label))
+            .on_click(cx.listener(move |this, _, _, cx| this.bill_setting(k, cx)))
+            .test_support()
+            .into_any_element()
     };
     let numbering = section(t)
         .flex_1()
@@ -361,16 +372,29 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div
                         .child(preview(&st.credit_pattern)),
                 )
                 .into_any_element(),
-        ));
+        ))
+        .when(crate::reelin::debut_exercice() != 1 || st.annee_debut > 1, |d| {
+            let exercice = st.annee_debut > 1;
+            d.child(row(
+                "Année des numéros",
+                div()
+                    .id("bset-annee")
+                    .tooltip(crate::ui::tip(
+                        "Exercice : les numéros portent l'année où l'exercice commence, jusqu'à sa fin. Factures et avoirs au même motif partagent la même suite",
+                    ))
+                    .child(crate::ui::slide_seg(
+                        "bset-annee-seg",
+                        t,
+                        usize::from(exercice),
+                        vec![
+                            seg("annee-civile", "Civile", !exercice, cx),
+                            seg("annee-exercice", "Exercice", exercice, cx),
+                        ],
+                    ))
+                    .into_any_element(),
+            ))
+        });
     let franchise = st.regime == Regime::Franchise;
-    let seg = |k: &'static str, label: &str, on: bool, cx: &mut Context<SocleApp>| {
-        crate::ui::seg_option(SharedString::from(format!("bset-{k}")), t, on)
-            .px(px(8.))
-            .child(crate::i18n::tr_owned(label))
-            .on_click(cx.listener(move |this, _, _, cx| this.bill_setting(k, cx)))
-            .test_support()
-            .into_any_element()
-    };
     let vat = section(t)
         .flex_1()
         .child(section_title(t, tr("VAT")))
@@ -425,6 +449,16 @@ pub fn settings_page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div
         .child(row(
             "Payment (days)",
             bx("payment_days", &st.payment_days.to_string(), "30"),
+        ))
+        .child(row(
+            "Fin de mois",
+            crate::ui::switch("bset-fin-de-mois", t, st.fin_de_mois)
+                .tooltip(crate::ui::tip(
+                    "L'échéance tombe à la fin du mois atteint. Entre professionnels : 60 jours au plus, ou 45 jours fin de mois",
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.bill_setting("fin-de-mois", cx)))
+                .test_support()
+                .into_any_element(),
         ))
         .child(row(
             "Payment terms",
@@ -521,12 +555,6 @@ pub fn contact_tab(s: &Session, c: &Contact, t: &Tokens, cx: &mut Context<SocleA
             "Delivery address",
             "delivery_address",
             &bl.delivery_address,
-            "—",
-        ))
-        .child(row(
-            "Payment terms",
-            "payment_terms",
-            &bl.payment_terms,
             "—",
         ))
         .child(row(

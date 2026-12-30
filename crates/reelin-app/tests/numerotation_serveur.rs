@@ -332,7 +332,7 @@ fn factures_numerotees_par_le_serveur() {
     // 7. Devis et commandes : leurs propres compteurs, au-dessus des numéros déjà pris, jamais
     //    deux fois le même depuis plusieurs postes ; les factures ne sont pas touchées.
     let pris = ["D-2027-007", "D-2026-040"];
-    let t = numerotation::Tirage::de(numerotation::Piece::Devis, &s.quote_pattern, jour(), pris);
+    let t = numerotation::Tirage::de(numerotation::Piece::Devis, &s.quote_pattern, 2027, pris);
     assert_eq!(lea.tirer(&t), "D-2027-008");
     let postes: Vec<Poste> = (0..3).map(|_| lea.autre()).collect();
     let mut devis: Vec<String> = std::thread::scope(|sc| {
@@ -348,7 +348,7 @@ fn factures_numerotees_par_le_serveur() {
     let c = numerotation::Tirage::de(
         numerotation::Piece::Commande,
         numerotation::MOTIF_COMMANDE,
-        jour(),
+        2027,
         ["BC-2027-0002"],
     );
     assert_eq!(

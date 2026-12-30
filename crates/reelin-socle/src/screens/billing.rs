@@ -200,6 +200,8 @@ pub enum Field {
     ProjectLead(PageId),
     NewInvoice(PageId),
     InvoiceClient(DocId),
+    /// Reelin : le délai de paiement d'une facture en brouillon.
+    DelaiFacture(DocId),
     /// Reelin : le modèle dont part un devis vide.
     ModeleDevis(DocId),
     /// Reelin, facture électronique (`bill_electronique.rs`).
@@ -267,6 +269,9 @@ pub enum Dialog {
     ClientDevis(DocId, ContactId),
     /// Reelin (L-48) : une autre société reçoit la facture.
     AutreSociete(DocId, Option<ContactId>),
+    /// Reelin : facturer un pourcentage d'un devis, ou les lignes choisies.
+    Pourcentage(DocId),
+    ParLignes(DocId),
     /// Reelin (S3) : ce qui a changé sur un dossier.
     Journal(PageId),
 }
@@ -415,6 +420,8 @@ pub struct BillingUi {
     pub deplacement: Option<reelin_core::deplacement::Deplacement>,
     /// La note de frais du dialogue.
     pub frais: Option<super::bill_frais::Saisie>,
+    /// La facture dont le dépassement du devis vient d'être annoncé : un second clic l'émet.
+    pub depasse: Option<DocId>,
     pub zone: Option<gpui_kit::Entity<gpui_kit::component::input::TextareaState>>,
     /// The last PDF made in the tests and the demo (no file chooser there).
     pub last_pdf: Option<(String, Vec<u8>)>,
@@ -651,6 +658,7 @@ impl SocleApp {
                             if (k.starts_with("s.")
                                 || k.starts_with("add.")
                                 || k.starts_with("dlg.dep.")
+                                || k.starts_with("dlg.fac.")
                                 || a_valider(&k)) =>
                             {
                                 cx.notify();
@@ -1174,7 +1182,6 @@ fn commit_contact(s: &mut Session, id: &str, f: &str, v: &str) -> Result<(), Str
         "head_office" => bl.head_office = v,
         "billing_address" => bl.billing_address = v,
         "delivery_address" => bl.delivery_address = v,
-        "payment_terms" => bl.payment_terms = v,
         "invoice_email" => bl.invoice_email = v,
         "vat_rate" => {
             bl.vat_rate = if v.is_empty() {
@@ -1811,46 +1818,8 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
             })
             .collect()
         }
-        Field::NewInvoice(page) => {
-            let f = b::figures_of(s, page);
-            let mut v = vec![];
-            if let Some(q) = f.quote.and_then(|q| b::quote(s, q)) {
-                let has = |k: fn(&InvoiceKind) -> bool| {
-                    b::invoices(s)
-                        .iter()
-                        .any(|i| i.quote == Some(q.id) && k(&i.kind))
-                };
-                if !has(|k| matches!(k, InvoiceKind::Deposit(_))) {
-                    v.push((
-                        "deposit".into(),
-                        crate::trf!("Deposit {} %", q.deposit),
-                        Some("receipt"),
-                        false,
-                    ));
-                }
-                v.push((
-                    "step".into(),
-                    tr("Step…").to_owned(),
-                    Some("receipt"),
-                    false,
-                ));
-                if !has(|k| matches!(k, InvoiceKind::Balance)) {
-                    v.push((
-                        "balance".into(),
-                        tr("Balance").to_owned(),
-                        Some("receipt"),
-                        false,
-                    ));
-                }
-            }
-            v.push((
-                "blank".into(),
-                tr("Blank invoice").to_owned(),
-                Some("file"),
-                false,
-            ));
-            v
-        }
+        Field::NewInvoice(page) => super::bill_facturer::menu(s, page),
+        Field::DelaiFacture(id) => super::bill_facturer::delais_facture(s, id),
         Field::ModeleDevis(_)
         | Field::StatutElectronique(_)
         | Field::Plateforme
@@ -2046,14 +2015,8 @@ impl SocleApp {
                     Ok(())
                 }
             }
-            Field::NewInvoice(pg) => {
-                let r = super::bill_docs::new_invoice_for(s, pg, &k);
-                if let Ok(Some(id)) = &r {
-                    s.billing.ui.view = View::Invoices;
-                    s.billing.ui.invoice = Some(*id);
-                }
-                r.map(|_| ())
-            }
+            Field::NewInvoice(pg) => return self.bill_facturer_choix(pg, &k, cx),
+            Field::DelaiFacture(id) => super::bill_facturer::regler_delai(s, id, &k),
             Field::ModeleDevis(_)
             | Field::StatutElectronique(_)
             | Field::Plateforme
@@ -3370,6 +3333,20 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::Pourcentage(id) => (
+            format!("Facturer un pourcentage de {}", b::quote(s, id)?.number),
+            super::bill_facturer::corps_pourcentage(s, id, t, cx)?,
+            "Préparer la facture",
+            "bill-dlg-ok",
+            false,
+        ),
+        Dialog::ParLignes(id) => (
+            format!("Facturer des lignes de {}", b::quote(s, id)?.number),
+            super::bill_facturer::corps_lignes(s, id, t, cx)?,
+            "Préparer la facture",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::ClientDevis(id, c) => (
             "Changer le client du devis ?".to_owned(),
             super::bill_rangement::corps_client(s, id, c, t)?,
@@ -3472,7 +3449,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                         dialog_box(t)
                             .occlude()
                             .w(px(match d {
-                                Dialog::Frais => 740.,
+                                Dialog::Frais | Dialog::ParLignes(_) => 740.,
                                 Dialog::Entete(_)
                                 | Dialog::Descriptif(..)
                                 | Dialog::DescriptifActivite(_)
@@ -3579,6 +3556,8 @@ impl SocleApp {
             Dialog::AutreProjet(_, None) => Err("Choisissez un projet".to_owned()),
             Dialog::AutreProjet(id, page) => super::bill_rangement::ranger(s, id, page),
             Dialog::ClientDevis(id, c) => super::bill_rangement::changer_client(s, id, Some(c)),
+            Dialog::Pourcentage(id) => super::bill_facturer::pourcentage(s, id, cx),
+            Dialog::ParLignes(id) => super::bill_facturer::par_lignes(s, id, cx),
             Dialog::Entete(id) => return self.bill_entete_ok(id, cx),
             Dialog::Relance(id, n) => return self.bill_relancer(id, n, true, cx),
             Dialog::Descriptif(id, i) => return self.bill_descriptif_ok(id, i, cx),
@@ -3596,10 +3575,12 @@ impl SocleApp {
             }
         };
         let s = self.session().expect("session");
-        // A dialog's boxes start empty the next time.
-        s.billing.ui.boxes.map.retain(|k, _| !k.starts_with("dlg."));
         match r {
-            Ok(()) => s.billing.ui.dialog = None,
+            Ok(()) => {
+                s.billing.ui.dialog = None;
+                // A dialog's boxes start empty the next time.
+                s.billing.ui.boxes.map.retain(|k, _| !k.starts_with("dlg."));
+            }
             Err(e) => self.toast(e, cx),
         }
         let _ = window;

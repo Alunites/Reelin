@@ -185,6 +185,9 @@ pub struct Conditions {
     pub devise: String,
     /// `fr`, `en` ; vide : celle de l'entreprise.
     pub langue: String,
+    /// Son délai de paiement ; absent : celui de l'entreprise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delai: Option<crate::facturer::Delai>,
     pub updated: Timestamp,
 }
 
@@ -197,6 +200,7 @@ impl Conditions {
         };
         p.regime = self.regime;
         p.mention_tva = self.mention.trim().to_owned();
+        p.delai = self.delai;
     }
 }
 

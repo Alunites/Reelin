@@ -60,7 +60,7 @@ pub fn attendus(s: &Session) -> Vec<Attendu> {
             });
         }
     }
-    let delai = i64::from(b::settings(s).payment_days);
+    let delai = b::settings(s).delai();
     let signes: Vec<_> = b::quotes(s)
         .into_iter()
         .filter(|q| q.status == QuoteStatus::Signed)
@@ -85,7 +85,10 @@ pub fn attendus(s: &Session) -> Vec<Attendu> {
             nature: Nature::AFacturer(p.page.r()),
             titre: p.name,
             qui: b::contact_name(s, p.client),
-            jour: p.due.unwrap_or(jour).max(jour) + delai,
+            jour: b::conditions(s, p.client)
+                .delai
+                .unwrap_or(delai)
+                .echeance(p.due.unwrap_or(jour).max(jour)),
             cents,
         });
     }

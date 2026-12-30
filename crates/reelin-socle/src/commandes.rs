@@ -101,7 +101,7 @@ impl SocleApp {
         let tirage = reelin_core::numerotation::Tirage::de(
             reelin_core::numerotation::Piece::Commande,
             reelin_core::numerotation::MOTIF_COMMANDE,
-            jour,
+            crate::billing::year_of(jour),
             s.billing.orders.iter().map(|c| c.numero.as_str()),
         );
         let local = prochain_numero(&s.billing.orders, jour);

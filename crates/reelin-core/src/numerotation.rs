@@ -49,6 +49,14 @@ impl Piece {
             Piece::Facture
         }
     }
+    /// La suite où la pièce prend son numéro : un avoir est dans celle des factures quand les deux
+    /// motifs sont les mêmes, sinon deux pièces porteraient le même numéro.
+    pub fn suite(self, s: &Settings) -> Piece {
+        match self {
+            Piece::Avoir if s.suite_commune() => Piece::Facture,
+            p => p,
+        }
+    }
     /// Le motif de numéro de la pièce dans les réglages (`F-{YYYY}-{####}`…).
     pub fn motif(self, s: &Settings) -> &str {
         match self {
@@ -97,14 +105,13 @@ pub struct Tirage {
 }
 
 impl Tirage {
-    /// Le tirage d'une pièce le jour `jour`, au-dessus des numéros déjà `pris` de la série.
+    /// Le tirage d'une pièce de l'année `annee`, au-dessus des numéros déjà `pris` de la série.
     pub fn de<'a>(
         piece: Piece,
         motif: &str,
-        jour: i64,
+        annee: i32,
         pris: impl IntoIterator<Item = &'a str>,
     ) -> Tirage {
-        let annee = crate::jours::ymd(jour).0 as i32;
         Tirage {
             motif: motif.to_owned(),
             annee,
@@ -205,10 +212,10 @@ pub fn preparer<'a>(
     }
     let piece = Piece::de(inv);
     let motif = piece.motif(s);
-    let annee = crate::jours::ymd(jour).0 as i32;
+    let annee = s.annee_des_numeros(jour);
     let pris: Vec<&str> = emises
         .into_iter()
-        .filter(|i| i.issued() && Piece::de(i) == piece)
+        .filter(|i| i.issued() && Piece::de(i).suite(s) == piece.suite(s))
         .map(|i| i.number.as_str())
         .collect();
     Ok(Emission {
@@ -216,7 +223,7 @@ pub fn preparer<'a>(
         space: inv.space,
         facture: inv.id,
         piece: Some(piece),
-        compteur: compteur(piece, motif, annee),
+        compteur: compteur(piece.suite(s), motif, annee),
         plancher: plancher(motif, annee, pris),
         jour,
         cle: inv.id.to_string(),
@@ -244,11 +251,11 @@ pub fn numeroter(
         return Err(Refus::Champ("La facture est déjà émise.".into()));
     }
     let piece = e.piece.unwrap_or_else(|| Piece::de(inv));
-    let annee = crate::jours::ymd(e.jour).0 as i32;
+    let annee = s.annee_des_numeros(e.jour);
     let mut out = inv.clone();
     out.number = number(piece.motif(s), annee, n);
     out.date = e.jour;
-    out.due = e.jour + i64::from(s.payment_days);
+    out.due = inv.echeance(s, e.jour);
     out.steps.push(Step {
         state: InvoiceState::Issued,
         at: instant,
@@ -409,19 +416,46 @@ mod tests {
     }
 
     #[test]
+    fn numeros_par_exercice_et_suite_commune() {
+        let jour = |a, m| crate::jours::days_from_ymd(a, m, 5).unwrap();
+        let s = Settings {
+            invoice_pattern: "{YY}{####}".into(),
+            credit_pattern: "{YY}{####}".into(),
+            annee_debut: 11,
+            ..Default::default()
+        };
+        assert_eq!(s.annee_des_numeros(jour(2026, 11)), 2026);
+        assert_eq!(s.annee_des_numeros(jour(2027, 10)), 2026);
+        assert_eq!(s.annee_des_numeros(jour(2027, 11)), 2027);
+        assert_eq!(Settings::default().annee_des_numeros(jour(2027, 1)), 2027);
+        // En janvier 2027, la suite de novembre 2026 continue, avoirs compris.
+        let avant = [
+            facture(1, "260009", true, false),
+            facture(2, "260010", true, true),
+        ];
+        let f = facture(3, "", false, false);
+        let e = preparer(&f, &s, jour(2027, 1), 1, avant.iter(), None).unwrap();
+        assert_eq!((e.compteur.as_str(), e.plancher), ("facture-2026", 11));
+        assert_eq!(numeroter(&f, &s, &e, 11, 2).unwrap().number, "260011");
+        let a = facture(4, "", false, true);
+        let e = preparer(&a, &s, jour(2027, 1), 1, avant.iter(), None).unwrap();
+        assert_eq!((e.compteur.as_str(), e.plancher), ("facture-2026", 11));
+    }
+
+    #[test]
     fn tirage_des_devis_et_commandes() {
         let jour = crate::jours::days_from_ymd(2027, 3, 4).unwrap();
         let t = Tirage::de(
             Piece::Devis,
             "D-{YYYY}-{###}",
-            jour,
+            2027,
             ["D-2027-007", "D-2026-120"],
         );
         assert_eq!((t.compteur.as_str(), t.plancher), ("devis-2027", 8));
         assert_eq!(t.numero(8).as_deref(), Some("D-2027-008"));
         assert_eq!(t.numero(0), None);
         assert_eq!(t.numero(-3), None);
-        let c = Tirage::de(Piece::Commande, MOTIF_COMMANDE, jour, ["BC-2027-0002"]);
+        let c = Tirage::de(Piece::Commande, MOTIF_COMMANDE, 2027, ["BC-2027-0002"]);
         assert_eq!((c.compteur.as_str(), c.plancher), ("commande-2027", 3));
         assert_eq!(c.numero(3).as_deref(), Some("BC-2027-0003"));
         // Le motif des commandes donne le même numéro que la règle d'avant.

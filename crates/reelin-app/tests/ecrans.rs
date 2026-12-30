@@ -2808,3 +2808,133 @@ fn une_facture_garde_le_client_de_son_devis(cx: &mut TestAppContext) {
     choisir(id, z, cx);
     assert_eq!(client(id, cx), Some(z));
 }
+
+/// Un devis signé se facture par lignes, puis pour le solde ; rien ne dépasse le devis sans un
+/// second clic, et un avoir ne rend jamais plus que sa facture.
+#[gpui_kit::test]
+fn un_devis_se_facture_par_lignes(cx: &mut TestAppContext) {
+    use reelin_core::facturation::{InvoiceKind, Line, Quote, QuoteStatus, Unit, doc_id};
+    use reelin_core::facturer::{self, Delai};
+    use reelin_socle::billing::{self as b, VersCleis};
+    use reelin_socle::screens::billing::{Dialog, Field};
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let ligne = |id: &str, prix: i64| Line {
+        id: id.into(),
+        description: id.into(),
+        unit: Unit::Flat,
+        qty: 1000,
+        price: prix,
+        vat: 2000,
+        ..Default::default()
+    };
+    let (id, page) = cleis.update(cx, |x, _| {
+        let s = x.session().unwrap();
+        let modele = b::quotes(s)
+            .into_iter()
+            .find(|q| q.client.contact.is_some() && q.project.is_some())
+            .unwrap()
+            .clone();
+        let q = Quote {
+            id: doc_id(),
+            number: "D-ESSAI".into(),
+            status: QuoteStatus::Signed,
+            signed: Some(1),
+            deposit: 0,
+            devise: String::new(),
+            cours: 0,
+            lines: vec![ligne("tournage", 400_000), ligne("montage", 600_000)],
+            ..modele
+        };
+        let r = (q.id, q.project.c().unwrap());
+        b::save(s, q, "essai").unwrap();
+        r
+    });
+    let choisir = |f: Field, k: String, cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, cx| {
+            cleis.update(cx, |x, cx| x.bill_choose(f, k, w, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let ouverte = |cx: &mut TestAppContext| {
+        session(&app, cx, |s| {
+            b::invoice(s, s.billing.ui.invoice.unwrap())
+                .unwrap()
+                .clone()
+        })
+    };
+
+    // Une ligne cliquée : elle est facturée en entier.
+    choisir(Field::NewInvoice(page), format!("lignes:{id}"), cx);
+    cliquer(h, "fac-c-tournage", cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    let f = ouverte(cx);
+    assert_eq!(
+        (f.totals().excl, &f.kind),
+        (400_000, &InvoiceKind::Step(40))
+    );
+    assert_eq!(f.lines[0].du_devis, "tournage");
+
+    // Un délai choisi sur la facture reste à l'émission.
+    choisir(Field::DelaiFacture(f.id), "45f".into(), cx);
+    cliquer(h, "binv-issue", cx);
+    let f = ouverte(cx);
+    assert!(f.issued());
+    let d = Delai {
+        jours: 45,
+        fin_de_mois: true,
+    };
+    assert_eq!(f.due, d.echeance(f.date));
+
+    // La ligne facturée ne se reprend pas ; le solde demande le reste, une seule fois.
+    choisir(Field::NewInvoice(page), format!("lignes:{id}"), cx);
+    cliquer(h, "fac-c-tournage", cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    session(&app, cx, |s| {
+        assert!(matches!(s.billing.ui.dialog, Some(Dialog::ParLignes(_))))
+    });
+    cliquer(h, "bill-dlg-cancel", cx);
+    cleis.update(cx, |x, cx| x.bill_convert(id, cx));
+    cx.run_until_parked();
+    let mut solde = ouverte(cx);
+    assert_eq!(
+        (solde.totals().excl, &solde.kind),
+        (600_000, &InvoiceKind::Balance)
+    );
+    cleis.update(cx, |x, cx| x.bill_convert(id, cx));
+    cx.run_until_parked();
+    assert_eq!(ouverte(cx).id, solde.id, "plus rien à facturer");
+
+    // Trop : annoncé, puis émis au second clic.
+    solde.lines.push(ligne("trop", 50_000));
+    cleis.update(cx, |x, _| {
+        b::save(x.session().unwrap(), solde.clone(), "essai").unwrap()
+    });
+    cliquer(h, "binv-issue", cx);
+    assert!(!ouverte(cx).issued());
+    cliquer(h, "binv-issue", cx);
+    assert!(ouverte(cx).issued());
+
+    // Un avoir plus grand que sa facture ne s'émet pas ; juste, il rend le reste à facturer.
+    cliquer(h, "binv-credit", cx);
+    let mut avoir = ouverte(cx);
+    let juste = avoir.lines.clone();
+    avoir.lines.push(ligne("trop", -1_000));
+    cleis.update(cx, |x, _| {
+        b::save(x.session().unwrap(), avoir.clone(), "essai").unwrap()
+    });
+    cliquer(h, "binv-issue", cx);
+    cliquer(h, "binv-issue", cx);
+    assert!(!ouverte(cx).issued());
+    avoir.lines = juste;
+    cleis.update(cx, |x, _| {
+        b::save(x.session().unwrap(), avoir, "essai").unwrap()
+    });
+    cliquer(h, "binv-issue", cx);
+    assert!(ouverte(cx).issued());
+    session(&app, cx, |s| {
+        let q = b::quote(s, id).unwrap();
+        assert_eq!(facturer::reste(q, &b::toutes_factures(s), true), 600_000);
+    });
+}

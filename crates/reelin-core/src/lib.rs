@@ -17,6 +17,7 @@ pub mod droits;
 pub mod electronique;
 pub mod export;
 pub mod facturation;
+pub mod facturer;
 pub mod fiche_projet;
 pub mod frais;
 pub mod fusions;

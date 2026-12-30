@@ -205,16 +205,28 @@ pub fn ouvrir(
         "facture-societe" => {
             app.voir_liste(View::Invoices, cx);
             session(app, cx, |s| {
-                use reelin_socle::billing::{self as b, VersCleis};
+                use reelin_socle::billing as b;
                 // Le bac à sable n'a que des factures émises : un acompte neuf, en brouillon.
-                let page = b::quotes(s).iter().find_map(|q| q.project.c());
-                let f = page.and_then(|p| {
-                    reelin_socle::screens::bill_docs::new_invoice_for(s, p, "deposit")
-                        .ok()
-                        .flatten()
-                });
-                s.billing.ui.invoice = f;
+                let q = b::quotes(s)
+                    .iter()
+                    .find(|q| q.project.is_some())
+                    .map(|q| q.id);
+                let f = q
+                    .and_then(|q| reelin_socle::screens::bill_facturer::acompte(s, q).ok())
+                    .and(s.billing.ui.invoice);
                 s.billing.ui.dialog = f.map(|id| Dialog::AutreSociete(id, None));
+            });
+        }
+        "facturer-lignes" => {
+            app.voir_liste(View::Invoices, cx);
+            session(app, cx, |s| {
+                use reelin_core::facturation::QuoteStatus::Signed;
+                let q = reelin_socle::billing::quotes(s)
+                    .into_iter()
+                    .filter(|q| q.status == Signed)
+                    .max_by_key(|q| q.lines.len())
+                    .map(|q| q.id);
+                s.billing.ui.dialog = q.map(Dialog::ParLignes);
             });
         }
         "relancer" => {

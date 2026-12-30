@@ -225,11 +225,15 @@ pub fn prochains_numeros(app: &mut SocleApp, premier: u32) -> Vec<(&'static str,
                 .collect(),
             p => factures
                 .iter()
-                .filter(|i| i.issued() && Piece::de(i) == p)
+                .filter(|i| i.issued() && Piece::de(i).suite(&st) == p.suite(&st))
                 .map(|i| i.number.as_str())
                 .collect(),
         };
-        let t = Tirage::de(piece, motif, jour, pris);
+        let annee = match piece {
+            Piece::Commande => crate::billing::year_of(jour),
+            _ => st.annee_des_numeros(jour),
+        };
+        let t = Tirage::de(piece, motif, annee, pris);
         v.extend(t.numero(t.plancher).map(|n| (nom, n)));
     }
     v

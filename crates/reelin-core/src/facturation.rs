@@ -205,6 +205,9 @@ pub struct Settings {
     /// Basis points (2000 = 20 %).
     pub vat_rate: u32,
     pub payment_days: u32,
+    /// Reelin (30/12/2026) : l'échéance tombe à la fin du mois atteint.
+    #[serde(skip_serializing_if = "non")]
+    pub fin_de_mois: bool,
     pub payment_terms: String,
     pub penalties: String,
     /// Reelin (23/12/2026) : conditions d'escompte, mention obligatoire d'une facture. Absentes
@@ -220,6 +223,10 @@ pub struct Settings {
     pub quote_pattern: String,
     pub invoice_pattern: String,
     pub credit_pattern: String,
+    /// Reelin (30/12/2026) : le mois où l'année des numéros commence (11 : novembre 2026 à
+    /// octobre 2027 portent 2026). Absent, 0 ou 1 : l'année civile.
+    #[serde(skip_serializing_if = "zero")]
+    pub annee_debut: u32,
     /// Hours in a working day (a day sold or spent).
     pub hours_a_day: u32,
     pub currency: String,
@@ -250,6 +257,7 @@ impl Default for Settings {
             vat_on_debits: false,
             vat_rate: 2000,
             payment_days: 30,
+            fin_de_mois: false,
             payment_terms: "30 days, transfer".into(),
             penalties: "3 × legal rate + €40 flat fee".into(),
             escompte: String::new(),
@@ -258,6 +266,7 @@ impl Default for Settings {
             quote_pattern: "D-{YYYY}-{###}".into(),
             invoice_pattern: "F-{YYYY}-{####}".into(),
             credit_pattern: "A-{YYYY}-{###}".into(),
+            annee_debut: 0,
             hours_a_day: 7,
             currency: "EUR".into(),
             quote_valid_days: 30,
@@ -271,6 +280,15 @@ impl Default for Settings {
 impl Settings {
     pub fn minutes_a_day(&self) -> i64 {
         i64::from(self.hours_a_day.max(1)) * 60
+    }
+    /// L'année que portent les devis, factures et avoirs faits ce jour.
+    pub fn annee_des_numeros(&self, jour: i64) -> i32 {
+        let (a, m, _) = crate::jours::ymd(jour);
+        (a - i64::from(m < self.annee_debut)) as i32
+    }
+    /// Factures et avoirs sont dans la même suite quand leur motif est le même.
+    pub fn suite_commune(&self) -> bool {
+        self.invoice_pattern == self.credit_pattern
     }
     /// The VAT rate to charge (none under the franchise).
     pub fn charged_rate(&self) -> u32 {
@@ -439,6 +457,9 @@ pub struct Line {
     /// D-67 : une provision, ajustée sur justificatifs.
     #[serde(skip_serializing_if = "non")]
     pub provision: bool,
+    /// Reelin (30/12/2026), sur une facture : la ligne du devis qu'elle facture.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub du_devis: String,
 }
 
 fn non(b: &bool) -> bool {
@@ -772,6 +793,9 @@ pub struct Party {
     pub regime: RegimeTva,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mention_tva: String,
+    /// Reelin : son délai de paiement ; absent : celui de l'entreprise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delai: Option<crate::facturer::Delai>,
 }
 
 fn tva_francaise(r: &RegimeTva) -> bool {
@@ -986,6 +1010,9 @@ pub struct Invoice {
     pub client: Party,
     pub date: i64,
     pub due: i64,
+    /// Reelin : un délai de paiement propre à cette facture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delai: Option<crate::facturer::Delai>,
     pub lines: Vec<Line>,
     pub operation: Operation,
     pub vat_on_debits: bool,
@@ -1352,6 +1379,20 @@ pub fn main_quote<'a>(quotes: &[&'a Quote]) -> Option<&'a Quote> {
         .copied()
 }
 
+/// Les devis qui comptent pour un dossier : tous les signés (avenants compris) ou, sans devis
+/// signé, celui du dossier. Un devis remplacé par un autre se passe en « Refusé ».
+pub fn devis_retenus<'a>(quotes: &[&'a Quote]) -> Vec<&'a Quote> {
+    let mut v: Vec<&Quote> = quotes
+        .iter()
+        .copied()
+        .filter(|q| q.status == QuoteStatus::Signed)
+        .collect();
+    if v.is_empty() {
+        v.extend(main_quote(quotes));
+    }
+    v
+}
+
 /// Inputs of a project's figures.
 pub struct Inputs<'a> {
     pub quotes: Vec<&'a Quote>,
@@ -1375,8 +1416,9 @@ pub fn figures(i: &Inputs) -> Figures {
     if let Some(q) = quote {
         f.quote = Some(q.id);
         f.quote_status = Some(q.status);
-        f.quoted = q.totaux_eur().excl;
     }
+    let retenus = devis_retenus(&i.quotes);
+    f.quoted = retenus.iter().map(|q| q.totaux_eur().excl).sum();
     let avoirs = Avoirs::de(i.invoices.iter().copied());
     for inv in i.invoices.iter().filter(|v| avoirs.compte(v)) {
         let t = inv.totaux_eur();
@@ -1389,14 +1431,13 @@ pub fn figures(i: &Inputs) -> Figures {
         }
     }
     f.to_invoice = (f.quoted - f.invoiced).max(0);
-    let sold = quote.map(|q| q.sold(mad)).unwrap_or_default();
     let mut lines: BTreeMap<Option<String>, ActivityLine> = BTreeMap::new();
-    for (a, m) in &sold {
-        let l = lines.entry(Some(a.clone())).or_default();
-        l.activity = Some(a.clone());
-        l.sold += m;
-    }
-    if let Some(q) = quote {
+    for q in &retenus {
+        for (a, m) in q.sold(mad) {
+            let l = lines.entry(Some(a.clone())).or_default();
+            l.activity = Some(a);
+            l.sold += m;
+        }
         for ql in &q.lines {
             if let LineKind::Activity(a) = &ql.kind {
                 lines.entry(Some(a.clone())).or_default().sale += q.eur(ql.amount());
@@ -1409,7 +1450,7 @@ pub fn figures(i: &Inputs) -> Figures {
                 lines.entry(Some(a.clone())).or_default().objectif += o.cout;
             }
         }
-        f.objectif = Some(total);
+        f.objectif = Some(f.objectif.unwrap_or(0) + total);
     }
     for w in &i.work {
         let l = lines.entry(w.activity.clone()).or_default();
@@ -1551,15 +1592,10 @@ pub fn deposit_lines(q: &Quote, pct: u32, label: &str) -> Vec<Line> {
 /// Reelin (19/12/2026) : sans les sections en option ; les remises des sections et la remise
 /// commerciale du devis deviennent des lignes (`effectives`), nommées « Remise commerciale ».
 /// Les avoirs émis rendent ce qu'ils annulent : un acompte annulé est de nouveau à facturer.
+/// Les brouillons en préparation comptent aussi : deux factures ne demandent pas deux fois.
 pub fn balance_lines(q: &Quote, invoiced: &[&Invoice], less: &str) -> Vec<Line> {
-    let avoirs = Avoirs::de(invoiced.iter().copied());
-    let mut deja: BTreeMap<u32, i64> = BTreeMap::new();
-    for inv in invoiced.iter().filter(|v| avoirs.compte(v)) {
-        for (r, base, _) in inv.totals().vat {
-            *deja.entry(r).or_default() += base;
-        }
-    }
-    solde(q, deja, less)
+    let deja: Vec<Line> = crate::facturer::lignes_du_devis(q.id, invoiced);
+    balance_after(q, &deja, less)
 }
 
 /// Le solde d'un devis dont l'acompte (`acompte`, ses lignes) vient d'être préparé avec lui.
@@ -1568,16 +1604,25 @@ pub fn balance_after(q: &Quote, acompte: &[Line], less: &str) -> Vec<Line> {
     solde(q, deja.collect(), less)
 }
 
-fn solde(q: &Quote, deja: BTreeMap<u32, i64>, less: &str) -> Vec<Line> {
-    let libelle = if q.remise > 0 {
-        format!("Remise commerciale {}", pct_fr(q.remise))
+/// Le nom de la remise du devis sur une facture ; vide sans remise.
+pub fn libelle_remise(remise: u32) -> String {
+    if remise > 0 {
+        format!("Remise commerciale {}", pct_fr(remise))
     } else {
         String::new()
-    };
-    let mut out: Vec<Line> = effectives(&q.lines, q.remise, &libelle)
+    }
+}
+
+fn solde(q: &Quote, deja: BTreeMap<u32, i64>, less: &str) -> Vec<Line> {
+    let du_devis: std::collections::BTreeSet<&str> =
+        q.lines.iter().map(|l| l.id.as_str()).collect();
+    let mut out: Vec<Line> = effectives(&q.lines, q.remise, &libelle_remise(q.remise))
         .into_iter()
         .map(|mut l| {
-            l.id = uid();
+            let origine = std::mem::replace(&mut l.id, uid());
+            if l.kind != LineKind::Section && du_devis.contains(origine.as_str()) {
+                l.du_devis = origine;
+            }
             l
         })
         .collect();
@@ -2027,7 +2072,7 @@ pub fn cii_xml(inv: &Invoice, s: &Settings, corrige: Option<&Invoice>, marque: &
     }
     x.push_str(&format!(
         "<ram:SpecifiedTradePaymentTerms><ram:Description>{}</ram:Description><ram:DueDateDateTime><udt:DateTimeString format=\"102\">{}</udt:DateTimeString></ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>",
-        xml_escape(&s.payment_terms),
+        xml_escape(&inv.conditions_paiement(s, false)),
         ymd_compact(inv.due)
     ));
     let (excl, vat, incl) = (t.excl * sens, t.vat_total() * sens, t.incl * sens);
@@ -2498,8 +2543,10 @@ mod tests_devis_editeur {
             vat: 2000,
             ..Default::default()
         };
+        let id = doc_id();
         let emise = |kind, lines| Invoice {
             id: doc_id(),
+            quote: Some(id),
             kind,
             lines,
             steps: vec![Step {
@@ -2510,6 +2557,7 @@ mod tests_devis_editeur {
         };
         // 1 000 € remisés de 10 %, dernière section en option : acompte 270, solde 630.
         let q = Quote {
+            id,
             lines: vec![
                 ligne(100_000),
                 Line {

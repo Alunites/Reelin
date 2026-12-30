@@ -231,6 +231,10 @@ fn facturation(r: &mut String) {
         r,
         "r.terms",
         &reelin_core::devises::Conditions {
+            delai: Some(reelin_core::facturer::Delai {
+                jours: 45,
+                fin_de_mois: true,
+            }),
             id: u(5).to_string(),
             space,
             pays: "GB".into(),

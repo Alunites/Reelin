@@ -90,6 +90,7 @@ fn reglages() -> Settings {
 
 fn client_societe() -> Party {
     Party {
+        delai: None,
         contact: Some(ContactId(u(20))),
         name: "Banque Exemple".into(),
         legal_name: "Banque Exemple SA".into(),
@@ -185,6 +186,7 @@ fn devis_type() -> Quote {
 
 fn facture(id: u128, kind: InvoiceKind, lines: Vec<Line>) -> Invoice {
     Invoice {
+        delai: None,
         id: u(id),
         space: SpaceId(u(1)),
         number: format!("F-2027-{id:04}"),

@@ -607,7 +607,7 @@ pub fn ecart_de(s: &Session, page: PageId) -> frais::Ecart {
         .collect();
     frais::ecart(
         page.r(),
-        main_quote(&devis),
+        &devis_retenus(&devis),
         &b::invoices(s),
         &b::purchases(s),
     )
@@ -864,7 +864,8 @@ impl SocleApp {
             if !e.a_refacturer() {
                 return Ok(());
             }
-            let Some(id) = super::bill_docs::new_invoice_for(s, page, "")? else {
+            super::bill_facturer::vide(s, page)?;
+            let Some(id) = s.billing.ui.invoice else {
                 return Ok(());
             };
             let Some(mut i) = b::invoice(s, id).cloned() else {
@@ -875,8 +876,6 @@ impl SocleApp {
                 b::settings(s).charged_rate(),
                 uuid::Uuid::new_v4().to_string(),
             );
-            // À part du devis : le solde se calcule sans elle.
-            i.quote = None;
             l.vat = reelin_core::devises::taux_de(&i.client, l.vat);
             if i.cours > 0 && !i.devise.is_empty() {
                 l.price = reelin_core::devises::vers_devise(l.price, i.cours);

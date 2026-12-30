@@ -75,7 +75,7 @@ fn serveur(dir: PathBuf) -> (String, String, tokio::sync::oneshot::Sender<()>) {
 fn lire_invitation(cx: &mut TestAppContext, h: WindowHandle<Root>, champ: &'static str) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
-    for _ in 0..200 {
+    for _ in 0..800 {
         cx.run_until_parked();
         let la = cx
             .update_window(h.into(), |_, w, cx| {

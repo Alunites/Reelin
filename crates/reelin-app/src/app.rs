@@ -1915,6 +1915,8 @@ impl Render for ReelinApp {
             .as_ref()
             .and_then(|c| crate::connexion::passage(c, cx))
             .map(|h| crate::screens::connexion::passage(&h, &t, cx));
+        // L'exercice, pour les périodes et l'année des numéros.
+        reelin_socle::reelin::regler_debut_exercice(self.base.reglages.debut_exercice);
         let page: gpui_kit::AnyElement = if let Some(c) = ferme {
             div().size_full().child(c).into_any_element()
         } else if let Some(s) = scene_connexion {
@@ -1947,7 +1949,7 @@ impl Render for ReelinApp {
                             .values()
                             .map(|m| (m.nom.clone(), crate::kit::brand_color(&t, &m.couleur)))
                             .collect();
-                        // La marque de chaque dossier, et l'exercice pour les périodes.
+                        // La marque de chaque dossier.
                         let md: std::collections::HashMap<String, (String, gpui_kit::Hsla)> = self
                             .base
                             .dossiers
@@ -1960,9 +1962,6 @@ impl Render for ReelinApp {
                                 ))
                             })
                             .collect();
-                        reelin_socle::reelin::regler_debut_exercice(
-                            self.base.reglages.debut_exercice,
-                        );
                         // L'habillage des documents de chaque dossier (« PdfDevis »).
                         self.habillages_pour_facturation(cx);
                         let suites = self.suites();

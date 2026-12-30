@@ -128,7 +128,7 @@ pub fn ligne_activite(s: &Session, id: &str, option: &str) -> Option<Line> {
     })
 }
 
-const TVA_CHANGEE: &str =
+pub const TVA_CHANGEE: &str =
     "La TVA de ce client a changé : dans le menu ··· de la facture, « Reprendre la TVA du client »";
 
 /// Dans le choix d'une ligne, une activité et son option : `<activité>␟<option>`.
@@ -228,84 +228,6 @@ pub fn delete_doc(s: &mut Session, id: DocId) -> Result<(), String> {
         return b::remove::<Purchase>(s, &id.to_string(), sp, &what);
     }
     Ok(())
-}
-
-/// An invoice of a project (its quote's deposit, a step, the balance, or blank).
-pub fn new_invoice_for(s: &mut Session, page: PageId, what: &str) -> Result<Option<DocId>, String> {
-    let Some(sp) = b::space(s) else {
-        return Ok(None);
-    };
-    let st = b::settings(s);
-    let f = b::figures_of(s, page);
-    let quote = f.quote.and_then(|q| b::quote(s, q)).cloned();
-    let today = super::commun::today();
-    let client = quote.as_ref().map(|q| q.client.clone()).unwrap_or_else(|| {
-        let c = b::projects(s)
-            .into_iter()
-            .find(|p| p.page == page)
-            .and_then(|p| p.client);
-        b::party_of(s, c)
-    });
-    let (kind, lines) = match (what, &quote) {
-        ("deposit", Some(q)) => (
-            InvoiceKind::Deposit(q.deposit),
-            deposit_lines(
-                q,
-                q.deposit,
-                &crate::trf!("Deposit {} % — quote {}", q.deposit, q.number),
-            ),
-        ),
-        ("step", Some(q)) => (
-            InvoiceKind::Step(30),
-            deposit_lines(q, 30, &crate::trf!("Step 30 % — quote {}", q.number)),
-        ),
-        ("balance", Some(q)) => {
-            let before: Vec<&Invoice> = b::invoices(s)
-                .into_iter()
-                .filter(|i| i.quote == Some(q.id))
-                .collect();
-            (
-                InvoiceKind::Balance,
-                balance_lines(q, &before, tr("Less invoiced before")),
-            )
-        }
-        _ => (InvoiceKind::Full, vec![]),
-    };
-    let inv = Invoice {
-        id: doc_id(),
-        space: sp.r(),
-        number: String::new(),
-        kind,
-        title: quote
-            .as_ref()
-            .map(|q| q.title.clone())
-            .unwrap_or_else(|| b::project_name(s, Some(page))),
-        quote: quote.as_ref().map(|q| q.id),
-        project: Some(page.r()),
-        client,
-        date: today,
-        due: today + i64::from(st.payment_days),
-        lines,
-        operation: quote.as_ref().map(|q| q.operation).unwrap_or_default(),
-        vat_on_debits: quote
-            .as_ref()
-            .map(|q| q.vat_on_debits)
-            .unwrap_or(st.vat_on_debits),
-        devise: quote.as_ref().map(|q| q.devise.clone()).unwrap_or_default(),
-        cours: quote.as_ref().map(|q| q.cours).unwrap_or_default(),
-        langue: quote.as_ref().map(|q| q.langue.clone()).unwrap_or_default(),
-        steps: vec![],
-        pdf: None,
-        payments: vec![],
-        sent_to: String::new(),
-        notes: String::new(),
-        rebilled: vec![],
-        created: cleis_core::now(),
-        updated: 0,
-    };
-    let id = inv.id;
-    b::save(s, inv, tr("New invoice"))?;
-    Ok(Some(id))
 }
 
 /// The address and the subject of a document sent by e-mail.
@@ -422,7 +344,7 @@ impl SocleApp {
         let tirage = reelin_core::numerotation::Tirage::de(
             reelin_core::numerotation::Piece::Devis,
             &st.quote_pattern,
-            today,
+            st.annee_des_numeros(today),
             b::tous_devis(s).iter().map(|q| q.number.as_str()),
         );
         let local = b::next_quote_number(s, today);
@@ -591,78 +513,6 @@ impl SocleApp {
         });
     }
 
-    /// Convert to invoice (70c): the deposit's invoice and the balance's, as drafts.
-    pub fn bill_convert(&mut self, id: DocId, cx: &mut Context<Self>) {
-        let mut first = None;
-        self.billing_do(cx, |s| {
-            let Some(q) = b::quote(s, id).cloned() else {
-                return Ok(());
-            };
-            let Some(page) = q.project else {
-                return Err(tr("Give the quote a project first").to_owned());
-            };
-            let what = crate::trf!("Quote {}", q.number);
-            b::save_all(
-                s,
-                |s, ws| {
-                    let st = b::settings(s);
-                    let today = super::commun::today();
-                    let base = Invoice {
-                        space: q.space,
-                        title: q.title.clone(),
-                        quote: Some(q.id),
-                        project: Some(page),
-                        client: q.client.clone(),
-                        date: today,
-                        due: today + i64::from(st.payment_days),
-                        operation: q.operation,
-                        vat_on_debits: q.vat_on_debits,
-                        devise: q.devise.clone(),
-                        cours: q.cours,
-                        langue: q.langue.clone(),
-                        created: cleis_core::now(),
-                        ..Default::default()
-                    };
-                    let mut acompte = vec![];
-                    if q.deposit > 0 {
-                        let dl = deposit_lines(
-                            &q,
-                            q.deposit,
-                            &crate::trf!("Deposit {} % — quote {}", q.deposit, q.number),
-                        );
-                        acompte = dl.clone();
-                        let dep = Invoice {
-                            id: doc_id(),
-                            kind: InvoiceKind::Deposit(q.deposit),
-                            lines: dl,
-                            ..base.clone()
-                        };
-                        first = Some(dep.id);
-                        b::also(s, ws, dep)?;
-                    }
-                    let bal = Invoice {
-                        id: doc_id(),
-                        kind: if q.deposit > 0 {
-                            InvoiceKind::Balance
-                        } else {
-                            InvoiceKind::Full
-                        },
-                        // Remises et options comptées comme au devis.
-                        lines: balance_after(&q, &acompte, tr("Less the deposit")),
-                        ..base
-                    };
-                    first = first.or(Some(bal.id));
-                    b::also(s, ws, bal)
-                },
-                &what,
-            )
-        });
-        if let (Some(s), Some(f)) = (self.session(), first) {
-            s.billing.ui.invoice = Some(f);
-        }
-        self.bill_go(View::Invoices, cx);
-    }
-
     /// Issues a draft invoice: numbered in sequence, locked (70d). Dans une organisation, le
     /// numéro vient du compteur du serveur, en deux temps (D-57, A6) : l'émission est notée,
     /// puis le numéro demandé ; une coupure laisse l'émission en attente, reprise ensuite.
@@ -686,12 +536,7 @@ impl SocleApp {
             if inv.issued() {
                 return Ok(());
             }
-            if inv.lines.iter().all(|l| l.amount() == 0) {
-                return Err(tr("The invoice has no amount").to_owned());
-            }
-            if super::bill_devis::tva_changee(s, &inv.client) {
-                return Err(TVA_CHANGEE.to_owned());
-            }
+            super::bill_facturer::verifier(s, &inv)?;
             let st = b::settings(s);
             let deja = b::emission(s, id).cloned();
             let e = reelin_core::numerotation::preparer(
@@ -896,19 +741,14 @@ impl SocleApp {
             if inv.issued() {
                 return Ok(());
             }
-            if inv.lines.iter().all(|l| l.amount() == 0) {
-                return Err(tr("The invoice has no amount").to_owned());
-            }
-            if super::bill_devis::tva_changee(s, &inv.client) {
-                return Err(TVA_CHANGEE.to_owned());
-            }
+            super::bill_facturer::verifier(s, &inv)?;
             let st = b::settings(s);
             let today = super::commun::today();
             // The client as it is now, kept with the invoice.
             inv.client = super::bill_devis::client_du_jour(s, &inv.client);
             inv.number = b::next_invoice_number(s, today, inv.is_credit());
             inv.date = today;
-            inv.due = today + i64::from(st.payment_days);
+            inv.due = inv.echeance(&st, today);
             inv.steps.push(Step {
                 state: InvoiceState::Issued,
                 at: cleis_core::now(),
@@ -952,6 +792,12 @@ impl SocleApp {
             let Some(inv) = b::invoice(s, id).cloned() else {
                 return Ok(());
             };
+            if b::avoirs(s).credite(&inv) >= inv.totals().incl {
+                return Err(format!(
+                    "La facture {} est déjà annulée par un avoir",
+                    inv.number
+                ));
+            }
             let today = super::commun::today();
             let c = Invoice {
                 id: doc_id(),
@@ -2095,7 +1941,7 @@ fn rendu(s: &Session, id: DocId, pages: bool) -> Option<Rendu> {
     }
     m.push(crate::trf!(
         "Payment: {} — due {}",
-        st.payment_terms,
+        i.conditions_paiement(&st, st.doc_language == "en"),
         b::full_day(i.due)
     ));
     m.push(crate::trf!("Late penalties: {}", st.penalties));
@@ -4831,8 +4677,32 @@ fn invoice_detail(s: &Session, i: &Invoice, t: &Tokens, cx: &mut Context<SocleAp
                                 t,
                                 false,
                             )),
-                    ),
+                    )
+                    .when(!i.is_credit(), |d| {
+                        d.child(
+                            div()
+                                .w(px(230.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(TEXT_SM)
+                                        .text_color(t.text_muted)
+                                        .child("Délai de paiement"),
+                                )
+                                .child(select(
+                                    "binv-delai",
+                                    s,
+                                    t,
+                                    super::bill_facturer::delai_montre(s, i),
+                                    Field::DelaiFacture(id),
+                                    cx,
+                                )),
+                        )
+                    }),
             )
+            .children(super::bill_facturer::alerte(s, i, t))
             .child(lines_table(s, id, &i.lines, "i", true, t, cx))
             .child(
                 div()

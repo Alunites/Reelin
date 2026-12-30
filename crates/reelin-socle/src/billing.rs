@@ -1865,7 +1865,7 @@ pub fn next_quote_number(s: &Session, day: i64) -> String {
     let qs = tous_devis(s);
     next_number(
         &st.quote_pattern,
-        year_of(day),
+        st.annee_des_numeros(day),
         qs.iter().map(|q| q.number.as_str()),
     )
 }
@@ -1880,7 +1880,7 @@ pub fn next_invoice_number(s: &Session, day: i64, credit: bool) -> String {
     };
     next_number(
         pattern,
-        year_of(day),
+        st.annee_des_numeros(day),
         inv.iter().filter(|i| i.issued()).map(|i| i.number.as_str()),
     )
 }
@@ -1890,9 +1890,10 @@ pub fn in_sequence(s: &Session, inv: &Invoice) -> bool {
     if !inv.issued() {
         return true;
     }
+    let commune = settings(s).suite_commune();
     let mut same: Vec<&Invoice> = toutes_factures(s)
         .into_iter()
-        .filter(|i| i.issued() && i.is_credit() == inv.is_credit())
+        .filter(|i| i.issued() && (commune || i.is_credit() == inv.is_credit()))
         .collect();
     same.sort_by_key(|i| (i.date, i.number.clone()));
     let at = same.iter().position(|i| i.id == inv.id);

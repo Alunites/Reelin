@@ -1272,6 +1272,14 @@ fn overview(
     let r = b::rates(s);
     let page = p.page;
     let quote = f.quote.and_then(|q| b::quote(s, q));
+    let retenus: Vec<&Quote> = {
+        let v: Vec<&Quote> = b::quotes(s)
+            .into_iter()
+            .filter(|q| q.project == Some(page.r()))
+            .collect();
+        devis_retenus(&v)
+    };
+    let quoted_incl: i64 = retenus.iter().map(|q| q.totaux_eur().incl).sum();
     let cats: Vec<String> = {
         let mut v: Vec<String> = b::purchases(s)
             .iter()
@@ -1295,6 +1303,7 @@ fn overview(
                 t.text,
                 quote
                     .map(|q| match q.signed {
+                        Some(_) if retenus.len() > 1 => format!("{} devis signés", retenus.len()),
                         Some(d) => format!("{} · signé le {}", q.number, b::short_day(d)),
                         None => format!(
                             "{} · {}",
@@ -1752,8 +1761,8 @@ fn overview(
         );
     }
     // The balance still to invoice, planned.
-    if let Some(q) = quote.filter(|q| q.status == QuoteStatus::Signed) {
-        let left = q.totaux_eur().incl
+    if quote.is_some_and(|q| q.status == QuoteStatus::Signed) {
+        let left = quoted_incl
             - invs
                 .iter()
                 .filter(|i| avoirs.compte(i))
@@ -1776,7 +1785,6 @@ fn overview(
             );
         }
     }
-    let quoted_incl = quote.map(|q| q.totaux_eur().incl).unwrap_or(0);
     let invoiced_incl: i64 = invs
         .iter()
         .filter(|i| avoirs.compte(i))

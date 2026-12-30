@@ -241,19 +241,20 @@ impl Ecart {
 /// Une note refacturée à part, ou marquée pour l'être, ne se compte pas deux fois.
 pub fn ecart(
     dossier: PageId,
-    devis: Option<&Quote>,
+    devis: &[&Quote],
     factures: &[&Invoice],
     achats: &[&Purchase],
 ) -> Ecart {
     let du_devis: i64 = devis
-        .map(|q| {
+        .iter()
+        .map(|q| -> i64 {
             crate::facturation::effectives(&q.lines, q.remise, "")
                 .iter()
                 .filter(|l| l.provision)
                 .map(|l| q.eur(l.amount()))
                 .sum()
         })
-        .unwrap_or(0);
+        .sum();
     let factures_a_part: i64 = factures
         .iter()
         .filter(|i| i.project == Some(dossier))
@@ -389,13 +390,13 @@ mod tests {
             ..Default::default()
         };
         let (a, z) = (note(40_000), note(14_000));
-        let e = ecart(d, Some(&q), &[], &[&a]);
+        let e = ecart(d, &[&q], &[], &[&a]);
         assert!(!e.a_refacturer());
-        let e = ecart(d, Some(&q), &[], &[&a, &note(15_000)]);
+        let e = ecart(d, &[&q], &[], &[&a, &note(15_000)]);
         assert!(!e.a_refacturer(), "10 % tout juste : rien");
         let mut deja = note(99_000);
         deja.rebill = true;
-        let e = ecart(d, Some(&q), &[], &[&a, &z, &note(4_000), &deja]);
+        let e = ecart(d, &[&q], &[], &[&a, &z, &note(4_000), &deja]);
         assert_eq!(e.ecart(), 8_000);
         assert!(e.a_refacturer());
         let f = Invoice {
@@ -403,7 +404,7 @@ mod tests {
             lines: vec![ligne_ecart(e, 2000, "x".into())],
             ..Default::default()
         };
-        let e = ecart(d, Some(&q), &[&f], &[&a, &z, &note(4_000)]);
+        let e = ecart(d, &[&q], &[&f], &[&a, &z, &note(4_000)]);
         assert_eq!(e.ecart(), 0);
     }
 }
