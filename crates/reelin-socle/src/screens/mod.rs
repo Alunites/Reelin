@@ -1,4 +1,5 @@
 pub mod addresses;
+pub mod bill_anciens;
 pub mod bill_apercu;
 pub mod bill_cachet;
 pub mod bill_cat_echange;

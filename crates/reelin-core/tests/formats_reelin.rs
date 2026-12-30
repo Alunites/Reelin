@@ -168,6 +168,25 @@ fn facturation(r: &mut String) {
     );
     relue(
         r,
+        "r.past",
+        &reelin_core::anciens::Tranche {
+            id: u(6).to_string(),
+            space,
+            updated: 15,
+            rang: 50,
+            contenu: "deflate en base64".into(),
+        },
+    );
+    // Le contenu d'une tranche, avant compression.
+    relue(
+        r,
+        "r.past (contenu)",
+        &reelin_core::anciens::lire(&reelin_core::anciens_exemple::exemple(1), 20_817)
+            .unwrap()
+            .dossiers[0],
+    );
+    relue(
+        r,
         "r.journal",
         &reelin_core::journal::Trace {
             id: "bquote-q1--2".into(),
@@ -435,6 +454,10 @@ fn prospection(r: &mut String) {
                 personne,
                 marques: ["m1".to_string()].into(),
                 dossiers: ["d1".to_string()].into(),
+            }],
+            marges_anciens: vec![Personnel {
+                nom: "Sam".into(),
+                id: None,
             }],
             modifie: 21,
         },

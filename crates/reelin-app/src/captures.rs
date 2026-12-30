@@ -240,6 +240,26 @@ pub fn ouvrir(
         }
         "dossier-temps" => dossier(app, ProjTab::Time, cx),
         "dossier-achats" => dossier(app, ProjTab::Purchases, cx),
+        "anciens" | "anciens-import" => {
+            app.voir_liste(View::Anciens, cx);
+            let f = std::env::temp_dir().join("anciens-exemple.txt");
+            let ecrit = std::fs::write(&f, reelin_core::anciens_exemple::exemple(400));
+            if let (Ok(()), Some(c)) = (ecrit, app.cleis.clone()) {
+                c.update(cx, |a, cx| {
+                    let r = (a.session())
+                        .and_then(|s| reelin_socle::anciens::demander(s))
+                        .and_then(|d| reelin_socle::anciens::preparer(d, &f).ok());
+                    let Some(r) = r else { return };
+                    if menu == "anciens" {
+                        if let Some(s) = a.session() {
+                            let _ = reelin_socle::anciens::ecrire(s, r);
+                        }
+                    } else {
+                        a.bill_anciens_maj(cx, |u| u.reprise = Some(r));
+                    }
+                });
+            }
+        }
         "cachet" => {
             dossier(app, ProjTab::Purchases, cx);
             if let Some(c) = app.cleis.clone() {

@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod anciens;
 pub mod app;
 pub mod assets;
 pub mod attente;

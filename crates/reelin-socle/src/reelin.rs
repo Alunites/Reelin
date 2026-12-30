@@ -179,7 +179,7 @@ impl SocleApp {
     }
 }
 
-/// Le plus haut numéro de dossier déjà donné dans la facturation.
+/// Le plus haut numéro de dossier déjà donné dans la facturation, anciens dossiers compris.
 pub fn plus_haut_numero(app: &mut SocleApp) -> Option<u32> {
     let s = app.session()?;
     crate::billing::projects_et_doublons(s)
@@ -190,6 +190,7 @@ pub fn plus_haut_numero(app: &mut SocleApp) -> Option<u32> {
             Some(Cell::Text(t)) => seamline_proto::project::value(t),
             _ => None,
         })
+        .chain(crate::anciens::plus_haut_numero(s))
         .max()
 }
 

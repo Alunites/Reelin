@@ -45,6 +45,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 | `r.transmission` | `reelin_core::electronique::Envoi` | Facturation | Transmission d'une facture (une par facture, sous son identifiant) : plateforme (vide : suivi noté à la main), étape, flux, empreinte du fichier, essais, historique des statuts (codes 200 à 213) |
 | `r.received` | `reelin_core::electronique::Recue` | Facturation | Facture reçue : ce que dit son XML, fichier d'origine scellé, tri, achat qu'elle est devenue, historique. Identifiant tiré du flux (ou du fichier) : relevée par deux postes, elle reste une |
 | `r.reminder` | `reelin_core::relance::Relance` | Facturation | Une relance d'une facture impayée : facture, jour, niveau (`rappel`, `ferme`, `demeure`), qui. La facture émise ne change pas |
+| `r.past` | `reelin_core::anciens::Tranche` | Facturation | Anciens dossiers, repris de l'export du logiciel d'avant, en lecture seule : `rang` (numéro de dossier divisé par 50) et `contenu` (liste d'`Ancien` en JSON, deflate brut, base64). Montants en centimes tels que dans l'export, quantités en dix-millièmes, dates en jours depuis 1970 |
 
 
 ## Archive d'une entreprise (export complet)
@@ -61,6 +62,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **30/12/2026, anciens dossiers** : nouvelle sorte `r.past` ; `marges_anciens` sur `r.profiles` (qui voit leurs coûts), écrit seulement quand il est rempli.
 - **30/12/2026, intermittents** : `cachet` sur `bpurchase` (`metier` : `technicien` ou `artiste` ; `brut` d'une journée en centimes ; `jours` et `coef` en millièmes ; `excl` est le coût qui en est tiré) ; `coef_technicien` et `coef_artiste` (millièmes) sur `bset`, absents : 1,7.
 - **30/12/2026, facturation** : `delai` (`jours`, `fin_de_mois`) sur `r.terms`, sur le client d'un devis ou d'une facture et sur `binvoice` (délai propre à la facture) ; `fin_de_mois` et `annee_debut` (mois où commence l'année des numéros ; absent : année civile) sur `bset` ; `du_devis` sur une ligne de `binvoice` (la ligne du devis qu'elle facture). Écrits seulement quand ils servent.
 - **27/12/2026, profils et périmètres** : droits `paiements`, `ia` et `donner_objectifs` ; `perimetres` sur `r.profiles` (`personne`, `marques`, `dossiers`), écrit seulement pour qui ne voit pas toute l'entreprise ; deux listes vides : aucun dossier. `objectifs` et `recherches` ne sont plus lus sur `r.rights` : ce sont des droits de profil.

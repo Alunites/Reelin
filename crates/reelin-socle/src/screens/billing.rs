@@ -43,6 +43,8 @@ pub enum View {
     Modeles,
     /// Reelin : les factures reçues, à vérifier avant d'être des achats.
     Recues,
+    /// Reelin : les dossiers repris de l'ancien logiciel, en lecture seule.
+    Anciens,
 }
 
 impl Default for View {
@@ -424,6 +426,8 @@ pub struct BillingUi {
     pub deplacement: Option<reelin_core::deplacement::Deplacement>,
     /// La note de frais du dialogue.
     pub frais: Option<super::bill_frais::Saisie>,
+    /// Reelin : les anciens dossiers, et l'export en cours de reprise.
+    pub anciens: super::bill_anciens::AnciensUi,
     /// Reelin : le cachet en cours de saisie.
     pub cachet: Option<reelin_core::facturation::Purchase>,
     /// La facture dont le dépassement du devis vient d'être annoncé : un second clic l'émet.
@@ -759,10 +763,12 @@ impl SocleApp {
                 &[Droit::VoirFactures, Droit::Achats]
             }
             View::Rates => &[Droit::VoirCatalogue],
+            View::Anciens => &[Droit::VoirDossiers],
             _ => &[],
         };
         // Une facture reçue n'est encore à aucun dossier : elle n'est dans aucun périmètre.
-        if v == View::Recues && self.session().is_some_and(|s| b::limite(s)) {
+        if matches!(v, View::Recues | View::Anciens) && self.session().is_some_and(|s| b::limite(s))
+        {
             self.toast("Votre accès est limité à des dossiers choisis", cx);
             return true;
         }
@@ -2085,6 +2091,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
             View::Orders => super::bill_projects::commandes_en_cours(s, t, cx).into_any_element(),
             View::Modeles => super::bill_modeles::page(s, t, cx).into_any_element(),
             View::Recues => super::bill_electronique::recues(s, t, cx).into_any_element(),
+            View::Anciens => super::bill_anciens::page(s, t, cx).into_any_element(),
         }
     };
     let crumb = crumb(s);
@@ -2192,6 +2199,7 @@ fn view_icon(v: View) -> &'static str {
         View::CatEchange => "upload",
         View::Modeles => "file",
         View::Recues => "inbox",
+        View::Anciens => "folder",
     }
 }
 
@@ -2236,6 +2244,7 @@ fn crumb(s: &Session) -> String {
         View::CatEchange => format!("{} › Importer, exporter", tr("Billing")),
         View::Modeles => format!("{} › Modèles de devis", tr("Billing")),
         View::Recues => "Factures reçues".to_owned(),
+        View::Anciens => "Anciens dossiers".to_owned(),
     }
 }
 
@@ -2808,6 +2817,19 @@ fn sidebar(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Stateful<Div>
         .flex_col()
         .gap(px(2.))
         .child(liste)
+        .when(open && super::bill_anciens::montre(s), |d| {
+            d.child(div().h(px(1.)).my(px(4.)).bg(t.line)).child(item(
+                "bill-anciens",
+                "folder",
+                "Anciens dossiers",
+                None,
+                v == View::Anciens,
+                View::Anciens,
+                Liste::Tout,
+                None,
+                cx,
+            ))
+        })
         .when(open && b::peut(s, Droit::VoirCatalogue), |d| {
             d.child(div().h(px(1.)).my(px(4.)).bg(t.line)).child(item(
                 "bill-rates",

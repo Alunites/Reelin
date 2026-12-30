@@ -6,7 +6,7 @@ use crate::kit::{self, clic};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, SharedString, Window, div, px};
-use reelin_core::droits::{GROUPES, Perimetre, Profils};
+use reelin_core::droits::{Droit, GROUPES, Perimetre, Profils};
 use reelin_core::prospection::Personnel;
 use reelin_socle::billing as b;
 use reelin_socle::theme::*;
@@ -477,6 +477,34 @@ fn perimetre(
             regler(q, |x, id| basculer_dans(&mut x.marques, id), m.id.clone()),
         ));
     }
+    // Qui voit déjà toutes les marges, ou aucun ancien dossier, n'a rien à cocher ici.
+    let a_cocher = actuel.is_none()
+        && p.de(q.qui()).is_some_and(|x| {
+            x.droits.contains(&Droit::VoirDossiers) && !x.droits.contains(&Droit::Marges)
+        });
+    let anciens = a_cocher.then(|| {
+        let q = q.clone();
+        clic(
+            div()
+                .id("pr-anciens")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .child(ui::tick_box(
+                    t,
+                    reelin_core::prospection::parmi(&p.marges_anciens, q.qui()),
+                ))
+                .child("Voir les coûts et marges des anciens dossiers"),
+            cx,
+            move |this, _, cx| {
+                this.regler_profils(
+                    |p| reelin_core::prospection::Droits::basculer(&mut p.marges_anciens, &q),
+                    cx,
+                )
+            },
+        )
+    });
     let projets = app.session(cx).map(b::projects).unwrap_or_default();
     let choisi = |id: &str| actuel.is_some_and(|x| x.dossiers.contains(id));
     let nom = |x: &b::Project| format!("{} · {}", x.no, x.name);
@@ -511,6 +539,7 @@ fn perimetre(
         .flex_col()
         .gap(px(8.))
         .child(marques)
+        .children(anciens)
         .child(div().w(px(260.)).child(Input::new(&u.cherche)))
         .when(un, |d| d.child(dossiers))
 }

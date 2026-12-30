@@ -115,6 +115,7 @@ pub fn toutes_les_fiches(s: &Session, base: &Base, entreprise: &str, maintenant:
     fiches(&mut a, &bi.envois);
     fiches(&mut a, &bi.recues);
     fiches(&mut a, &bi.relances);
+    fiches(&mut a, &bi.anciens);
     fiches(&mut a, &bi.journal);
     for p in b::projects_et_doublons(s) {
         a.ajouter(

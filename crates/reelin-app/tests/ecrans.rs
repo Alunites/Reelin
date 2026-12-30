@@ -2997,3 +2997,80 @@ fn un_cachet_donne_son_cout(cx: &mut TestAppContext) {
         assert!(!bill_cachet::permis(s, page));
     });
 }
+
+/// L'export de l'ancien logiciel : contrôlé d'abord, écrit ensuite, relu sans rien réécrire ; les
+/// coûts ne se montrent qu'à qui y a droit.
+#[gpui_kit::test]
+fn les_anciens_dossiers_se_reprennent(cx: &mut TestAppContext) {
+    use reelin_core::anciens_exemple::exemple;
+    use reelin_core::droits::Droit;
+    use reelin_socle::anciens as an;
+    use reelin_socle::screens::billing::View;
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("export.txt");
+    let lire = |texte: String, cx: &mut TestAppContext| {
+        std::fs::write(&f, texte).unwrap();
+        cx.executor().allow_parking();
+        cleis.update(cx, |x, cx| x.bill_anciens_lire(f.clone(), cx));
+        cx.run_until_parked();
+    };
+    app.update(cx, |a, cx| a.voir_liste(View::Anciens, cx));
+    cliquer(h, "bill-anciens", cx);
+
+    // Une ligne abîmée : rien ne s'importe.
+    lire(exemple(130) + "ligne\tcourte\n", cx);
+    session(&app, cx, |s| {
+        let r = s.billing.ui.anciens.reprise.as_ref().unwrap();
+        assert_eq!(r.erreurs.len(), 1);
+        assert!(s.billing.anciens.is_empty());
+    });
+
+    lire(exemple(130), cx);
+    session(&app, cx, |s| {
+        let r = s.billing.ui.anciens.reprise.as_ref().unwrap();
+        assert_eq!((r.plan.nouveaux.len(), r.plan.inchanges), (130, 0));
+        assert!(s.billing.anciens.is_empty(), "rien avant « Importer »");
+    });
+    cliquer(h, "an-ok", cx);
+    session(&app, cx, |s| {
+        assert_eq!(an::anciens(s).len(), 130);
+        assert_eq!(s.billing.undo.last().unwrap().records.len(), 3);
+    });
+
+    // Le numéro suivant tient compte de l'historique, même pour qui ne le voit pas.
+    session_mut(&app, cx, |s| {
+        s.billing.ui.droits = Some(Default::default());
+        assert!(an::anciens(s).is_empty());
+        assert_eq!(an::plus_haut_numero(s), Some(2629));
+        s.billing.ui.droits = None;
+    });
+
+    // Le même fichier, relu : rien à écrire.
+    lire(exemple(130), cx);
+    session(&app, cx, |s| {
+        let r = s.billing.ui.anciens.reprise.as_ref().unwrap();
+        assert_eq!((r.plan.inchanges, r.plan.changes.len()), (130, 0));
+    });
+    cliquer(h, "an-annuler", cx);
+
+    // Un dossier s'ouvre ; sans le droit, ses achats n'y sont pas.
+    cliquer(h, "an-2629", cx);
+    cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+    session_mut(&app, cx, |s| {
+        assert_eq!(s.billing.ui.anciens.ouvert, Some(2629));
+        assert!(an::voit_couts(s));
+        s.billing.ui.droits = Some([Droit::VoirDossiers].into());
+        assert!(!an::voit_couts(s) && an::voit(s) && !an::reprend(s));
+        s.billing.ui.droits = Some([Droit::VoirDossiers, Droit::MargesAnciens].into());
+        assert!(an::voit_couts(s));
+        s.billing.ui.perimetre = Some(Default::default());
+        assert!(an::anciens(s).is_empty(), "limité à des dossiers choisis");
+        s.billing.ui.perimetre = None;
+        s.billing.ui.droits = None;
+    });
+    // L'import s'annule d'un bloc.
+    cleis.update(cx, |x, cx| assert!(x.billing_undo(false, cx)));
+    session(&app, cx, |s| assert!(an::anciens(s).is_empty()));
+}

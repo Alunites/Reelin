@@ -31,6 +31,8 @@ pub enum Droit {
     Pilotage,
     Objectifs,
     Marques,
+    /// Donné à une personne, hors de son profil ; `Marges` le comprend.
+    MargesAnciens,
     /// Écrit par une version plus récente.
     #[serde(other)]
     Inconnu,
@@ -159,6 +161,7 @@ impl Droit {
                 | VoirFactures
                 | VoirCatalogue
                 | Marges
+                | MargesAnciens
                 | PistesDesAutres
                 | Pilotage
                 | Inconnu
@@ -213,6 +216,9 @@ pub struct Profils {
     /// Les personnes qui ne voient pas toute l'entreprise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub perimetres: Vec<Perimetre>,
+    /// Qui voit les coûts et marges des anciens dossiers sans voir ceux d'aujourd'hui.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marges_anciens: Vec<Personnel>,
     pub modifie: i64,
 }
 
@@ -288,6 +294,7 @@ impl Profils {
                 },
             ],
             perimetres: vec![],
+            marges_anciens: vec![],
             modifie: 0,
         }
     }
@@ -301,6 +308,7 @@ impl Profils {
             }
         }
         self.perimetres = avant.perimetres;
+        self.marges_anciens = avant.marges_anciens;
     }
 
     /// Ce que la personne voit ; `None` : toute l'entreprise.
@@ -387,10 +395,15 @@ impl Base {
         if !self.profils.regles() {
             return Droit::sans_profil();
         }
-        self.profils
+        let mut d = self
+            .profils
             .de(self.qui())
             .map(|p| p.droits.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if parmi(&self.profils.marges_anciens, self.qui()) {
+            d.insert(MargesAnciens);
+        }
+        d
     }
 
     /// Si ce dossier est dans le périmètre de la personne connectée.

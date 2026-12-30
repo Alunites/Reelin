@@ -7,6 +7,7 @@ use crate::commandes::Commande;
 use cleis_core::{ContactId, MemberId, PageId, SpaceId};
 use cleis_store::SpaceInfo;
 use gpui_kit::Context;
+use reelin_core::anciens::Tranche;
 use reelin_core::couts::CoutInterne;
 use reelin_core::devises::Conditions;
 use reelin_core::droits::Droit;
@@ -54,6 +55,9 @@ pub struct Billing {
     pub relances: Vec<Relance>,
     /// Reelin : le journal des modifications (S3).
     pub journal: Vec<Trace>,
+    /// Reelin : les anciens dossiers, compressés, et leur lecture (`anciens.rs`).
+    pub anciens: Vec<Tranche>,
+    pub anciens_lus: std::cell::RefCell<crate::anciens::Lus>,
     /// Le tour en cours du suivi de la plateforme (`plateforme.rs`) ; un nouveau arrête l'ancien.
     pub suivi: u64,
     /// Les émissions en attente ont été reprises depuis l'ouverture.
@@ -157,6 +161,7 @@ rec!(Conditions, "r.terms", conditions, |r| r.id.clone());
 rec!(Envoi, "r.transmission", envois, |r| r.id.clone());
 rec!(Recue, "r.received", recues, |r| r.id.clone());
 rec!(Relance, "r.reminder", relances, |r| r.id.clone());
+rec!(Tranche, "r.past", anciens, |r| r.id.clone());
 
 /// Une trace garde la date de ce qu'elle raconte, même reprise d'une sauvegarde.
 impl Rec for Trace {
@@ -396,7 +401,8 @@ pub fn reprendre(
         Relance,
         Commande,
         Emission,
-        Trace
+        Trace,
+        Tranche
     ))
 }
 
@@ -453,6 +459,7 @@ pub fn reload(s: &mut Session) {
     load::<Recue>(s);
     load::<Relance>(s);
     load::<Trace>(s);
+    load::<Tranche>(s);
 }
 
 /// Avant de recevoir les fiches des collègues : nos factures émises que cette réception remplace,
@@ -631,7 +638,7 @@ fn permis(s: &Session, sorte: &str, fiche: &serde_json::Value) -> Result<(), Str
                 exiger(s, &[Achats])
             }
         }
-        "r.reminder" => exiger(s, &[Facturer]),
+        "r.reminder" | "r.past" => exiger(s, &[Facturer]),
         "r.order" | "r.received" => exiger(s, &[Achats]),
         "r.catalog" | "r.template" => exiger(s, &[Catalogue]),
         "bproj" => exiger(s, &[CreerDossier, Devis, Achats, Facturer]),
@@ -1235,6 +1242,7 @@ fn etat(s: &Session, w: &Was) -> Option<String> {
         "r.terms" => de::<Conditions>(s, w),
         "r.received" => de::<Recue>(s, w),
         "r.reminder" => de::<Relance>(s, w),
+        "r.past" => de::<Tranche>(s, w),
         "contact" => s
             .contacts
             .iter()
@@ -1369,6 +1377,7 @@ fn put_back_any(s: &mut Session, w: &Was) -> Result<Was, String> {
         "r.terms" => put_back::<Conditions>(s, w),
         "r.received" => put_back::<Recue>(s, w),
         "r.reminder" => put_back::<Relance>(s, w),
+        "r.past" => put_back::<Tranche>(s, w),
         // Ce que la plateforme a reçu ne se reprend pas ; un statut noté à la main, si.
         "r.transmission" => {
             if envoi_de(s, &w.id).is_some_and(|e| !e.plateforme.is_empty()) {
