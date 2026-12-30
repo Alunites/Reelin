@@ -3,7 +3,9 @@
 
 use crate::app::Session;
 use crate::billing::{self as b, VersReelin};
-use reelin_core::anciens::{self as moteur, Ancien, Erreur, Lecture, Plan, Sommes, Tranche};
+use reelin_core::anciens::{
+    self as moteur, Ancien, Erreur, Lecture, Plan, Resume, Sommes, Tranche,
+};
 use reelin_core::droits::Droit;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,6 +17,7 @@ type Signature = Vec<(u32, i64, usize)>;
 pub struct Lus {
     signature: Signature,
     dossiers: Arc<Vec<Ancien>>,
+    resumes: Arc<Vec<Resume>>,
 }
 
 /// Une tranche par rang : la dernière écrite, si deux postes ont repris l'export en même temps.
@@ -39,15 +42,28 @@ fn signature(s: &Session) -> Signature {
 /// Les anciens dossiers que la personne voit, par numéro. Aucun n'a de marque : qui est limité à
 /// des marques ou à des dossiers n'en voit pas.
 pub fn anciens(s: &Session) -> Arc<Vec<Ancien>> {
-    if voit(s) { tous(s) } else { Default::default() }
+    if voit(s) {
+        lus(s).dossiers
+    } else {
+        Default::default()
+    }
+}
+
+/// Les mêmes, réduits à ce que lit le Pilotage.
+pub fn resumes(s: &Session) -> Arc<Vec<Resume>> {
+    if voit(s) {
+        lus(s).resumes
+    } else {
+        Default::default()
+    }
 }
 
 /// Le plus haut numéro repris, vu ou non par la personne : les nouveaux dossiers le suivent.
 pub fn plus_haut_numero(s: &Session) -> Option<u32> {
-    tous(s).last().map(|d| d.numero)
+    lus(s).dossiers.last().map(|d| d.numero)
 }
 
-fn tous(s: &Session) -> Arc<Vec<Ancien>> {
+fn lus(s: &Session) -> Lus {
     let signature = signature(s);
     let mut lus = s.billing.anciens_lus.borrow_mut();
     if lus.signature != signature {
@@ -55,10 +71,11 @@ fn tous(s: &Session) -> Arc<Vec<Ancien>> {
         v.sort_by_key(|d| d.numero);
         *lus = Lus {
             signature,
+            resumes: Arc::new(v.iter().map(Resume::de).collect()),
             dossiers: Arc::new(v),
         };
     }
-    lus.dossiers.clone()
+    lus.clone()
 }
 
 pub fn voit(s: &Session) -> bool {

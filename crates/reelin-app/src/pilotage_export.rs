@@ -77,18 +77,18 @@ fn tracer(cols: &[Colonne], x0: f32, y0: f32, w: f32, h: f32) -> Trace {
     t
 }
 
-fn legende(cols: &[Colonne]) -> Vec<(&'static str, [u8; 3])> {
+fn legende(page: &Page) -> Vec<(String, [u8; 3])> {
     let mut v = vec![
-        ("Facturé", FACTURE),
-        ("En cours", EN_COURS),
-        ("Probable", PROBABLE),
-        ("Marge brute", MARGE),
+        ("Facturé".to_owned(), FACTURE),
+        ("En cours".into(), EN_COURS),
+        ("Probable".into(), PROBABLE),
+        ("Marge brute".into(), MARGE),
     ];
-    if cols.iter().any(|c| c.n1.is_some()) {
-        v.push(("Facturé N-1", N1));
+    if let Some(c) = &page.compare {
+        v.push((format!("Facturé {c}"), N1));
     }
-    if cols.iter().any(|c| c.objectif.is_some()) {
-        v.push(("Objectif", [0, 0, 0]));
+    if page.colonnes.iter().any(|c| c.objectif.is_some()) {
+        v.push(("Objectif".into(), [0, 0, 0]));
     }
     v
 }
@@ -140,7 +140,7 @@ pub fn png(page: &Page) -> anyhow::Result<Vec<u8>> {
             texte(n)
         )?;
     }
-    for (i, (n, c)) in legende(&page.colonnes).into_iter().enumerate() {
+    for (i, (n, c)) in legende(page).into_iter().enumerate() {
         let x = 160 + i * 190;
         write!(
             s,
@@ -188,13 +188,13 @@ pub fn pdf(page: &Page, titres: &[&str], lignes: &[Vec<String>]) -> Vec<u8> {
         }
     }
     let mut y = 170.;
-    if page.groupes.is_empty() {
+    if page.groupes.is_empty() && page.controle.is_empty() {
         let t = tracer(&page.colonnes, G + 36., y + 24., w - 36., 200.);
         let mut x = G + 36.;
-        for (n, c) in legende(&page.colonnes) {
+        for (n, c) in legende(page) {
             s.fill_rgb(x, y, 7., 7., rgb(c));
-            s.text(false, 7.5, 0.3, x + 11., y + 6.5, n);
-            x += 22. + s.width(false, 7.5, n);
+            s.text(false, 7.5, 0.3, x + 11., y + 6.5, &n);
+            x += 22. + s.width(false, 7.5, &n);
         }
         for (h, n) in &t.axe {
             s.line(G + 36., *h, G + w, *h, 0.87);
@@ -274,6 +274,9 @@ mod tests {
             }],
             objectifs: vec![],
             groupes: vec![],
+            colonnes_groupes: 7,
+            compare: Some("2025-26".into()),
+            controle: vec![],
         };
         let image = png(&page).unwrap();
         let pdf = pdf(

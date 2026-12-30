@@ -7,7 +7,7 @@
 //! relire toutes les fiches, et des dizaines de milliers de lignes s'y sentiraient.
 
 use crate::ids::SpaceId;
-use crate::jours::{days_from_ymd, ymd};
+use crate::jours::days_from_ymd;
 use crate::pilotage::Exercice;
 use crate::texte::fold;
 use serde::{Deserialize, Serialize};
@@ -710,18 +710,69 @@ pub fn ranger(
         .collect()
 }
 
-/// L'année de début du premier et du dernier exercice qui ont des pièces, dates étranges exclues.
-pub fn exercices(v: &[Ancien], debut: u32, aujourdhui: i64) -> Option<(i64, i64)> {
-    let (a, _, _) = ymd(aujourdhui);
-    let annees = v
-        .iter()
-        .flat_map(|d| &d.pieces)
-        .map(|p| Exercice::de(p.date, debut).annee)
-        .filter(|x| (1990..=a + 1).contains(x));
-    annees.fold(None, |r, x| match r {
-        None => Some((x, x)),
-        Some((min, max)) => Some((x.min(min), x.max(max))),
-    })
+/// Ce que le Pilotage lit d'un ancien dossier : tiré une fois, relu à chaque dessin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resume {
+    pub numero: u32,
+    pub client: String,
+    pub clos: bool,
+    pub sommes: Sommes,
+    /// Jour et montant HT de chaque facture.
+    pub factures: Vec<(i64, i64)>,
+    /// Jour, groupe d'activités et montant HT facturé.
+    pub activites: Vec<(i64, String, i64)>,
+}
+
+impl Resume {
+    pub fn de(d: &Ancien) -> Resume {
+        let mut factures = vec![];
+        let mut par_groupe: BTreeMap<(i64, &str), i64> = BTreeMap::new();
+        for p in d.pieces.iter().filter(|p| p.role() == Role::Facture) {
+            factures.push((p.date, p.sommes().ventes));
+            for l in &p.lignes {
+                *par_groupe.entry((p.date, &l.groupe)).or_default() += l.vente;
+            }
+        }
+        Resume {
+            numero: d.numero,
+            client: d.client.clone(),
+            clos: d.archive,
+            sommes: d.sommes(),
+            factures,
+            activites: par_groupe
+                .into_iter()
+                .map(|((j, g), v)| (j, g.to_owned(), v))
+                .collect(),
+        }
+    }
+    /// Facturé moins achats, avec ou sans les ajustements.
+    pub fn marge_brute(&self, ajustements: bool) -> i64 {
+        let s = &self.sommes;
+        let a = if ajustements {
+            s.ajust_ventes - s.ajust_achats
+        } else {
+            0
+        };
+        s.ventes - s.achats + a
+    }
+}
+
+/// Le contrôle comptable d'un exercice : ses pièces qui comptent, mois par mois.
+pub fn controle(v: &[Ancien], ex: Exercice) -> [Sommes; 12] {
+    let mut r = [Sommes::default(); 12];
+    for (_, p) in pieces_de(v, ex) {
+        if let Some(m) = ex.mois_de(p.date) {
+            r[m] += p.sommes();
+        }
+    }
+    r
+}
+
+/// Les pièces d'un exercice qui comptent dans les totaux, avec leur dossier.
+pub fn pieces_de(v: &[Ancien], ex: Exercice) -> impl Iterator<Item = (&Ancien, &Piece)> {
+    v.iter()
+        .flat_map(|d| d.pieces.iter().map(move |p| (d, p)))
+        .filter(move |(_, p)| ex.mois_de(p.date).is_some() && p.sommes() != Sommes::default())
 }
 
 #[cfg(test)]

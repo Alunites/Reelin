@@ -360,17 +360,19 @@ impl Catalogue {
         let d = self.dossiers.iter().find(|d| d.id == id)?;
         Some((d.id.clone(), d.nom.clone()))
     }
+    /// Le dossier de premier niveau de celui-ci (lui-même, s'il n'a pas de parent).
+    pub fn premier_niveau(&self, id: &str) -> Option<&DossierCat> {
+        let d = self.dossier(id)?;
+        match &d.parent {
+            Some(p) => self.dossier(p),
+            None => Some(d),
+        }
+    }
     /// D-66 (maquette « CatalogueGardeFous ») : le code d'une activité nouvelle, trois lettres
     /// du dossier de premier niveau (« Tournage » : TOU ; sans dossier : ACT) et le numéro qui
     /// suit le plus haut de ce préfixe. Donné une fois, il ne change plus.
     pub fn code_suivant(&self, dossier: Option<&str>) -> String {
-        let haut = dossier.and_then(|d| {
-            let x = self.dossier(d)?;
-            match &x.parent {
-                Some(p) => self.dossier(p),
-                None => Some(x),
-            }
-        });
+        let haut = dossier.and_then(|d| self.premier_niveau(d));
         let lettres: String = haut
             .map(|d| crate::texte::fold(&d.nom))
             .unwrap_or_default()

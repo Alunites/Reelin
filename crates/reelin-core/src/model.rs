@@ -449,6 +449,12 @@ pub struct Reglages {
     /// Objectifs de marge brute en points de base, sous les mêmes clés.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub objectifs_marge: std::collections::BTreeMap<String, u32>,
+    /// Anciens dossiers : le dossier du catalogue où compter un groupe d'activités (par noms).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub activites_anciennes: std::collections::BTreeMap<String, String>,
+    /// Anciens dossiers : leurs ajustements comptent dans les marges.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ajustements: bool,
     /// Bac à sable : jour (`AAAA-MM-JJ`) où les échéances du jeu d'essai ont été recalées.
     pub jour_essai: String,
     /// L'habillage d'Alunites : documents sans marque, et CGV par défaut de toutes les marques.
@@ -484,6 +490,8 @@ impl Default for Reglages {
             debut_exercice: 11,
             objectifs: Default::default(),
             objectifs_marge: Default::default(),
+            activites_anciennes: Default::default(),
+            ajustements: false,
             jour_essai: String::new(),
             habillage: Habillage::default(),
             en_service: 0,

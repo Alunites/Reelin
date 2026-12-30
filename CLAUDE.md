@@ -223,9 +223,17 @@ Fait le 25/12 (premiers retours d'essai) :
 - **Connexions** (L-49) : `screens/connexions.rs`, une ligne par service (`Service`, `ligne` dit l'état d'après ce que Reelin sait, sans date inventée) et un panneau « Régler ». C'est le seul endroit où une liaison se règle : un autre écran montre l'état et y mène (`ouvrir_connexion`, ou `Demande` depuis le socle). Les droits de prospection sont dans Profils et droits.
 - **Boîte mail de l'organisation** : en organisation d'essai, aucun envoi et aucun contact synchronisé.
 
+Fait le 30/12 (go du propriétaire, codé sans maquette ; données inventées seulement) :
+- **Facturation** : par lignes ou par pourcentage d'un devis, délais de paiement, numéros par exercice.
+- **Cachet d'un intermittent** (`reelin_core::intermittents`, `screens/bill_cachet.rs`) : on tape le cachet, Reelin en tire le coût pour l'entreprise par un coefficient réglable. Ce n'est pas une paie. Un coût venu de l'ancien logiciel a déjà ses charges : ne jamais le multiplier.
+- **Anciens dossiers** (`reelin_core::anciens`, `reelin-socle/src/anciens.rs`, `screens/bill_anciens.rs`, sorte `r.past`) : l'export complet de l'ancien logiciel (texte, 35 colonnes) est lu, contrôlé et montré avant d'être écrit d'un seul Ctrl+Z ; une ligne illisible bloque tout ; le relire n'écrit que ce qui a changé et ne supprime rien. Rangés par 50 et compressés (l'organisation vit en mémoire et se relit entière à chaque changement), lus une fois (`anciens::Lus`). Lecture seule : un ancien dossier n'est ni un dossier, ni une facture de Reelin, et n'entre pas dans la prospection. Les nouveaux numéros de dossier suivent le plus haut repris. Coûts et marges : droit « Voir coûts et marges », ou case par personne (`Profils::marges_anciens`).
+- **Le vrai export ne se lit jamais ici** : le propriétaire l'importe lui-même et ne rend que le « rapport sans données » (`anciens::rapport`). Les essais et la démonstration emploient `anciens_exemple::exemple`.
+- **Pilotage par exercice** : `pilotage::Annees` (l'exercice montré, celui auquel on le compare), filtre par client, vue par activité (dossiers du catalogue ; un groupe ancien s'y rattache par `Reglages::activites_anciennes`), « Contrôle comptable » mois par mois avec le détail des pièces en Excel. Un exercice terminé n'a que du facturé. Le chiffre d'affaires vient des factures seules ; les ajustements restent à part tant que la comptabilité n'a pas dit ce qu'ils corrigent (`Reglages::ajustements`).
+
 Suite :
 1. Rapprochement bancaire : dans Sage tant que la comptabilité y est.
 2. Serveur : espace des coûts, robot.
 3. Dossier « Gérable en externe » : un espace à lui sur le serveur, coûts prévus hors du devis ; à essayer sur un serveur local avant toute étiquette.
 4. Coûts et exports comptables : à revoir avec la comptabilité (L-14) ; tout y est réglable.
 5. Facture électronique : choisir la plateforme avec la comptabilité, puis la relier.
+6. Bascule : les anciens dossiers encore ouverts à reprendre comme de vrais dossiers, une étape à part, juste avant la mise en service.

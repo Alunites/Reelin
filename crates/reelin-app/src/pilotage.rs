@@ -8,8 +8,15 @@ use reelin_socle::billing::VersReelin;
 
 pub use reelin_core::pilotage::*;
 
-/// Les chiffres de l'exercice qui contient `aujourdhui`.
-pub fn calculer(s: &Session, base: &Base, aujourdhui: i64, filtre: &Filtre) -> Chiffres {
+/// Les chiffres d'un exercice, anciens dossiers compris.
+pub fn calculer(
+    s: &Session,
+    base: &Base,
+    aujourdhui: i64,
+    annees: Annees,
+    filtre: &Filtre,
+) -> Chiffres {
+    let anciens = reelin_socle::anciens::resumes(s);
     let dossiers = b::projects(s)
         .into_iter()
         .map(|pr| DossierChiffre {
@@ -29,8 +36,11 @@ pub fn calculer(s: &Session, base: &Base, aujourdhui: i64, filtre: &Filtre) -> C
         achats: b::purchases(s),
         dossiers,
         base,
+        anciens: &anciens,
+        couts_anciens: reelin_socle::anciens::voit_couts(s),
+        catalogue: reelin_socle::catalogue::catalogue(s),
     };
-    reelin_core::pilotage::calculer(&e, aujourdhui, filtre)
+    reelin_core::pilotage::calculer(&e, aujourdhui, annees, filtre)
 }
 
 /// Objectifs fictifs de l'exercice en cours, pour le jeu d'essai.
@@ -55,6 +65,12 @@ pub struct Page {
     pub colonnes: Vec<Colonne>,
     pub objectifs: Vec<LigneObjectif>,
     pub groupes: Vec<LigneGroupe>,
+    /// Les colonnes de ce tableau qui ont un sens : une activité n'a que du facturé.
+    pub colonnes_groupes: usize,
+    /// L'exercice comparé, s'il y en a un.
+    pub compare: Option<String>,
+    /// Le contrôle comptable : un mois par ligne, puis le total.
+    pub controle: Vec<(String, reelin_core::anciens::Sommes)>,
 }
 
 pub enum Etat {
@@ -84,7 +100,10 @@ pub struct Colonne {
 pub struct LigneGroupe {
     pub nom: String,
     pub g: Groupe,
+    /// Le facturé de l'exercice comparé.
+    pub avant: Option<i64>,
     pub dossiers: std::collections::BTreeSet<reelin_core::ids::PageId>,
+    pub anciens: std::collections::BTreeSet<u32>,
 }
 
 #[derive(Clone, Default)]

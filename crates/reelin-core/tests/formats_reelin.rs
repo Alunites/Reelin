@@ -752,6 +752,8 @@ fn rapport() -> String {
             debut_exercice: 11,
             objectifs: [("2026-27/1".to_string(), 1_000_000)].into_iter().collect(),
             objectifs_marge: [("2026-27/1".to_string(), 6_000)].into_iter().collect(),
+            activites_anciennes: [("Tournages".to_string(), "Tournage".to_string())].into(),
+            ajustements: true,
             jour_essai: "2027-01-01".into(),
             habillage: Default::default(),
             en_service: 12,

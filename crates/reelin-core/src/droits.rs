@@ -465,6 +465,22 @@ mod tests {
         assert!(!v.contains(&Facturer) && !v.contains(&Prospection) && !v.contains(&Ia));
     }
 
+    /// La case « anciens dossiers » s'ajoute au profil, sans ouvrir les marges d'aujourd'hui.
+    #[test]
+    fn les_marges_des_anciens_dossiers_se_donnent_a_une_personne() {
+        let mut b = base("Léa");
+        let coche = |p: &mut Profils| {
+            crate::prospection::Droits::basculer(&mut p.marges_anciens, &quelqu_un("Léa"))
+        };
+        b.regler_profils(true, coche, 1).unwrap();
+        let v = b.mes_droits(false);
+        assert!(v.contains(&MargesAnciens) && !v.contains(&Marges));
+        b.regler_profils(true, Profils::reprendre, 2).unwrap();
+        assert!(b.mes_droits(false).contains(&MargesAnciens));
+        b.regler_profils(true, coche, 3).unwrap();
+        assert!(!b.mes_droits(false).contains(&MargesAnciens));
+    }
+
     #[test]
     fn un_profil_par_personne_et_un_par_defaut() {
         let mut b = base("Léa");

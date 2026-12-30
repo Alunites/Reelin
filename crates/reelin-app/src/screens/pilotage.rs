@@ -23,6 +23,9 @@ pub enum Vue {
     Marques,
     Responsables,
     Clients,
+    Activites,
+    /// Les totaux des anciens dossiers, à rapprocher de la comptabilité.
+    Controle,
     Tresorerie,
 }
 
@@ -30,7 +33,11 @@ pub enum Vue {
 enum Menu {
     Marques,
     Responsables,
+    Exercice,
+    Comparer,
     Exporter,
+    /// Le dossier du catalogue où compter un groupe de l'ancien logiciel.
+    Rattacher(usize),
     /// Le détail d'une colonne du graphique.
     Colonne(usize),
 }
@@ -48,9 +55,11 @@ pub struct PilotageUi {
     pub vue: Vue,
     /// 0 l'exercice, 1 à 3 un quadrimestre.
     periode: u8,
-    n1: bool,
+    /// L'exercice montré, s'il n'est pas celui d'aujourd'hui, et celui qu'on lui compare.
+    pub annees: Annees,
     par_mois: bool,
     filtre: Filtre,
+    client: Option<(Entity<InputState>, Subscription)>,
     menu: Option<Menu>,
     case: Option<Case>,
     pub tresorerie: super::tresorerie::TresorerieUi,
@@ -95,7 +104,7 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
     let s = app.session(cx)?;
     let ui = &app.pilotage;
     let jour = reelin_socle::screens::commun::today();
-    let c = calculer(s, &app.base, jour, &ui.filtre);
+    let c = calculer(s, &app.base, jour, ui.annees, &ui.filtre);
     let ex = c.exercice?;
     let r = &app.base.reglages;
     let limite = b::limite(s);
@@ -110,7 +119,9 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
     let per = periode(ui.periode);
     let g = c.total(per);
     let nette = c.marge_nette(per);
-    let ce_mois = ex.mois_de(jour).unwrap_or(0);
+    // Un exercice terminé a tous ses quadrimestres derrière lui.
+    let ce_mois = ex.mois_de(jour).unwrap_or(11);
+    let compare = (ui.annees.compare).and(c.compare).map(Exercice::nom);
     let quads: Vec<usize> = match ui.periode {
         0 => vec![1, 2, 3],
         q => vec![q as usize],
@@ -144,9 +155,11 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
             nom: "Facturé",
             valeur: eur(g.facture),
             sous: match (vise.filter(|v| *v > 0), evolution) {
-                (_, Some(e)) if ui.n1 => {
-                    format!("{}{e} % sur N-1", if e > 0 { "+ " } else { "" })
-                }
+                (_, Some(e)) if compare.is_some() => format!(
+                    "{}{e} % sur {}",
+                    if e > 0 { "+ " } else { "" },
+                    compare.as_deref().unwrap_or_default()
+                ),
                 (Some(v), _) => format!("{} % de l'objectif", part(g.facture, v)),
                 _ => "HT, sur la période".into(),
             },
@@ -209,7 +222,7 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
                 nom: nom_du_mois(ex, m).to_owned(),
                 mois: (m, m + 1),
                 g: c.total((m, m + 1)),
-                n1: ui.n1.then(|| c.facture_n1[m]),
+                n1: compare.is_some().then(|| c.facture_n1[m]),
                 objectif: None,
             })
             .collect()
@@ -222,18 +235,30 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
                     nom: l.nom.clone(),
                     mois: p,
                     g: l.g.clone(),
-                    n1: ui.n1.then(|| Chiffres::somme(&c.facture_n1, p)),
+                    n1: compare.is_some().then(|| Chiffres::somme(&c.facture_n1, p)),
                     objectif: l.objectif,
                 }
             })
             .collect()
     };
     let groupes = grouper(app, &c, ui.vue, per);
+    let mut controle = vec![];
+    if ui.vue == Vue::Controle && reelin_socle::anciens::voit_couts(s) {
+        let v = reelin_core::anciens::controle(&reelin_socle::anciens::anciens(s), ex);
+        let mut total = reelin_core::anciens::Sommes::default();
+        for (m, x) in v.into_iter().enumerate().take(per.1).skip(per.0) {
+            total += x;
+            controle.push((nom_du_mois(ex, m).to_owned(), x));
+        }
+        controle.push(("Total".into(), total));
+    }
     let titre = match ui.vue {
         Vue::Ensemble | Vue::Tresorerie => "Chiffre d'affaires et marge",
         Vue::Marques => "Par marque",
         Vue::Responsables => "Par responsable",
         Vue::Clients => "Par client",
+        Vue::Activites => "Par activité",
+        Vue::Controle => "Contrôle comptable",
     };
     let mut sous = format!("Exercice {}", ex.nom());
     if ui.periode > 0 {
@@ -245,6 +270,12 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
     if let Some(r) = &ui.filtre.responsable {
         sous += &format!(" · {}", nom_ou(r, "Sans responsable"));
     }
+    if let Some(x) = &ui.filtre.client {
+        sous += &format!(" · client « {x} »");
+    }
+    if let Some(x) = &compare {
+        sous += &format!(" · comparé à {x}");
+    }
     let page = Page {
         titre,
         sous,
@@ -252,6 +283,13 @@ fn preparer(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<(Chiffres, Exerc
         colonnes,
         objectifs: lignes,
         groupes,
+        colonnes_groupes: match (ui.vue, &compare) {
+            (Vue::Activites, None) => 3,
+            (Vue::Activites, Some(_)) => 5,
+            _ => 7,
+        },
+        compare,
+        controle,
     };
     Some((c, ex, page))
 }
@@ -270,16 +308,32 @@ fn nom_marque(app: &ReelinApp, id: &str) -> String {
 /// Les lignes d'une vue. Marques et clients par chiffre d'affaires ; les personnes par ordre
 /// alphabétique, jamais classées.
 fn grouper(app: &ReelinApp, c: &Chiffres, vue: Vue, per: (usize, usize)) -> Vec<LigneGroupe> {
-    if vue == Vue::Ensemble {
+    if matches!(vue, Vue::Ensemble | Vue::Controle) {
         return vec![];
+    }
+    let comparer = app.pilotage.annees.compare.is_some();
+    if vue == Vue::Activites {
+        return par_activite(c, per, comparer);
     }
     let cle = |m: &Mouvement| match vue {
         Vue::Marques => marque_de(&app.base, m.page),
         Vue::Responsables => m.responsable.clone(),
         _ => m.client.clone(),
     };
-    let mut v: Vec<LigneGroupe> = c
-        .par(per, cle)
+    let mut avant = c.par_avant(per, cle);
+    let mut lignes = c.par(per, cle);
+    // Un client de l'exercice comparé, sans rien dans celui-ci, a aussi sa ligne.
+    if comparer {
+        for k in avant.keys() {
+            if !lignes.iter().any(|g| g.cle == *k) {
+                lignes.push(Groupe {
+                    cle: k.clone(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    let mut v: Vec<LigneGroupe> = lignes
         .into_iter()
         .map(|g| LigneGroupe {
             nom: match vue {
@@ -288,6 +342,8 @@ fn grouper(app: &ReelinApp, c: &Chiffres, vue: Vue, per: (usize, usize)) -> Vec<
                 _ => nom_ou(&g.cle, "Sans client"),
             },
             dossiers: c.dossiers(per, |m| cle(m) == g.cle),
+            anciens: c.anciens(per, |m| cle(m) == g.cle),
+            avant: comparer.then(|| avant.remove(&g.cle).unwrap_or(0)),
             g,
         })
         .collect();
@@ -296,6 +352,38 @@ fn grouper(app: &ReelinApp, c: &Chiffres, vue: Vue, per: (usize, usize)) -> Vec<
     } else {
         v.sort_by_key(|l| std::cmp::Reverse(l.g.ca()));
     }
+    v
+}
+
+/// Le facturé par activité : le dossier du catalogue, ou le groupe de l'ancien logiciel.
+fn par_activite(c: &Chiffres, per: (usize, usize), comparer: bool) -> Vec<LigneGroupe> {
+    let mut v: std::collections::BTreeMap<&str, LigneGroupe> = Default::default();
+    for (l, avant) in [(&c.activites, false), (&c.activites_avant, true)] {
+        if avant && !comparer {
+            continue;
+        }
+        for a in l.iter().filter(|a| (per.0..per.1).contains(&a.mois)) {
+            let x = v.entry(&a.nom).or_insert_with(|| LigneGroupe {
+                nom: nom_ou(&a.nom, "Sans activité"),
+                g: Groupe {
+                    cle: a.nom.clone(),
+                    ..Default::default()
+                },
+                avant: comparer.then_some(0),
+                dossiers: Default::default(),
+                anciens: Default::default(),
+            });
+            if avant {
+                x.avant = x.avant.map(|v| v + a.ca);
+            } else {
+                x.g.facture += a.ca;
+                x.dossiers.extend(a.page);
+                x.anciens.extend(a.ancien);
+            }
+        }
+    }
+    let mut v: Vec<LigneGroupe> = v.into_values().collect();
+    v.sort_by_key(|l| std::cmp::Reverse(l.g.facture));
     v
 }
 
@@ -436,9 +524,26 @@ fn segments(
 pub fn render(
     app: &mut ReelinApp,
     t: &Tokens,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
+    if app.pilotage.client.is_none() {
+        let champ = cx.new(|cx| InputState::new(window, cx).placeholder("Client"));
+        let suivi = cx.subscribe(&champ, |this, champ, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                let v = champ.read(cx).value().trim().to_owned();
+                this.pilotage.filtre.client = (!v.is_empty()).then_some(v);
+                cx.notify();
+            }
+        });
+        app.pilotage.client = Some((champ, suivi));
+    }
+    let couts_anciens = (app.session(cx)).is_some_and(|s| {
+        reelin_socle::anciens::voit_couts(s) && !reelin_socle::anciens::resumes(s).is_empty()
+    });
+    if app.pilotage.vue == Vue::Controle && !couts_anciens {
+        app.pilotage.vue = Vue::Ensemble;
+    }
     let Some((c, ex, page)) = preparer(app, cx) else {
         return div().size_full();
     };
@@ -449,7 +554,7 @@ pub fn render(
     if (!voit || limite) && app.pilotage.vue == Vue::Tresorerie {
         app.pilotage.vue = Vue::Ensemble;
     }
-    let side = colonne(app, &c, voit, t, cx);
+    let side = colonne(app, &c, voit, couts_anciens, t, cx);
     if app.exports.ouvert {
         return div()
             .size_full()
@@ -475,8 +580,10 @@ pub fn render(
         .flex()
         .flex_col()
         .gap(px(14.))
-        .child(entete(app, ex, t, cx))
-        .child(tuiles(&page, t));
+        .child(entete(app, &c, ex, t, cx));
+    if app.pilotage.vue != Vue::Controle {
+        corps = corps.child(tuiles(&page, t));
+    }
     if app.pilotage.vue == Vue::Ensemble {
         corps = corps
             .child(graphique(app, &c, &page, t, cx))
@@ -493,8 +600,10 @@ pub fn render(
                 t,
             ));
         }
+    } else if app.pilotage.vue == Vue::Controle {
+        corps = corps.child(controle(app, &page, droit, t, cx));
     } else {
-        corps = corps.child(groupes(app, &page, t, cx));
+        corps = corps.child(groupes(app, &page, droit, t, cx));
     }
     div().size_full().flex().child(side).child(corps)
 }
@@ -503,6 +612,7 @@ fn colonne(
     app: &ReelinApp,
     c: &Chiffres,
     voit: bool,
+    couts_anciens: bool,
     t: &Tokens,
     cx: &mut Context<ReelinApp>,
 ) -> Div {
@@ -512,7 +622,12 @@ fn colonne(
         ("pl-marques", "Par marque", Vue::Marques),
         ("pl-responsables", "Par responsable", Vue::Responsables),
         ("pl-clients", "Par client", Vue::Clients),
+        ("pl-activites", "Par activité", Vue::Activites),
+        ("pl-controle", "Contrôle comptable", Vue::Controle),
     ] {
+        if vue == Vue::Controle && !couts_anciens {
+            continue;
+        }
         let on = !app.exports.ouvert && app.pilotage.vue == vue;
         side = side.child(clic(
             kit::side_item(id, t, nom, None, None, on),
@@ -600,7 +715,80 @@ fn colonne(
     ))
 }
 
-fn entete(app: &ReelinApp, ex: Exercice, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+/// Un choix d'exercice : celui que l'on regarde, ou celui auquel on le compare.
+fn choix_exercice(
+    app: &ReelinApp,
+    m: Menu,
+    c: &Chiffres,
+    ex: Exercice,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let nom = |annee: i64| Exercice { annee, ..ex }.nom();
+    let regarde = m == Menu::Exercice;
+    let mut boite = ui::menu_box(t);
+    let mut entrees: Vec<(Option<i64>, String)> = vec![];
+    if !regarde {
+        entrees.push((None, "Aucune comparaison".into()));
+        // Même sans facture, l'exercice d'avant se compare : il vaut zéro.
+        let avant = ex.annee - 1;
+        if !c.annees.contains(&avant) {
+            entrees.push((Some(avant), nom(avant)));
+        }
+    }
+    entrees.extend(
+        (c.annees.iter().rev())
+            .filter(|a| regarde || **a != ex.annee)
+            .map(|a| (Some(*a), nom(*a))),
+    );
+    for (i, (annee, n)) in entrees.into_iter().enumerate() {
+        boite = boite.child(clic(
+            ui::menu_item(format!("pl-{m:?}-{i}"), t, None, n, false),
+            cx,
+            move |this, _, _| {
+                let a = &mut this.pilotage.annees;
+                if regarde {
+                    a.exercice = annee;
+                    a.compare = a.compare.filter(|x| Some(*x) != annee);
+                } else {
+                    a.compare = annee;
+                }
+                this.pilotage.menu = None;
+                this.pilotage.case = None;
+            },
+        ));
+    }
+    let chevron = ui::icon("chevron", 12., t.text_muted);
+    let bouton = if regarde {
+        ui::button("pl-exercices", t, BtnKind::Ghost, false)
+            .text_size(TEXT_LG)
+            .child(format!("Exercice {}", ex.nom()))
+    } else {
+        let actif = app.pilotage.annees.compare;
+        ui::button(
+            "pl-n1",
+            t,
+            if actif.is_some() {
+                BtnKind::Primary
+            } else {
+                BtnKind::Default
+            },
+            false,
+        )
+        .child(actif.map_or("Comparer à…".to_owned(), |a| {
+            format!("Comparé à {}", nom(a))
+        }))
+    };
+    avec_menu(app, m, bouton.child(chevron), Some(boite), t, cx)
+}
+
+fn entete(
+    app: &ReelinApp,
+    c: &Chiffres,
+    ex: Exercice,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
     let marques = app
         .base
         .marques
@@ -624,7 +812,6 @@ fn entete(app: &ReelinApp, ex: Exercice, t: &Tokens, cx: &mut Context<ReelinApp>
         .enumerate()
         .map(|(i, n)| ((*n).to_owned(), nom_periode(ex, periode(i as u8))))
         .collect();
-    let n1 = app.pilotage.n1;
     let mut boite = ui::menu_box(t);
     for (id, icone, nom, format) in [
         (
@@ -636,8 +823,16 @@ fn entete(app: &ReelinApp, ex: Exercice, t: &Tokens, cx: &mut Context<ReelinApp>
         ("pl-ex-csv", "table", "Données affichées, CSV", Format::Csv),
         ("pl-ex-png", "image", "Graphique, image PNG", Format::Png),
         ("pl-ex-pdf", "file", "Page, PDF", Format::Pdf),
+        (
+            "pl-ex-pieces",
+            "table",
+            "Détail des pièces, Excel",
+            Format::Pieces,
+        ),
     ] {
-        if format == Format::Png && app.pilotage.vue != Vue::Ensemble {
+        if format == Format::Png && app.pilotage.vue != Vue::Ensemble
+            || format == Format::Pieces && app.pilotage.vue != Vue::Controle
+        {
             continue;
         }
         boite = boite.child(clic(
@@ -654,8 +849,12 @@ fn entete(app: &ReelinApp, ex: Exercice, t: &Tokens, cx: &mut Context<ReelinApp>
         .flex_wrap()
         .items_center()
         .gap(px(8.))
-        .child(kit::heading(t, format!("Exercice {}", ex.nom())))
+        .child(choix_exercice(app, Menu::Exercice, c, ex, t, cx))
         .child(div().flex_1())
+        .children(
+            (app.pilotage.client.as_ref())
+                .map(|(champ, _)| div().w(px(130.)).child(Input::new(champ).cleanable(true))),
+        )
         .child(filtre(app, Menu::Marques, "Marques", marques, t, cx))
         .child(filtre(
             app,
@@ -673,20 +872,7 @@ fn entete(app: &ReelinApp, ex: Exercice, t: &Tokens, cx: &mut Context<ReelinApp>
             cx,
             |u, i| u.periode = i as u8,
         ))
-        .child(clic(
-            crate::app::bouton(
-                "pl-n1",
-                t,
-                if n1 {
-                    BtnKind::Primary
-                } else {
-                    BtnKind::Default
-                },
-                "Comparer à N-1",
-            ),
-            cx,
-            |this, _, _| this.pilotage.n1 = !this.pilotage.n1,
-        ))
+        .child(choix_exercice(app, Menu::Comparer, c, ex, t, cx))
         .child(avec_menu(
             app,
             Menu::Exporter,
@@ -771,7 +957,6 @@ fn graphique(
             .child(nom.to_owned())
     };
     let carre = || div().size(px(10.)).rounded(px(2.));
-    let n1 = app.pilotage.n1;
     let vise = page.colonnes.iter().any(|x| x.objectif.is_some());
     let titre = div()
         .flex()
@@ -797,8 +982,8 @@ fn graphique(
         .when(vise, |d| {
             d.child(legende(div().w(px(14.)).h(px(2.)).bg(t.text), "Objectif"))
         })
-        .when(n1, |d| {
-            d.child(legende(carre().bg(t.text_faint), "Facturé N-1"))
+        .when_some(page.compare.as_ref(), |d, x| {
+            d.child(legende(carre().bg(t.text_faint), &format!("Facturé {x}")))
         })
         .child(segments(
             "pl-grain",
@@ -934,7 +1119,7 @@ fn detail(c: &Chiffres, col: &Colonne, t: &Tokens, cx: &mut Context<ReelinApp>) 
         lignes.push(("Marge brute", format!("{} · {}", eur(g.marge), taux(x))));
     }
     lignes.extend(col.objectif.map(|o| ("Objectif", eur(o))));
-    lignes.extend(col.n1.map(|v| ("Facturé N-1", eur(v))));
+    lignes.extend(col.n1.map(|v| ("Facturé, exercice comparé", eur(v))));
     let mut d = ui::menu_box(t)
         .w(px(250.))
         .p(px(12.))
@@ -950,7 +1135,9 @@ fn detail(c: &Chiffres, col: &Colonne, t: &Tokens, cx: &mut Context<ReelinApp>) 
         );
     }
     let pages = c.dossiers(col.mois, |_| true);
+    let anciens = c.anciens(col.mois, |_| true);
     let nom = col.nom.clone();
+    let nom_anciens = col.nom.clone();
     d.when(!pages.is_empty(), |d| {
         d.child(div().pt(px(4.)).flex().child(clic(
             crate::app::bouton(
@@ -965,6 +1152,22 @@ fn detail(c: &Chiffres, col: &Colonne, t: &Tokens, cx: &mut Context<ReelinApp>) 
             ),
             cx,
             move |this, _, cx| this.voir_dossiers(nom.clone(), pages.clone(), cx),
+        )))
+    })
+    .when(!anciens.is_empty(), |d| {
+        d.child(div().pt(px(4.)).flex().child(clic(
+            crate::app::bouton(
+                "pl-ouvrir-anciens",
+                t,
+                BtnKind::Default,
+                &reelin_socle::i18n::plural(
+                    anciens.len(),
+                    "Ouvrir l'ancien dossier",
+                    "Ouvrir les {} anciens dossiers",
+                ),
+            ),
+            cx,
+            move |this, _, cx| this.voir_anciens(nom_anciens.clone(), anciens.clone(), cx),
         )))
     })
 }
@@ -1136,7 +1339,13 @@ fn points(bp: i64) -> String {
     )
 }
 
-fn groupes(app: &ReelinApp, page: &Page, t: &Tokens, cx: &mut Context<ReelinApp>) -> Div {
+fn groupes(
+    app: &ReelinApp,
+    page: &Page,
+    droit: bool,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
     let l = [
         None,
         Some(80.),
@@ -1147,9 +1356,26 @@ fn groupes(app: &ReelinApp, page: &Page, t: &Tokens, cx: &mut Context<ReelinApp>
         Some(70.),
     ];
     let mut tete = rangee(t, true);
-    for (w, n) in l.into_iter().zip(TITRES_GROUPES) {
+    for (w, n) in (l.into_iter().zip(titres_groupes(page))).take(page.colonnes_groupes) {
         tete = tete.child(cellule(w, n));
     }
+    // Les groupes de l'ancien logiciel, pour qui les rattache au catalogue.
+    let rattache = droit && app.pilotage.vue == Vue::Activites;
+    let (dossiers_cat, anciens_groupes) = match app.session(cx) {
+        Some(s) if rattache => (
+            (reelin_socle::catalogue::catalogue(s).dossiers.into_iter())
+                .filter(|d| d.parent.is_none())
+                .map(|d| d.nom)
+                .collect::<Vec<_>>(),
+            (reelin_socle::anciens::resumes(s).iter())
+                .flat_map(|r| r.activites.iter().map(|a| a.1.as_str()))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>(),
+        ),
+        _ => Default::default(),
+    };
     let mut d = carte(t)
         .gap(px(0.))
         .child(
@@ -1175,7 +1401,22 @@ fn groupes(app: &ReelinApp, page: &Page, t: &Tokens, cx: &mut Context<ReelinApp>
                 .rounded_full()
                 .bg(kit::brand_color(t, c.as_deref().unwrap_or("#8f8f8f")))
         });
-        let (nom, pages) = (x.nom.clone(), x.dossiers.clone());
+        let (nom, pages, anciens) = (x.nom.clone(), x.dossiers.clone(), x.anciens.clone());
+        let menu = (rattache && !dossiers_cat.is_empty())
+            .then(|| rattacher(app, i, &x.g.cle, &dossiers_cat, &anciens_groupes, t, cx))
+            .flatten();
+        let [troisieme, quatrieme] = match x.avant {
+            Some(v) => [eur(v), signe(x.g.facture - v)],
+            None => [eur(x.g.en_cours), eur(x.g.probable)],
+        };
+        let valeurs = [
+            (x.dossiers.len() + x.anciens.len()).to_string(),
+            eur(x.g.facture),
+            troisieme,
+            quatrieme,
+            x.g.taux().map_or("—".to_owned(), |_| eur(x.g.marge)),
+            x.g.taux().map_or("—".to_owned(), taux),
+        ];
         d = d.child(clic(
             rangee(t, false)
                 .id(SharedString::from(format!("pl-groupe-{i}")))
@@ -1186,30 +1427,231 @@ fn groupes(app: &ReelinApp, page: &Page, t: &Tokens, cx: &mut Context<ReelinApp>
                         .items_center()
                         .gap(px(8.))
                         .children(couleur)
-                        .child(div().font_weight(W_MEDIUM).child(x.nom.clone())),
+                        .child(div().font_weight(W_MEDIUM).child(x.nom.clone()))
+                        .children(menu),
                 )
-                .child(cellule(l[1], x.dossiers.len().to_string()))
-                .child(cellule(l[2], eur(x.g.facture)))
-                .child(cellule(l[3], eur(x.g.en_cours)))
-                .child(cellule(
-                    l[4],
-                    div().text_color(t.text_muted).child(eur(x.g.probable)),
-                ))
-                .child(cellule(
-                    l[5],
-                    x.g.taux().map_or("—".to_owned(), |_| eur(x.g.marge)),
-                ))
-                .child(cellule(l[6], x.g.taux().map_or("—".to_owned(), taux))),
+                .children(
+                    (l.into_iter().skip(1).zip(valeurs.into_iter().enumerate()))
+                        .take(page.colonnes_groupes - 1)
+                        .map(|(w, (k, v))| {
+                            cellule(
+                                w,
+                                div().when(k == 3, |d| d.text_color(t.text_muted)).child(v),
+                            )
+                        }),
+                ),
             cx,
             move |this, _, cx| {
                 if !pages.is_empty() {
                     this.voir_dossiers(nom.clone(), pages.clone(), cx)
+                } else if !anciens.is_empty() {
+                    this.voir_anciens(nom.clone(), anciens.clone(), cx)
                 }
             },
         ));
     }
     d
 }
+
+/// « Compter avec… » : le dossier du catalogue où ranger un groupe de l'ancien logiciel, ou les
+/// groupes déjà rattachés à cette ligne, à en retirer.
+fn rattacher(
+    app: &ReelinApp,
+    i: usize,
+    cle: &str,
+    dossiers: &[String],
+    anciens: &std::collections::BTreeSet<String>,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Option<impl IntoElement + use<>> {
+    let r = &app.base.reglages.activites_anciennes;
+    let mut choix = vec![];
+    let mut entree = |nom: String, groupe: String, vers: Option<String>, k: usize| {
+        choix.push(clic(
+            ui::menu_item(format!("pl-rat-{i}-{k}"), t, None, nom, false),
+            cx,
+            move |this, _, cx| {
+                this.pilotage.menu = None;
+                let mut r = this.base.reglages.clone();
+                match &vers {
+                    Some(v) => r.activites_anciennes.insert(groupe.clone(), v.clone()),
+                    None => r.activites_anciennes.remove(&groupe),
+                };
+                this.base.enregistrer_reglages(r, crate::app::maintenant());
+                this.ecrire(cx);
+            },
+        ));
+    };
+    let mut k = 0;
+    for (groupe, _) in r.iter().filter(|(_, v)| *v == cle) {
+        entree(format!("Séparer « {groupe} »"), groupe.clone(), None, k);
+        k += 1;
+    }
+    if anciens.contains(cle) && !r.contains_key(cle) && !dossiers.iter().any(|d| d == cle) {
+        for d in dossiers {
+            entree(
+                format!("Compter avec « {d} »"),
+                cle.to_owned(),
+                Some(d.clone()),
+                k,
+            );
+            k += 1;
+        }
+    }
+    if choix.is_empty() {
+        return None;
+    }
+    let bouton = ui::icon_button(SharedString::from(format!("pl-rat-{i}")), t, "link", true)
+        .tooltip(ui::tip("Rapprocher du catalogue"));
+    let menu = avec_menu(
+        app,
+        Menu::Rattacher(i),
+        bouton,
+        Some(ui::menu_box(t).children(choix)),
+        t,
+        cx,
+    );
+    // Le clic ne va pas à la ligne, qui ouvrirait ses dossiers.
+    Some(
+        div()
+            .id(SharedString::from(format!("pl-rat-zone-{i}")))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(menu),
+    )
+}
+
+/// Les totaux des anciens dossiers, mois par mois, pour les rapprocher de la comptabilité.
+fn controle(
+    app: &ReelinApp,
+    page: &Page,
+    droit: bool,
+    t: &Tokens,
+    cx: &mut Context<ReelinApp>,
+) -> Div {
+    let mut tete = rangee(t, true);
+    for (i, n) in TITRES_CONTROLE.into_iter().enumerate() {
+        tete = tete.child(cellule((i > 0).then_some(140.), n));
+    }
+    let coche = app.base.reglages.ajustements;
+    let mut d = carte(t)
+        .gap(px(0.))
+        .child(
+            div()
+                .pb(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(TEXT_LG)
+                        .font_weight(W_MEDIUM)
+                        .child(page.titre),
+                )
+                .child(kit::faint(
+                    t,
+                    "Pièces de l'ancien logiciel, à leur date, HT",
+                ))
+                .child(div().flex_1())
+                .when(droit, |d| {
+                    d.child(clic(
+                        div()
+                            .id("pl-ajustements")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .cursor_pointer()
+                            .tooltip(ui::tip(
+                                "Le chiffre d'affaires ne change pas, seulement les marges",
+                            ))
+                            .child(ui::tick_box(t, coche))
+                            .child("Compter les ajustements dans les marges"),
+                        cx,
+                        |this, _, cx| {
+                            let mut r = this.base.reglages.clone();
+                            r.ajustements = !r.ajustements;
+                            this.base.enregistrer_reglages(r, crate::app::maintenant());
+                            this.ecrire(cx);
+                        },
+                    ))
+                }),
+        )
+        .child(tete);
+    for (i, (nom, x)) in page.controle.iter().enumerate() {
+        let mut r = rangee(t, false)
+            .when(i + 1 == page.controle.len(), |d| d.font_weight(W_STRONG))
+            .child(cellule(None, nom.clone()));
+        for v in montants(x) {
+            r = r.child(cellule(Some(140.), b::exact(v, "EUR")));
+        }
+        d = d.child(r);
+    }
+    d
+}
+
+const TITRES_CONTROLE: [&str; 6] = [
+    "Mois",
+    "Facturé",
+    "Achats",
+    "Temps interne",
+    "Ajust. ventes",
+    "Ajust. achats",
+];
+
+fn montants(x: &reelin_core::anciens::Sommes) -> [i64; 5] {
+    [
+        x.ventes,
+        x.achats,
+        x.internes,
+        x.ajust_ventes,
+        x.ajust_achats,
+    ]
+}
+
+/// Chaque pièce qui compte dans le contrôle de la période, pour retrouver un écart.
+fn pieces(app: &ReelinApp, cx: &Context<ReelinApp>) -> Option<Vec<Vec<Cellule>>> {
+    let s = app.session(cx)?;
+    if !reelin_socle::anciens::voit_couts(s) {
+        return None;
+    }
+    let ex = app.exercice();
+    let (de, a) = periode(app.pilotage.periode);
+    let v = reelin_socle::anciens::anciens(s);
+    let mut lignes: Vec<_> = reelin_core::anciens::pieces_de(&v, ex)
+        .filter(|(_, p)| ex.mois_de(p.date).is_some_and(|m| (de..a).contains(&m)))
+        .collect();
+    lignes.sort_by_key(|(d, p)| (p.date, d.numero));
+    Some(
+        lignes
+            .into_iter()
+            .map(|(d, p)| {
+                let mut l = vec![
+                    Cellule::Texte(reelin_socle::screens::billing::jour_fr(p.date)),
+                    Cellule::Texte(p.nom().to_owned()),
+                    Cellule::Texte(p.numero.clone()),
+                    Cellule::Texte(format!("{:04}", d.numero)),
+                    Cellule::Texte(d.client.clone()),
+                    Cellule::Texte(p.emetteur[0].clone()),
+                ];
+                l.extend(montants(&p.sommes()).map(Cellule::Montant));
+                l
+            })
+            .collect(),
+    )
+}
+
+const TITRES_PIECES: [&str; 11] = [
+    "Date",
+    "Pièce",
+    "Numéro",
+    "Dossier",
+    "Client",
+    "Émetteur",
+    "Facturé",
+    "Achats",
+    "Temps interne",
+    "Ajust. ventes",
+    "Ajust. achats",
+];
 
 const TITRES_OBJECTIFS: [&str; 7] = [
     "Quadrimestre",
@@ -1230,12 +1672,33 @@ const TITRES_GROUPES: [&str; 7] = [
     "Taux",
 ];
 
+/// Avec une comparaison, l'autre exercice prend la place de ce qui reste à facturer.
+fn titres_groupes(page: &Page) -> [String; 7] {
+    let mut v = TITRES_GROUPES.map(str::to_owned);
+    if let Some(x) = &page.compare {
+        v[3] = format!("Facturé {x}");
+        v[4] = "Écart".into();
+    }
+    v
+}
+
 /// Le tableau montré, pour Excel ou CSV.
-fn donnees(page: &Page) -> (Vec<&'static str>, Vec<Vec<Cellule>>) {
+fn donnees(page: &Page) -> (Vec<String>, Vec<Vec<Cellule>>) {
     let m = |v: Option<i64>| v.map_or(Cellule::Vide, Cellule::Montant);
     let pct = |v: Option<i64>| v.map_or(Cellule::Vide, |x| Cellule::Nombre(x as f64 / 100.));
+    if !page.controle.is_empty() {
+        let lignes = (page.controle.iter())
+            .map(|(nom, x)| {
+                let mut l = vec![Cellule::Texte(nom.clone())];
+                l.extend(montants(x).map(Cellule::Montant));
+                l
+            })
+            .collect();
+        return (TITRES_CONTROLE.map(str::to_owned).to_vec(), lignes);
+    }
     if page.groupes.is_empty() {
-        let titres = vec![
+        let n1 = (page.compare.as_ref()).map_or("Facturé N-1".into(), |x| format!("Facturé {x}"));
+        let titres = [
             "Période",
             "Facturé",
             "En cours",
@@ -1243,8 +1706,10 @@ fn donnees(page: &Page) -> (Vec<&'static str>, Vec<Vec<Cellule>>) {
             "Marge brute",
             "Taux de marge (%)",
             "Objectif CA",
-            "Facturé N-1",
-        ];
+            &n1,
+        ]
+        .map(str::to_owned)
+        .to_vec();
         let lignes = page
             .colonnes
             .iter()
@@ -1269,18 +1734,19 @@ fn donnees(page: &Page) -> (Vec<&'static str>, Vec<Vec<Cellule>>) {
         .map(|x| {
             vec![
                 Cellule::Texte(x.nom.clone()),
-                Cellule::Nombre(x.dossiers.len() as f64),
+                Cellule::Nombre((x.dossiers.len() + x.anciens.len()) as f64),
                 m(Some(x.g.facture)),
-                m(Some(x.g.en_cours)),
-                m(Some(x.g.probable)),
+                m(Some(x.avant.unwrap_or(x.g.en_cours))),
+                m(Some(x.avant.map_or(x.g.probable, |v| x.g.facture - v))),
                 m(x.g.taux().map(|_| x.g.marge)),
                 pct(x.g.taux()),
             ]
         })
+        .map(|l: Vec<Cellule>| l.into_iter().take(page.colonnes_groupes).collect())
         .collect();
-    let mut titres = TITRES_GROUPES.to_vec();
-    titres[6] = "Taux de marge (%)";
-    (titres, lignes)
+    let mut titres = titres_groupes(page);
+    titres[6] = "Taux de marge (%)".into();
+    (titres[..page.colonnes_groupes].to_vec(), lignes)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1289,6 +1755,7 @@ enum Format {
     Csv,
     Png,
     Pdf,
+    Pieces,
 }
 
 fn exporter(app: &mut ReelinApp, f: Format, cx: &mut Context<ReelinApp>) {
@@ -1298,21 +1765,26 @@ fn exporter(app: &mut ReelinApp, f: Format, cx: &mut Context<ReelinApp>) {
     let Some((_, _, page)) = preparer(app, cx) else {
         return;
     };
+    let detail = if f == Format::Pieces {
+        pieces(app, cx).unwrap_or_default()
+    } else {
+        vec![]
+    };
     let ext = match f {
-        Format::Excel => "xlsx",
+        Format::Excel | Format::Pieces => "xlsx",
         Format::Csv => "csv",
         Format::Png => "png",
         Format::Pdf => "pdf",
     };
     let defaut = reelin_socle::pieces::nom_sur(&format!(
-        "Pilotage, {} {}.{ext}",
-        page.titre, app.aujourdhui
+        "Pilotage, {}, {} {}.{ext}",
+        page.titre, page.sous, app.aujourdhui
     ));
     let rx = cx.prompt_for_new_path(&crate::export::telechargements(), Some(&defaut));
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(Some(chemin))) = rx.await {
             let _ = this.update(cx, |this, cx| {
-                let r = ecrire(&page, f, &chemin);
+                let r = ecrire(&page, &detail, f, &chemin);
                 this.toast = Some(match r {
                     Ok(()) => format!("Exporté : {}", chemin.display()),
                     Err(e) => format!("Export impossible : {e}"),
@@ -1324,15 +1796,23 @@ fn exporter(app: &mut ReelinApp, f: Format, cx: &mut Context<ReelinApp>) {
     .detach();
 }
 
-fn ecrire(page: &Page, f: Format, chemin: &std::path::Path) -> anyhow::Result<()> {
+fn ecrire(
+    page: &Page,
+    detail: &[Vec<Cellule>],
+    f: Format,
+    chemin: &std::path::Path,
+) -> anyhow::Result<()> {
     match f {
+        Format::Pieces => crate::export::ecrire_tableau(chemin, "Pièces", &TITRES_PIECES, detail),
         Format::Excel | Format::Csv => {
             let (titres, lignes) = donnees(page);
+            let titres: Vec<&str> = titres.iter().map(String::as_str).collect();
             crate::export::ecrire_tableau(chemin, "Pilotage", &titres, &lignes)
         }
         Format::Png => Ok(std::fs::write(chemin, crate::pilotage_export::png(page)?)?),
         Format::Pdf => {
             let (titres, lignes) = donnees(page);
+            let titres: Vec<&str> = titres.iter().map(String::as_str).collect();
             let lignes = lignes
                 .iter()
                 .map(|l| l.iter().map(Cellule::en_texte).collect())
@@ -1452,7 +1932,7 @@ impl ReelinApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ex) = self.exercice() else { return };
+        let ex = self.exercice();
         let r = &self.base.reglages;
         let v = if marge {
             r.objectifs_marge.get(&ex.cle(q)).map(|x| b::pct_text(*x))
@@ -1483,15 +1963,21 @@ impl ReelinApp {
         });
     }
 
-    fn exercice(&self) -> Option<Exercice> {
+    /// L'exercice montré.
+    fn exercice(&self) -> Exercice {
         let jour = reelin_socle::screens::commun::today();
-        Some(Exercice::de(jour, self.base.reglages.debut_exercice))
+        let ex = Exercice::de(jour, self.base.reglages.debut_exercice);
+        Exercice {
+            annee: self.pilotage.annees.exercice.unwrap_or(ex.annee),
+            ..ex
+        }
     }
 
     fn fixer_objectif(&mut self, cx: &mut Context<Self>) {
-        let (Some(c), Some(ex)) = (self.pilotage.case.take(), self.exercice()) else {
+        let Some(c) = self.pilotage.case.take() else {
             return;
         };
+        let ex = self.exercice();
         let texte = c.champ.read(cx).value().trim().to_owned();
         let cle = ex.cle(c.q);
         let mut r = self.base.reglages.clone();
@@ -1547,6 +2033,25 @@ impl ReelinApp {
                     let v = pages.into_iter().map(|p| p.c()).collect();
                     s.billing.ui.choisis = Some((nom, v));
                 }
+            });
+        }
+    }
+
+    /// La liste des anciens dossiers, réduite à ceux-ci.
+    fn voir_anciens(
+        &mut self,
+        nom: String,
+        numeros: std::collections::BTreeSet<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pilotage.menu = None;
+        self.voir_liste(View::Anciens, cx);
+        if let Some(c) = &self.cleis {
+            c.update(cx, |a, cx| {
+                a.bill_anciens_maj(cx, |u| {
+                    *u = Default::default();
+                    u.choisis = Some((nom, numeros));
+                })
             });
         }
     }

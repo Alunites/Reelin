@@ -3074,3 +3074,49 @@ fn les_anciens_dossiers_se_reprennent(cx: &mut TestAppContext) {
     cleis.update(cx, |x, cx| assert!(x.billing_undo(false, cx)));
     session(&app, cx, |s| assert!(an::anciens(s).is_empty()));
 }
+
+/// Le Pilotage d'un exercice passé, comparé à un autre ; ses activités se rattachent au catalogue.
+#[gpui_kit::test]
+fn le_pilotage_montre_les_annees_passees(cx: &mut TestAppContext) {
+    use reelin_app::screens::pilotage::Vue;
+    use reelin_core::pilotage::Annees;
+    let (h, app) = ouvrir("pilotage", cx);
+    // Sans historique : l'exercice d'aujourd'hui se compare à celui d'avant.
+    cliquer(h, "pl-n1", cx);
+    cliquer(h, "pl-Comparer-1", cx);
+    let annees = app.read_with(cx, |a, _| a.pilotage.annees);
+    assert!(annees.compare.is_some() && annees.exercice.is_none());
+
+    let (h, app) = ouvrir_sur("pilotage", Some("pilotage-activites"), cx);
+    app.read_with(cx, |a, cx| {
+        let s = a.session(cx).unwrap();
+        assert_eq!(reelin_socle::anciens::resumes(s).len(), 400);
+    });
+    // Un groupe qui n'est pas au catalogue compte avec son premier dossier ; les deux premiers
+    // y sont déjà, sous le même nom.
+    let rattaches = |cx: &mut TestAppContext| {
+        app.read_with(cx, |a, _| a.base.reglages.activites_anciennes.len())
+    };
+    cliquer(h, "pl-rat-2", cx);
+    cliquer(h, "pl-rat-2-0", cx);
+    assert!(app.read_with(cx, |a, _| a.onglet == reelin_app::app::Onglet::Pilotage));
+    assert_eq!(rattaches(cx), 1);
+    // Un client mène à ses anciens dossiers.
+    cliquer(h, "pl-clients", cx);
+    cliquer(h, "pl-groupe-0", cx);
+    session(&app, cx, |s| {
+        let (_, v) = s.billing.ui.anciens.choisis.as_ref().expect("un choix");
+        assert!(!v.is_empty());
+    });
+    // Le contrôle, puis un autre exercice.
+    app.update(cx, |a, _| {
+        a.onglet = reelin_app::app::Onglet::Pilotage;
+        a.pilotage.vue = Vue::Controle;
+    });
+    cliquer(h, "pl-ajustements", cx);
+    assert!(app.read_with(cx, |a, _| a.base.reglages.ajustements));
+    cliquer(h, "pl-exercices", cx);
+    cliquer(h, "pl-Exercice-1", cx);
+    let annees = app.read_with(cx, |a, _| a.pilotage.annees);
+    assert_ne!(annees, Annees::default());
+}

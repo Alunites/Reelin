@@ -21,8 +21,10 @@ pub struct AnciensUi {
     pub ouvert: Option<u32>,
     /// L'année de début de l'exercice montré ; aucune : tous.
     pub exercice: Option<i64>,
+    /// Une sélection venue du Pilotage : son nom et ses dossiers.
+    pub choisis: Option<(String, std::collections::BTreeSet<u32>)>,
     /// Les pages de la liste déjà demandées, après la première.
-    pages: usize,
+    pub pages: usize,
     pub reprise: Option<Reprise>,
     /// Un fichier est en cours de lecture.
     pub lit: bool,
@@ -77,7 +79,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                 .items_center()
                 .gap(px(8.))
                 .child(
-                    icon_button("an-retour", t, "chevronLeft", false)
+                    icon_button("an-retour", t, "chevronL", false)
                         .tooltip(tip("Anciens dossiers"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.bill_anciens_maj(cx, |u| u.ouvert = None)
@@ -152,6 +154,18 @@ fn liste(s: &Session, v: &[Ancien], t: &Tokens, cx: &mut Context<SocleApp>) -> D
     let q = query(s, "anciens", cx);
     let dernier = |d: &Ancien| d.derniere().map(|j| exercice(j).annee);
     let annees: std::collections::BTreeSet<i64> = v.iter().filter_map(dernier).collect();
+    let selection = ui.choisis.as_ref().map(|(nom, _)| {
+        div().flex().child(
+            button("an-choisis", t, BtnKind::Default, true)
+                .child(nom.clone())
+                .child(icon("x", 12., t.text_muted))
+                .tooltip(tip("Revoir tous les anciens dossiers"))
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.bill_anciens_maj(cx, |u| u.choisis = None)),
+                )
+                .test_support(),
+        )
+    });
     let mut choix = div().flex().flex_wrap().gap(px(4.));
     for a in std::iter::once(None).chain(annees.into_iter().rev().map(Some)) {
         let on = ui.exercice == a;
@@ -175,6 +189,7 @@ fn liste(s: &Session, v: &[Ancien], t: &Tokens, cx: &mut Context<SocleApp>) -> D
     let garde: Vec<&Ancien> = v
         .iter()
         .rev()
+        .filter(|d| (ui.choisis.as_ref()).is_none_or(|(_, v)| v.contains(&d.numero)))
         .filter(|d| ui.exercice.is_none() || dernier(d) == ui.exercice)
         .filter(|d| {
             q.is_empty()
@@ -224,6 +239,7 @@ fn liste(s: &Session, v: &[Ancien], t: &Tokens, cx: &mut Context<SocleApp>) -> D
         .flex()
         .flex_col()
         .gap(px(10.))
+        .children(selection)
         .child(choix)
         .child(petit(
             t,
@@ -504,7 +520,7 @@ fn reprise(r: &Reprise, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                 ),
                 n(
                     "an-changes",
-                    "pencil",
+                    "pen",
                     "Changés",
                     p.changes.len(),
                     "à remplacer",

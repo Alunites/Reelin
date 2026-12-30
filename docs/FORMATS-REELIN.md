@@ -62,7 +62,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
-- **30/12/2026, anciens dossiers** : nouvelle sorte `r.past` ; `marges_anciens` sur `r.profiles` (qui voit leurs coûts), écrit seulement quand il est rempli.
+- **30/12/2026, anciens dossiers** : nouvelle sorte `r.past` ; `marges_anciens` sur `r.profiles` (qui voit leurs coûts), écrit seulement quand il est rempli. Sur `r.settings` : `activites_anciennes` (groupe de l'ancien logiciel, dossier du catalogue où le compter, par noms) et `ajustements` (comptés dans les marges), écrits seulement quand ils servent.
 - **30/12/2026, intermittents** : `cachet` sur `bpurchase` (`metier` : `technicien` ou `artiste` ; `brut` d'une journée en centimes ; `jours` et `coef` en millièmes ; `excl` est le coût qui en est tiré) ; `coef_technicien` et `coef_artiste` (millièmes) sur `bset`, absents : 1,7.
 - **30/12/2026, facturation** : `delai` (`jours`, `fin_de_mois`) sur `r.terms`, sur le client d'un devis ou d'une facture et sur `binvoice` (délai propre à la facture) ; `fin_de_mois` et `annee_debut` (mois où commence l'année des numéros ; absent : année civile) sur `bset` ; `du_devis` sur une ligne de `binvoice` (la ligne du devis qu'elle facture). Écrits seulement quand ils servent.
 - **27/12/2026, profils et périmètres** : droits `paiements`, `ia` et `donner_objectifs` ; `perimetres` sur `r.profiles` (`personne`, `marques`, `dossiers`), écrit seulement pour qui ne voit pas toute l'entreprise ; deux listes vides : aucun dossier. `objectifs` et `recherches` ne sont plus lus sur `r.rights` : ce sont des droits de profil.
