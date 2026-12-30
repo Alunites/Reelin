@@ -240,6 +240,8 @@ fn libelle(k: &str) -> &str {
         "defaut" => "Profil par défaut",
         "habillage" => "Habillage",
         "frais" => "Note de frais",
+        "coef_technicien" => "Coefficient des techniciens",
+        "coef_artiste" => "Coefficient des artistes",
         "file" => "Fichier",
         "nom" | "name" => "Nom",
         "offert" => "Offert",
@@ -275,6 +277,9 @@ fn comparer(prefixe: &str, a: &Value, b: &Value, sorte: &str, out: &mut Vec<Cham
         }
         let nom = libelle(k);
         match k.as_str() {
+            // Le journal se lit par des personnes qui ne voient pas les coûts.
+            "cachet" => dire("Cachet", String::new(), "changé".into()),
+            "excl" if a.contains_key("cachet") || b.contains_key("cachet") => {}
             "steps" => {
                 let etat = |v: &Value| {
                     let d = v.as_array().and_then(|s| s.last());

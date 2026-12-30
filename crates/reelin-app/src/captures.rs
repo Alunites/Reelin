@@ -240,6 +240,18 @@ pub fn ouvrir(
         }
         "dossier-temps" => dossier(app, ProjTab::Time, cx),
         "dossier-achats" => dossier(app, ProjTab::Purchases, cx),
+        "cachet" => {
+            dossier(app, ProjTab::Purchases, cx);
+            if let Some(c) = app.cleis.clone() {
+                c.update(cx, |a, cx| {
+                    let page = a.session().and_then(|s| match s.billing.ui.view {
+                        View::Project(p) => Some(p),
+                        _ => None,
+                    });
+                    a.bill_cachet(None, page, cx)
+                });
+            }
+        }
         "note-frais" => {
             dossier(app, ProjTab::Purchases, cx);
             if let Some(c) = app.cleis.clone() {

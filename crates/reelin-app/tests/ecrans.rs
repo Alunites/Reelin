@@ -2938,3 +2938,62 @@ fn un_devis_se_facture_par_lignes(cx: &mut TestAppContext) {
         assert_eq!(facturer::reste(q, &b::toutes_factures(s), true), 600_000);
     });
 }
+
+/// On tape le cachet d'un intermittent, le dossier porte ce qu'il coûte à l'entreprise ; qui ne
+/// voit pas les coûts ne voit pas le cachet.
+#[gpui_kit::test]
+fn un_cachet_donne_son_cout(cx: &mut TestAppContext) {
+    use reelin_core::droits::Droit;
+    use reelin_core::facturation::Who;
+    use reelin_socle::billing::{self as b, VersReelin};
+    use reelin_socle::screens::bill_cachet;
+    let (h, app) = ouvrir("dossiers", cx);
+    let cleis = app.read_with(cx, |a, _| a.cleis.clone().unwrap());
+    let page = session(&app, cx, |s| b::projects(s)[0].page);
+    let ecrire = |k: &str, v: &'static str, cx: &mut TestAppContext| {
+        let champ = session(&app, cx, |s| {
+            s.billing.ui.boxes.map[&format!("dlg.ca.{k}")].input.clone()
+        });
+        ecrire_dans(h, &champ, v, cx);
+    };
+    cleis.update(cx, |x, cx| x.bill_cachet(None, Some(page), cx));
+    cx.run_until_parked();
+    cx.update_window(h, |_, w, cx| w.render_frame(cx)).unwrap();
+    // Sans nom ni cachet, rien ne s'enregistre.
+    cliquer(h, "bill-dlg-ok", cx);
+    session(&app, cx, |s| assert!(s.billing.ui.dialog.is_some()));
+    ecrire("nom", "Camille Exemple", cx);
+    ecrire("brut", "300", cx);
+    ecrire("jours", "2", cx);
+    cliquer(h, "bill-dlg-ok", cx);
+    let p = session(&app, cx, |s| {
+        assert!(s.billing.ui.dialog.is_none());
+        let v = b::purchases(s);
+        v.into_iter().find(|p| p.cachet.is_some()).unwrap().clone()
+    });
+    assert_eq!((p.excl, p.vat, p.project), (102_000, 0, Some(page.r())));
+    assert_eq!(p.supplier_name, "Camille Exemple");
+
+    // Un coefficient réglé vaut pour les cachets suivants, pas pour celui-ci.
+    cleis.update(cx, |x, _| {
+        let s = x.session().unwrap();
+        assert!(bill_cachet::commit_coef(s, "0", "17").is_err());
+        bill_cachet::commit_coef(s, "0", "1,8").unwrap();
+        assert_eq!(b::purchase(s, p.id).unwrap().excl, 102_000);
+        // Le journal ne dit pas les montants.
+        let t = b::journal(s, Some(page));
+        let t = t.iter().find(|t| t.fiche == p.id.to_string()).unwrap();
+        assert!(t.champs.iter().all(|c| c.nom != "Montant HT"));
+    });
+
+    // Sans le droit de voir les coûts : ni le cachet, ni le bouton.
+    cleis.update(cx, |x, _| {
+        let s = x.session().unwrap();
+        s.billing.ui.droits = Some([Droit::VoirDossiers, Droit::Achats].into());
+        let mut r = b::rates(s);
+        r.visibility.margins = Who::Admins;
+        b::write(s, r).unwrap();
+        assert!(b::purchase(s, p.id).is_none());
+        assert!(!bill_cachet::permis(s, page));
+    });
+}

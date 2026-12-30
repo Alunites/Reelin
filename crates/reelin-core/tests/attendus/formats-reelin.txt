@@ -107,6 +107,7 @@ r.costs: {"charges":13,"jour":9,"solde":11,"solde_jour":12,"space":"00000000-000
 r.reminder: {"facture":"00000000-0000-0000-0000-000000000007","id":"00000000-0000-0000-0000-000000000006","jour":14,"niveau":"demeure","par":"00000000-0000-0000-0000-000000000002","space":"00000000-0000-0000-0000-000000000001","updated":15}
 r.journal: {"champs":[{"apres":"signé","avant":"envoyé","nom":"État"}],"dossier":"00000000-0000-0000-0000-000000000003","fiche":"00000000-0000-0000-0000-000000000007","geste":"modifie","id":"bquote-q1--2","par":"00000000-0000-0000-0000-000000000002","quoi":"Devis D-2027-001","sorte":"bquote","space":"00000000-0000-0000-0000-000000000001","updated":16}
 r.time: {"dossier":"00000000-0000-0000-0000-000000000003","membre":"00000000-0000-0000-0000-000000000002","minutes":{"":60,"a":420},"par":"00000000-0000-0000-0000-000000000004","propose":400,"space":"00000000-0000-0000-0000-000000000001","updated":12,"valide":11}
+cachet: {"brut":30000,"coef":1700,"jours":1500,"metier":"artiste"}
 estimation: {"corrections":[{"apres":17,"avant":16,"ligne":"Montage","quand":15,"qui":"Camille"}],"couts":{"l":13},"fige":14,"precises":["l"]}
 accord: {"donne":true,"ecarts":["devis:2000"],"quand":18,"qui":"Camille"}
 r.terms: {"delai":{"fin_de_mois":true,"jours":45},"devise":"GBP","id":"00000000-0000-0000-0000-000000000005","langue":"en","mention":"m","pays":"GB","regime":"hors","space":"00000000-0000-0000-0000-000000000001","updated":3}

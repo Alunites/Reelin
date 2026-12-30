@@ -212,6 +212,8 @@ pub enum Field {
     RefusRecue(DocId),
     /// Reelin : une liste de la note de frais.
     Frais(super::bill_frais::Choix),
+    /// Reelin : une liste du cachet d'un intermittent.
+    Cachet(super::bill_cachet::Choix),
     Group,
     Filter,
 }
@@ -253,6 +255,8 @@ pub enum Dialog {
     Deplacement(DocId),
     /// Reelin : une note de frais (`ui.frais`).
     Frais,
+    /// Reelin : le cachet d'un intermittent (`ui.cachet`).
+    Cachet,
     /// Reelin : le descriptif d'une ligne, sur plusieurs lignes.
     Descriptif(DocId, usize),
     /// Reelin : le descriptif de l'activité ouverte dans le catalogue ; `true` : en anglais.
@@ -420,6 +424,8 @@ pub struct BillingUi {
     pub deplacement: Option<reelin_core::deplacement::Deplacement>,
     /// La note de frais du dialogue.
     pub frais: Option<super::bill_frais::Saisie>,
+    /// Reelin : le cachet en cours de saisie.
+    pub cachet: Option<reelin_core::facturation::Purchase>,
     /// La facture dont le dépassement du devis vient d'être annoncé : un second clic l'émet.
     pub depasse: Option<DocId>,
     pub zone: Option<gpui_kit::Entity<gpui_kit::component::input::TextareaState>>,
@@ -908,6 +914,7 @@ impl SocleApp {
                 crate::catalogue::commit_accord(s, id, i.parse().unwrap_or(usize::MAX), f, &v)
             }
             ["coutj"] => crate::couts::commit(s, &v),
+            ["coefi", m] => super::bill_cachet::commit_coef(s, m, &v),
             ["marge", d] => crate::catalogue::commit_marge(s, d, &v),
             _ => Ok(()),
         };
@@ -931,9 +938,11 @@ pub fn en_attente(s: &Session, key: &str, cx: &gpui_kit::App) -> bool {
 
 /// Reelin : les cases du catalogue s'enregistrent sur validation, pas en quittant la case.
 pub fn a_valider(k: &str) -> bool {
-    ["cat.", "catf.", "catd.", "cato.", "coutj", "marge."]
-        .iter()
-        .any(|p| k.starts_with(p))
+    [
+        "cat.", "catf.", "catd.", "cato.", "coutj", "coefi.", "marge.",
+    ]
+    .iter()
+    .any(|p| k.starts_with(p))
         || (k.starts_with("cata.") && k.ends_with(".prix"))
 }
 
@@ -1693,6 +1702,7 @@ pub fn options(s: &Session, f: Field) -> Vec<(String, String, Option<&'static st
             super::bill_devis::options(s, f)
         }
         Field::Frais(c) => super::bill_frais::options(s, c),
+        Field::Cachet(c) => super::bill_cachet::options(s, c),
         Field::PurchaseSupplier(_)
         | Field::QuoteClient(_)
         | Field::InvoiceClient(_)
@@ -1958,6 +1968,10 @@ impl SocleApp {
             Field::LineOption(id, i) => super::bill_docs::choisir_option(s, id, i, &k),
             Field::Frais(c) => {
                 self.bill_frais_choix(c, &k, cx);
+                return;
+            }
+            Field::Cachet(c) => {
+                self.bill_cachet_choix(c, &k, cx);
                 return;
             }
             Field::Client(..) | Field::DevisDevise(_) | Field::DevisLangue(_) => {
@@ -3396,6 +3410,13 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
             "bill-dlg-ok",
             false,
         ),
+        Dialog::Cachet => (
+            "Cachet d'un intermittent".to_owned(),
+            super::bill_cachet::corps(s, t, cx),
+            "Save",
+            "bill-dlg-ok",
+            false,
+        ),
         Dialog::Frais => (
             "Note de frais".to_owned(),
             super::bill_frais::corps(s, t, cx),
@@ -3449,7 +3470,7 @@ pub fn dialog(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Option<Any
                         dialog_box(t)
                             .occlude()
                             .w(px(match d {
-                                Dialog::Frais | Dialog::ParLignes(_) => 740.,
+                                Dialog::Frais | Dialog::Cachet | Dialog::ParLignes(_) => 740.,
                                 Dialog::Entete(_)
                                 | Dialog::Descriptif(..)
                                 | Dialog::DescriptifActivite(_)
@@ -3564,6 +3585,7 @@ impl SocleApp {
             Dialog::DescriptifActivite(en) => return self.cat_descriptif_ok(en, cx),
             Dialog::Deplacement(id) => return self.bill_deplacement_ok(id, cx),
             Dialog::Frais => return self.bill_frais_ok(cx),
+            Dialog::Cachet => return self.bill_cachet_ok(cx),
             Dialog::Delete(id) => super::bill_docs::delete_doc(s, id),
             Dialog::Bank => {
                 let iban = text("dlg.iban", s, cx).trim().to_uppercase();

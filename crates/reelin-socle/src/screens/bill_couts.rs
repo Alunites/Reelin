@@ -90,6 +90,7 @@ pub fn page(s: &Session, t: &Tokens, cx: &mut Context<SocleApp>) -> Div {
                         .flex_col()
                         .gap(px(16.))
                         .when(b::is_admin(s), |d| d.child(journee(s, t, cx)))
+                        .child(super::bill_cachet::reglages(s, t, cx))
                         .child(remise(s, t, cx))
                         .child(qui_voit_quoi(s, t, cx)),
                 ),

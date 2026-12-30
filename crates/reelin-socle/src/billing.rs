@@ -733,8 +733,16 @@ pub fn avoirs(s: &Session) -> Avoirs {
 /// Avec ses propres frais, même sans dossier.
 pub fn purchases(s: &Session) -> Vec<&Purchase> {
     let mut v = tous_achats(s);
-    v.retain(|p| permis_ici(s, p.project) || a_mes_frais(s, p));
+    v.retain(|p| (permis_ici(s, p.project) || a_mes_frais(s, p)) && voit_cachet(s, p));
     v
+}
+/// Un cachet ne se montre qu'à qui voit les coûts de son dossier.
+fn voit_cachet(s: &Session, p: &Purchase) -> bool {
+    p.cachet.is_none()
+        || match p.project.c() {
+            Some(d) => sees_margin(s, d),
+            None => peut(s, Droit::Marges),
+        }
 }
 fn a_mes_frais(s: &Session, p: &Purchase) -> bool {
     p.frais

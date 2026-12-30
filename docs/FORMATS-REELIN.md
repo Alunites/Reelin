@@ -61,6 +61,7 @@ Décision privée D-57 (A5) : ce que Reelin écrit sur le serveur Seamline est d
 
 ## Journal
 
+- **30/12/2026, intermittents** : `cachet` sur `bpurchase` (`metier` : `technicien` ou `artiste` ; `brut` d'une journée en centimes ; `jours` et `coef` en millièmes ; `excl` est le coût qui en est tiré) ; `coef_technicien` et `coef_artiste` (millièmes) sur `bset`, absents : 1,7.
 - **30/12/2026, facturation** : `delai` (`jours`, `fin_de_mois`) sur `r.terms`, sur le client d'un devis ou d'une facture et sur `binvoice` (délai propre à la facture) ; `fin_de_mois` et `annee_debut` (mois où commence l'année des numéros ; absent : année civile) sur `bset` ; `du_devis` sur une ligne de `binvoice` (la ligne du devis qu'elle facture). Écrits seulement quand ils servent.
 - **27/12/2026, profils et périmètres** : droits `paiements`, `ia` et `donner_objectifs` ; `perimetres` sur `r.profiles` (`personne`, `marques`, `dossiers`), écrit seulement pour qui ne voit pas toute l'entreprise ; deux listes vides : aucun dossier. `objectifs` et `recherches` ne sont plus lus sur `r.rights` : ce sont des droits de profil.
 - **26/12/2026, relations** : `relation` sur `r.company` (déclarés : `ressenti`, `projets`, `dernier` en `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`, `connue_de`, `note`, `par`, `quand` ; choix : `rappels`, `pas_avant`, `taire`) et `relation_jours` sur `r.settings` (relation chaude, puis à entretenir ; `dormant_jours` dit quand elle est oubliée). Écrits seulement quand ils servent. Le texte raconté n'est jamais gardé.

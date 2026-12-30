@@ -201,6 +201,17 @@ fn facturation(r: &mut String) {
         },
     );
     // Ce que Reelin ajoute à un devis (`bquote`).
+    // Et à un achat (`bpurchase`).
+    relue(
+        r,
+        "cachet",
+        &reelin_core::intermittents::Cachet {
+            metier: reelin_core::intermittents::Metier::Artiste,
+            brut: 30_000,
+            jours: 1500,
+            coef: 1700,
+        },
+    );
     relue(
         r,
         "estimation",

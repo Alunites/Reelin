@@ -2145,7 +2145,8 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
         .filter(|p| p.project == Some(page.r()))
     {
         let id = p.id;
-        let modifiable = p.frais.is_some() && p.status != PurchaseStatus::Paid;
+        let modifiable = p.status != PurchaseStatus::Paid;
+        let (note, cachet) = (p.frais.is_some(), p.cachet.is_some());
         list = list.child(
             row_of(format!("pj-buy-row-{id}"), t, false)
                 .on_mouse_down(
@@ -2175,8 +2176,11 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
                 ))
                 .child(cell(cols[5], super::bill_docs::purchase_chip(t, p.status)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if modifiable {
+                    if modifiable && note {
                         return this.bill_frais(Some(id), None, cx);
+                    }
+                    if modifiable && cachet {
+                        return this.bill_cachet(Some(id), None, cx);
                     }
                     if let Some(s) = this.session() {
                         s.billing.ui.purchase = Some(id);
@@ -2208,6 +2212,18 @@ fn purchases_of(s: &Session, page: PageId, t: &Tokens, cx: &mut Context<SocleApp
                         )
                         .test_support(),
                 )
+                .when(super::bill_cachet::permis(s, page), |d| {
+                    d.child(
+                        button("pj-new-cachet", t, BtnKind::Default, true)
+                            .child(icon("plus", 14., t.text_muted))
+                            .child("Nouveau cachet")
+                            .tooltip(tip("Un intermittent : son cachet, Reelin calcule le coût"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.bill_cachet(None, Some(page), cx)
+                            }))
+                            .test_support(),
+                    )
+                })
                 .child(
                     button("pj-new-purchase", t, BtnKind::Default, true)
                         .child(icon("plus", 14., t.text_muted))

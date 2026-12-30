@@ -227,6 +227,11 @@ pub struct Settings {
     /// octobre 2027 portent 2026). Absent, 0 ou 1 : l'année civile.
     #[serde(skip_serializing_if = "zero")]
     pub annee_debut: u32,
+    /// Reelin (30/12/2026) : du cachet au coût de l'entreprise, en millièmes ; 0 : 1,7.
+    #[serde(skip_serializing_if = "zero")]
+    pub coef_technicien: u32,
+    #[serde(skip_serializing_if = "zero")]
+    pub coef_artiste: u32,
     /// Hours in a working day (a day sold or spent).
     pub hours_a_day: u32,
     pub currency: String,
@@ -267,6 +272,8 @@ impl Default for Settings {
             invoice_pattern: "F-{YYYY}-{####}".into(),
             credit_pattern: "A-{YYYY}-{###}".into(),
             annee_debut: 0,
+            coef_technicien: 0,
+            coef_artiste: 0,
             hours_a_day: 7,
             currency: "EUR".into(),
             quote_valid_days: 30,
@@ -1176,6 +1183,9 @@ pub struct Purchase {
     /// Reelin : une note de frais (qui a payé, la ventilation par taux).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frais: Option<crate::frais::Frais>,
+    /// Reelin : le cachet d'un intermittent, dont le coût est tiré.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cachet: Option<crate::intermittents::Cachet>,
     pub created: Timestamp,
     pub updated: Timestamp,
 }
